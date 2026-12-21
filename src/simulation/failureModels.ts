@@ -256,6 +256,76 @@ export function sampleRepairDurationSec(
 }
 
 /**
+ * Samples a stochastic processing/cycle duration around meanSec with coefficient of variation cv >= 0.
+ * When distribution is 'fixed' (default) or cv <= 0, returns meanSec exactly without consuming rng.
+ */
+export function sampleStochasticDurationSec(
+  meanSec: number,
+  distribution: 'fixed' | 'normal' | 'lognormal' | 'triangular' | 'uniform' | undefined,
+  cv: number | undefined,
+  rng: () => number
+): number {
+  if (!Number.isFinite(meanSec) || meanSec <= 0) return Math.max(0, meanSec || 0);
+  const dist = distribution ?? 'fixed';
+  const safeCv = typeof cv === 'number' && Number.isFinite(cv) ? Math.max(0, Math.min(2, cv)) : 0;
+  if (dist === 'fixed' || safeCv <= 1e-9) {
+    return meanSec;
+  }
+  const minFloor = Math.max(0.05, meanSec * 0.1);
+  if (dist === 'uniform') {
+    // Half-width a = sqrt(3) * sd yields exact variance = sd^2 (clamped to <= 0.9 * mean)
+    const halfWidth = Math.min(meanSec * 0.9, Math.sqrt(3) * safeCv * meanSec);
+    const u = rng();
+    return Math.max(minFloor, meanSec - halfWidth + 2 * halfWidth * u);
+  }
+  if (dist === 'triangular') {
+    // Symmetric triangular [mean - h, mean + h] has variance = h^2 / 6 => h = sqrt(6) * sd
+    const halfWidth = Math.min(meanSec * 0.9, Math.sqrt(6) * safeCv * meanSec);
+    const a = meanSec - halfWidth;
+    const b = meanSec + halfWidth;
+    const u = Math.max(1e-7, Math.min(0.9999999, rng()));
+    const val =
+      u < 0.5
+        ? a + Math.sqrt(u * (b - a) * (meanSec - a))
+        : b - Math.sqrt((1 - u) * (b - a) * (b - meanSec));
+    return Math.max(minFloor, val);
+  }
+  if (dist === 'lognormal') {
+    const { mu, sigma } = lognormalParamsFromArithmeticMoments(meanSec, safeCv * meanSec);
+    if (sigma <= 1e-9) return meanSec;
+    const u1 = Math.max(1e-7, Math.min(0.9999999, rng()));
+    const u2 = Math.max(1e-7, Math.min(0.9999999, rng()));
+    const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    return Math.max(minFloor, Math.exp(mu + sigma * z));
+  }
+  // 'normal' via Box-Muller truncated at minFloor
+  const u1 = Math.max(1e-7, Math.min(0.9999999, rng()));
+  const u2 = Math.max(1e-7, Math.min(0.9999999, rng()));
+  const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  return Math.max(minFloor, meanSec + z * safeCv * meanSec);
+}
+
+/**
+ * Samples an inter-arrival interval around meanIntervalSec.
+ * Returns meanIntervalSec untouched without consuming rng when distribution is 'fixed' (default).
+ */
+export function sampleArrivalIntervalSec(
+  meanIntervalSec: number,
+  distribution: 'fixed' | 'exponential' | 'normal' | undefined,
+  cv: number | undefined,
+  rng: () => number
+): number {
+  const mean = Math.max(0.001, Number.isFinite(meanIntervalSec) ? meanIntervalSec : 0.001);
+  const dist = distribution ?? 'fixed';
+  if (dist === 'fixed') return mean;
+  if (dist === 'exponential') {
+    const u = Math.max(1e-7, Math.min(0.9999999, 1 - rng()));
+    return Math.max(0.001, -mean * Math.log(u));
+  }
+  return sampleStochasticDurationSec(mean, 'normal', cv, rng);
+}
+
+/**
  * Collects all planned maintenance windows applicable to an object.
  */
 export function getObjectPlannedMaintenanceWindows(

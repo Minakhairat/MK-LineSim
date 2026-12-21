@@ -308,6 +308,54 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
         });
       }
     }
+    if (
+      obj.operations.processingTimeCv !== undefined &&
+      (!Number.isFinite(obj.operations.processingTimeCv) ||
+        obj.operations.processingTimeCv < 0 ||
+        obj.operations.processingTimeCv > 2)
+    ) {
+      issues.push({
+        id: `val_proc_cv_${obj.id}`,
+        severity: 'error',
+        code: 'INVALID_VARIABILITY_PARAM',
+        message: `${obj.name} processing time CV must be between 0 and 2.`,
+        messageAr: `معامل تباين زمن التشغيل (CV) للمعدة "${obj.name}" يجب أن يكون بين 0 و 2.`,
+        resourceName: obj.name,
+        targetId: obj.id,
+        targetType: 'object',
+      });
+    }
+  }
+
+  if (
+    simulationConfig.processingTimeCv !== undefined &&
+    (!Number.isFinite(simulationConfig.processingTimeCv) ||
+      simulationConfig.processingTimeCv < 0 ||
+      simulationConfig.processingTimeCv > 2)
+  ) {
+    issues.push({
+      id: 'val_sim_proc_cv',
+      severity: 'error',
+      code: 'INVALID_VARIABILITY_PARAM',
+      message: 'Global processing time CV must be between 0 and 2.',
+      messageAr: 'معامل تباين زمن التشغيل العام (CV) يجب أن يكون بين 0 و 2.',
+      targetType: 'shift',
+    });
+  }
+  if (
+    simulationConfig.arrivalCv !== undefined &&
+    (!Number.isFinite(simulationConfig.arrivalCv) ||
+      simulationConfig.arrivalCv < 0 ||
+      simulationConfig.arrivalCv > 2)
+  ) {
+    issues.push({
+      id: 'val_sim_arr_cv',
+      severity: 'error',
+      code: 'INVALID_VARIABILITY_PARAM',
+      message: 'Arrival interval CV must be between 0 and 2.',
+      messageAr: 'معامل تباين فاصل الوصول (CV) يجب أن يكون بين 0 و 2.',
+      targetType: 'shift',
+    });
   }
 
   return issues;

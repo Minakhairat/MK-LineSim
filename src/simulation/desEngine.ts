@@ -50,7 +50,9 @@ import { ResourceAvailabilityState, ResourceCalendarEngine } from './resourceCal
 import { ResourceStateTracker } from './resourceStateTracker';
 import {
   computeInherentAvailability,
+  sampleArrivalIntervalSec,
   sampleRepairDurationSec,
+  sampleStochasticDurationSec,
   sampleTimeToFailureSec,
 } from './failureModels';
 import { computeOeeMetrics } from '../engineering/oeeEngine';
@@ -202,6 +204,7 @@ function distance2D(a: Vec3, b: Vec3): number {
 export class DiscreteEventSimulationEngine {
   private project: ProjectData;
   private rng: () => number;
+  private variabilityRng: () => number;
   private queue = new MinPriorityQueue<InternalEvent>();
   private seqCounter = 0;
   private jobTokenCounter = 0;
@@ -280,8 +283,35 @@ export class DiscreteEventSimulationEngine {
 
   constructor(project: ProjectData) {
     this.project = this.ensureRoutingReady(structuredClone(project));
-    this.rng = mulberry32(this.project.simulationConfig.randomSeed || 4219);
+    const seed = this.project.simulationConfig.randomSeed || 4219;
+    this.rng = mulberry32(seed);
+    this.variabilityRng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
     this.initialize();
+  }
+
+  private sampleArrivalDelaySec(): number {
+    const cfg = this.project.simulationConfig;
+    const mean = resolveArrivalIntervalSec(cfg);
+    return sampleArrivalIntervalSec(mean, cfg.arrivalDistribution, cfg.arrivalCv, this.variabilityRng);
+  }
+
+  private applyProcessingVariability(
+    meanSec: number,
+    stage: ProductionStage,
+    stationObj?: LayoutObject
+  ): number {
+    const cfg = this.project.simulationConfig;
+    const dist =
+      stationObj?.operations.processingTimeDistribution ??
+      stage.processingTimeDistribution ??
+      cfg.processingTimeDistribution ??
+      'fixed';
+    const cv =
+      stationObj?.operations.processingTimeCv ??
+      stage.processingTimeCv ??
+      cfg.processingTimeCv ??
+      0;
+    return sampleStochasticDurationSec(meanSec, dist, cv, this.variabilityRng);
   }
 
   public importFlowchartRoutes(projectSnapshot?: ProjectData): void {
@@ -2188,7 +2218,7 @@ export class DiscreteEventSimulationEngine {
 
   private resumeWaitingSourceIfReady(now: number): void {
     if (this.sourceWaiting?.waiting && !this.sourceTimerScheduled) {
-      const interval = resolveArrivalIntervalSec(this.project.simulationConfig);
+      const interval = this.sampleArrivalDelaySec();
       const readyAt = Math.max(now, this.sourceWaiting.lastReleaseTime + interval);
       if (readyAt < this.project.simulationConfig.durationSec) {
         this.sourceTimerScheduled = true;
@@ -2502,7 +2532,7 @@ export class DiscreteEventSimulationEngine {
       return;
     }
 
-    const nextInterval = resolveArrivalIntervalSec(cfg);
+    const nextInterval = this.sampleArrivalDelaySec();
     if (
       ev.timestamp + nextInterval < cfg.durationSec &&
       !this.sourceTimerScheduled &&
@@ -2957,7 +2987,11 @@ export class DiscreteEventSimulationEngine {
           (stage.setupTimeSec || 0) > 0;
         if (needsSetup) this.setupDoneObjects.add(stationObj.id);
         const convWorkSec = hasConveyorWork
-          ? computeStageProcessingTimeSec(stage, stationObj, chosenWorkers, needsSetup, nextProd, stageAssignedObjs)
+          ? this.applyProcessingVariability(
+              computeStageProcessingTimeSec(stage, stationObj, chosenWorkers, needsSetup, nextProd, stageAssignedObjs),
+              stage,
+              stationObj
+            )
           : 0;
         const activeWorkers = convWorkSec > 0 ? chosenWorkers : [];
 
@@ -3182,7 +3216,11 @@ export class DiscreteEventSimulationEngine {
       const needsSetup = !this.setupDoneObjects.has(stationObj.id) && (stage.setupTimeSec || 0) > 0;
       if (needsSetup) this.setupDoneObjects.add(stationObj.id);
       const setupSec = needsSetup ? computeStageSetupDurationSec(stage, stationObj, chosenWorkers, stageAssignedObjs) : 0;
-      const procBase = computeStageProcessingTimeSec(stage, stationObj, chosenWorkers, false, nextProd, stageAssignedObjs);
+      const procBase = this.applyProcessingVariability(
+        computeStageProcessingTimeSec(stage, stationObj, chosenWorkers, false, nextProd, stageAssignedObjs),
+        stage,
+        stationObj
+      );
       const startAt = now + maxWalkTime;
 
       let walkToken: number | undefined;

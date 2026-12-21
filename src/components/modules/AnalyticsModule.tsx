@@ -22,6 +22,7 @@ import { formatDuration } from '../../utils/units';
 import { oeeBasisUsesSkippedStage } from '../../utils/oeeBasis';
 import { mostLoadedUtilText } from '../../utils/bottleneckLabel';
 import { getT } from '../../i18n/translations';
+import { computeFactoryPhysicsAnalysis } from '../../engineering/factoryPhysicsEngine';
 
 Chart.register(
   BarController,
@@ -511,6 +512,51 @@ export const AnalyticsModule: React.FC = () => {
             </div>
           </div>
         </section>
+
+        {/* Factory Physics & Little's Law Executive Strip */}
+        {(() => {
+          const fp = computeFactoryPhysicsAnalysis(project, result);
+          return (
+            <section className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 pb-2 mb-3">
+                <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                  {isAr
+                    ? 'فيزياء المصنع وقانون ليتل (Factory Physics & Little\'s Law)'
+                    : "Factory Physics & Little's Law Audit"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => useAppStore.getState().setActiveModule('decisionLab')}
+                  className="rounded border border-red-600/30 bg-red-600/10 px-2.5 py-1 text-[11px] font-medium text-red-700 dark:text-red-400 hover:bg-red-600 hover:text-white transition-colors"
+                >
+                  {isAr ? 'فتح مختبر القرارات (مونت كارلو / Yamazumi / ROI)' : 'Open Decision Lab (Monte Carlo / Yamazumi / ROI)'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'زمن التشغيل الصافي T₀' : 'Raw Process Time T₀'}</div>
+                  <div className="font-mono-tabular font-semibold">{formatDuration(fp.rawProcessTimeSec)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'المخزون الحرج W₀' : 'Critical WIP W₀'}</div>
+                  <div className="font-mono-tabular font-semibold text-sky-700 dark:text-sky-400">{fp.criticalWip.toFixed(1)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'كفاءة التدفق (Flow Eff.)' : 'Flow Efficiency'}</div>
+                  <div className="font-mono-tabular font-semibold">{fp.flowEfficiencyPct.toFixed(1)}%</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'تدقيق ليتل (TH × CT)' : "Little's Law WIP"}</div>
+                  <div className="font-mono-tabular font-semibold">{fp.littlesLawWip.toFixed(1)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'معيار PWC' : 'PWC Benchmark'}</div>
+                  <div className="font-mono-tabular font-semibold">{fp.pwcThroughputAtActualWip.toFixed(1)} u/hr</div>
+                </div>
+              </div>
+            </section>
+          );
+        })()}
 
         {/* Charts 2x2 Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

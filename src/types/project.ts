@@ -14,7 +14,8 @@ export type WorkspaceModuleId =
   | 'analytics'
   | 'scenarios'
   | 'reports'
-  | 'validation';
+  | 'validation'
+  | 'decisionLab';
 
 export type ViewportMode = '2d' | '3d' | 'split' | 'flowchart' | 'simulation';
 export type CameraPreset = 'perspective' | 'top' | 'front' | 'side';
@@ -171,6 +172,8 @@ export interface GeometricProps {
 
 export type FailureDistributionType = 'exponential' | 'fixed' | 'weibull';
 export type RepairDistributionType = 'exponential' | 'fixed' | 'triangular' | 'lognormal';
+export type ProcessingTimeDistribution = 'fixed' | 'normal' | 'lognormal' | 'triangular' | 'uniform';
+export type ArrivalDistribution = 'fixed' | 'exponential' | 'normal';
 export type InterruptionPolicy = 'stop_immediately' | 'finish_current_cycle' | 'continue_during_break';
 export type ShiftEndPolicy = 'stop_immediately' | 'finish_current_cycle';
 export type DispatchingRule = 'fixed_sequence' | 'product_priority' | 'weighted_mix' | 'round_robin';
@@ -187,6 +190,8 @@ export interface PlannedMaintenanceWindow {
 
 export interface OperationalProps {
   processingTimeSec: number;
+  processingTimeDistribution?: ProcessingTimeDistribution;
+  processingTimeCv?: number; // coefficient of variation (stdDev / mean), 0 = deterministic
   setupTimeSec: number;
   loadingTimeSec: number;
   unloadingTimeSec: number;
@@ -314,6 +319,8 @@ export interface ProductionStage {
   batchSize?: number; // items grouped into 1 batch/pallet per cycle (>=1)
   batchMode?: BatchMode;
   batchTransferTimeSec?: number; // optional transfer delay after batch operation (s)
+  processingTimeDistribution?: ProcessingTimeDistribution;
+  processingTimeCv?: number; // coefficient of variation (0 = deterministic)
 }
 
 export interface ProductionRoute {
@@ -375,6 +382,10 @@ export interface ShiftDefinition {
 export interface SimulationConfig {
   durationSec: number; // e.g., 28800 for 8-hour shift
   arrivalIntervalSec: number; // inter-arrival time of raw material / orders
+  arrivalDistribution?: ArrivalDistribution; // 'fixed' (default), 'exponential', or 'normal'
+  arrivalCv?: number; // CV for normal arrivals (0 = deterministic)
+  processingTimeDistribution?: ProcessingTimeDistribution; // global default when stage/object not specified
+  processingTimeCv?: number; // global default CV (0 = deterministic)
   maxPlannedUnits: number; // 0 = unlimited up to shift duration / product target
   speedMultiplier: number; // 1x..200x
   enableBreakdowns: boolean;
@@ -780,8 +791,23 @@ export interface ScenarioRecord {
     shiftDurationSec: number;
     enableBreakdowns: boolean;
     targetProduction: number;
+    capexCost?: number; // optional investment CAPEX for ROI / payback comparison
   };
   result?: SimulationResult;
+}
+
+export interface FactoryEconomicsConfig {
+  currency: 'USD' | 'EGP' | 'EUR' | 'SAR';
+  sellingPricePerUnit: number;
+  rawMaterialCostPerUnit: number;
+  scrapCostPerUnit: number;
+  reworkCostPerCycle: number;
+  workerHourlyWage: number;
+  machineHourlyOperatingCost: number;
+  fixedOverheadPerShift: number;
+  shiftsPerDay: number;
+  workingDaysPerYear: number;
+  annualDiscountRatePct: number;
 }
 
 export interface ValidationIssue {
@@ -814,6 +840,7 @@ export interface ProjectData {
   routes: ProductionRoute[];
   workers: WorkerDefinition[];
   simulationConfig: SimulationConfig;
+  economics?: FactoryEconomicsConfig;
   lastSimulationResult?: SimulationResult;
   importNotes?: string[]; // assumptions made when an older or incomplete file was opened; cleared by the user
   scenarios: ScenarioRecord[];

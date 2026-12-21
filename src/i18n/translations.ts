@@ -20,6 +20,7 @@ export const TRANSLATIONS = {
       scenarios: 'Scenarios',
       reports: 'Reports',
       validation: 'Validation',
+      decisionLab: 'Decision Lab',
     },
     views: {
       view2d: '2D View',
@@ -670,6 +671,11 @@ export const TRANSLATIONS = {
           desc: 'Versioned project schema including geometry, processes, workers, and scenarios.',
           btn: 'Export JSON',
         },
+        {
+          title: 'Executive Consulting Decision Brief (PDF)',
+          desc: 'Boardroom summary covering Factory Physics, Little\'s Law, Yamazumi, Six Big Losses, Unit Cost & COPQ.',
+          btn: 'Export Executive PDF',
+        },
       ],
     },
     flowchart: {
@@ -769,6 +775,7 @@ export const TRANSLATIONS = {
       scenarios: 'السيناريوهات',
       reports: 'التقارير',
       validation: 'التحقق والاعتماد',
+      decisionLab: 'مختبر القرارات',
     },
     views: {
       view2d: 'عرض ثنائي الأبعاد',
@@ -1418,6 +1425,11 @@ export const TRANSLATIONS = {
           title: 'أرشيف المشروع الكامل (JSON)',
           desc: 'ملف مشروع كامل يشمل الأبعاد والعمليات والعمال والسيناريوهات.',
           btn: 'تصدير JSON',
+        },
+        {
+          title: 'التقرير الاستشاري التنفيذي للقرارات (PDF)',
+          desc: 'ملخص تنفيذي شامل لفيزياء المصنع، اتزان يامازومي، الفواقد الستة، تكلفة الوحدة وCOPQ.',
+          btn: 'تصدير التقرير التنفيذي PDF',
         },
       ],
     },

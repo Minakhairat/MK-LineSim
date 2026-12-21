@@ -421,6 +421,81 @@ export const SimulationInspectorModule: React.FC = () => {
         </div>
       </section>
 
+      {/* Stochastic Process & Arrival Variability (Optional Real-World Kingman CV Controls) */}
+      <section className="flex flex-col gap-2 border-t border-neutral-200 dark:border-neutral-800 pt-3 min-w-0">
+        <div className="flex items-center justify-between gap-1.5 min-w-0">
+          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+            {isAr ? 'التباين العشوائي للدورات والوصول (CV)' : 'Process & Arrival Variability (CV)'}
+          </h3>
+          <span className="font-mono-tabular text-[10px] text-neutral-500 shrink-0">
+            {(project.simulationConfig.processingTimeDistribution || 'fixed') === 'fixed'
+              ? isAr ? 'ثابت' : 'Fixed'
+              : `${Math.round((project.simulationConfig.processingTimeCv ?? 0) * 100)}%`}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">{isAr ? 'توزيع الدورة' : 'Cycle Dist.'}</span>
+            <select
+              value={project.simulationConfig.processingTimeDistribution || 'fixed'}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  const v = e.target.value as 'fixed' | 'normal' | 'lognormal' | 'triangular' | 'uniform';
+                  draft.simulationConfig.processingTimeDistribution = v;
+                  if (v !== 'fixed' && !(draft.simulationConfig.processingTimeCv && draft.simulationConfig.processingTimeCv > 0)) {
+                    draft.simulationConfig.processingTimeCv = 0.12;
+                  }
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-1 text-[11px]"
+            >
+              <option value="fixed">{isAr ? 'ثابت (Fixed)' : 'Fixed (Deterministic)'}</option>
+              <option value="lognormal">{isAr ? 'لوغاريتمي طبيعي' : 'Log-Normal'}</option>
+              <option value="normal">{isAr ? 'طبيعي (Normal)' : 'Normal'}</option>
+              <option value="triangular">{isAr ? 'مثلثي (Triangular)' : 'Triangular'}</option>
+              <option value="uniform">{isAr ? 'منتظم (Uniform)' : 'Uniform'}</option>
+            </select>
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">{isAr ? 'معامل التباين CV (%)' : 'Process CV (%)'}</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              disabled={(project.simulationConfig.processingTimeDistribution || 'fixed') === 'fixed'}
+              value={Math.round((project.simulationConfig.processingTimeCv ?? 0) * 100)}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  draft.simulationConfig.processingTimeCv = Math.max(0, Math.min(2, (Number(e.target.value) || 0) / 100));
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 font-mono-tabular disabled:opacity-40"
+            />
+          </label>
+          <label className="col-span-2 flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">{isAr ? 'توزيع وصول الخامات' : 'Arrival Distribution'}</span>
+            <select
+              value={project.simulationConfig.arrivalDistribution || 'fixed'}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  const v = e.target.value as 'fixed' | 'exponential' | 'normal';
+                  draft.simulationConfig.arrivalDistribution = v;
+                  if (v === 'normal' && !(draft.simulationConfig.arrivalCv && draft.simulationConfig.arrivalCv > 0)) {
+                    draft.simulationConfig.arrivalCv = 0.15;
+                  }
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-1 text-[11px]"
+            >
+              <option value="fixed">{isAr ? 'ثابت منتظم (Fixed)' : 'Fixed Inter-Arrival'}</option>
+              <option value="normal">{isAr ? 'طبيعي (Normal CV 15%)' : 'Normal (CV 15%)'}</option>
+              <option value="exponential">{isAr ? 'عشوائي (Poisson / Exponential)' : 'Exponential (Poisson)'}</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
       {/* Diagnostic Panel: Theoretical vs. Actual Throughput & Cycle Deviation Insights */}
       <section className="flex flex-col gap-2.5 border-t border-neutral-200 dark:border-neutral-800 pt-3 min-w-0">
         <div className="flex items-center justify-between gap-1.5 min-w-0">
