@@ -16,9 +16,11 @@ import {
   Settings2,
   Sparkles,
   Trash2,
+  Undo2,
   User,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
@@ -26,9 +28,13 @@ import {
   ConsultantChatMessage,
   GeminiModelInfo,
   chatWithIndustrialConsultant,
+  summarizeHighlights,
   verifyGeminiKeyAndListModels,
 } from '../../engineering/aiLineArchitect';
-import { validateProject } from '../../simulation/validator';
+import {
+  AiExecutorBridge,
+  executeAiCommands,
+} from '../../engineering/aiAgentController';
 
 interface AiLineArchitectModalProps {
   open: boolean;
@@ -40,6 +46,14 @@ const GEMINI_MODEL_STORAGE = 'mk_linesim_gemini_model';
 const GEMINI_MODELS_CACHE_STORAGE = 'mk_linesim_gemini_models_cache';
 
 const QUICK_CHIPS = [
+  {
+    id: 'run_mc_and_optimize',
+    highlight: true,
+    labelAr: '⚡ شغّل Monte Carlo وطبّق اقتراحك مباشر',
+    labelEn: '⚡ Run Monte Carlo & apply fix live',
+    promptAr: 'شغل لي انت ال monte carlo و اعمل اقتراحك ، و خليني اشوف اللي بتعمله مباشر',
+    promptEn: 'Run Monte Carlo and apply your recommendation live so I can watch every step.',
+  },
   {
     id: 'explain_report',
     labelAr: 'اشرحلي التقرير والنتائج الحالية',
@@ -53,13 +67,6 @@ const QUICK_CHIPS = [
     labelEn: 'How to fix bottleneck & boost output?',
     promptAr: 'إيه سبب نقطة الخنق الحالية في الخط، وإيه أفضل خطوات هندسية عملية تزود الإنتاج بأقل تكلفة؟',
     promptEn: 'Why is the current bottleneck happening, and what are the highest-ROI engineering improvements to boost throughput?',
-  },
-  {
-    id: 'coach_usage',
-    labelAr: 'ساعدني أستخدم البرنامج صح',
-    labelEn: 'Guide me on using MK LineSim',
-    promptAr: 'ساعدني أستخدم MK LineSim بأفضل شكل خطوة بخطوة، وإزاي أتأكد إن أرقامه مطابقة لمصنعي الحقيقي؟',
-    promptEn: 'Guide me step-by-step on getting the most out of MK LineSim and verifying accuracy against real plant data.',
   },
   {
     id: 'build_cooler_40m',
@@ -81,15 +88,89 @@ const QUICK_CHIPS = [
   },
 ];
 
+function renderInlineMarkdown(line: string): React.ReactNode {
+  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, i) => {
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      return (
+        <strong key={i} className="font-bold text-neutral-950 dark:text-white">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      return (
+        <code
+          key={i}
+          className="rounded bg-neutral-100 dark:bg-neutral-800 px-1 py-0.5 font-mono text-[11px]"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={i}>{tok}</React.Fragment>;
+  });
+}
+
+function renderFormattedChatText(text: string): React.ReactNode {
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="space-y-1 break-words">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={idx} className="h-1" />;
+
+        // Headings: #, ##, ###
+        const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <div
+              key={idx}
+              className="pt-1 text-xs font-bold text-indigo-800 dark:text-indigo-300"
+            >
+              {renderInlineMarkdown(headingMatch[1])}
+            </div>
+          );
+        }
+
+        // Bullets: *, -, •
+        const bulletMatch = line.match(/^(?:[-*•])\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 ps-1">
+              <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-500" />
+              <span className="flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+
+        // Numbered list: 1. / 1)
+        const numMatch = line.match(/^(\d+[.)])\s+(.+)$/);
+        if (numMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-1.5 ps-0.5">
+              <span className="font-bold text-indigo-600 dark:text-indigo-400 shrink-0">
+                {numMatch[1]}
+              </span>
+              <span className="flex-1">{renderInlineMarkdown(numMatch[2])}</span>
+            </div>
+          );
+        }
+
+        return <p key={idx}>{renderInlineMarkdown(line)}</p>;
+      })}
+    </div>
+  );
+}
+
 export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open, onClose }) => {
   const language = useAppStore((s) => s.language);
   const project = useAppStore((s) => s.project);
   const validationIssues = useAppStore((s) => s.validationIssues);
   const liveSimResult = useAppStore((s) => s.project.lastSimulationResult);
-  const importProjectJson = useAppStore((s) => s.importProjectJson);
-  const runFullShiftSimulation = useAppStore((s) => s.runFullShiftSimulation);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
   const setViewportMode = useAppStore((s) => s.setViewportMode);
+  const undo = useAppStore((s) => s.undo);
 
   const isAr = language === 'ar';
 
@@ -250,20 +331,60 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         setKeyStatus('connected');
       }
 
-      let builtSummary: ConsultantChatMessage['builtProjectSummary'] | undefined;
-      if (turn.generated) {
-        const genProj = turn.generated.project;
-        const issues = validateProject(genProj);
-        const errCnt = issues.filter((i) => i.severity === 'error').length;
-        const ok = await importProjectJson(JSON.stringify(genProj));
-        if (ok) {
-          void runFullShiftSimulation();
+      const botMsgId = `a_${Date.now()}`;
+      const botMsg: ConsultantChatMessage = {
+        id: botMsgId,
+        role: 'assistant',
+        text: turn.replyText,
+        timestamp: new Date().toISOString(),
+        executedActions: [],
+        warningNote: turn.warningNote,
+      };
+      setMessages((prev) => [...prev, botMsg]);
+
+      const actionsToRun = turn.actions && turn.actions.length > 0
+        ? turn.actions
+        : turn.generated
+        ? [
+            { type: 'build_factory' as const, blueprint: turn.generated.blueprint },
+            { type: 'run_simulation' as const },
+          ]
+        : [];
+
+      if (actionsToRun.length > 0) {
+        setSettingsExpanded(false);
+        const bridge: AiExecutorBridge = {
+          getProject: () => useAppStore.getState().project,
+          getLanguage: () => useAppStore.getState().language,
+          setActiveModule: (mod) => useAppStore.getState().setActiveModule(mod),
+          setViewportMode: (vp) => useAppStore.getState().setViewportMode(vp),
+          setDecisionLabTab: (tab) => useAppStore.getState().setDecisionLabTab(tab),
+          setLatestMonteCarloReport: (rep) => useAppStore.getState().setLatestMonteCarloReport(rep),
+          setLatestTocReport: (rep) => useAppStore.getState().setLatestTocReport(rep),
+          setGuidedModeOpen: (isOpen) => useAppStore.getState().setGuidedModeOpen(isOpen),
+          setLanguage: (lang) => useAppStore.getState().setLanguage(lang),
+          commitProjectEdit: (updater) => useAppStore.getState().commitProjectEdit(updater),
+          importProjectJson: (raw) => useAppStore.getState().importProjectJson(raw),
+          runFullShiftSimulation: () => useAppStore.getState().runFullShiftSimulation(),
+          addScenario: (sc) => useAppStore.getState().addScenario(sc),
+        };
+
+        const execRes = await executeAiCommands(actionsToRun, bridge, (liveLogs) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === botMsgId ? { ...m, executedActions: liveLogs } : m))
+          );
+        });
+
+        let builtSummary: ConsultantChatMessage['builtProjectSummary'] | undefined;
+        if (execRes.builtProject) {
+          const { project: builtProj, blueprint: builtBp, validationErrors } = execRes.builtProject;
+          const hl = summarizeHighlights(builtBp, builtProj);
           builtSummary = {
-            projectName: genProj.name,
-            stageCount: genProj.stages.length,
-            workerCount: genProj.workers.length,
-            validationErrors: errCnt,
-            highlights: isAr ? turn.generated.parsedHighlightsAr : turn.generated.parsedHighlightsEn,
+            projectName: builtProj.name,
+            stageCount: builtProj.stages.length,
+            workerCount: builtProj.workers.length,
+            validationErrors,
+            highlights: isAr ? hl.ar : hl.en,
             engineLabel:
               turn.engineUsed === 'gemini_api'
                 ? `Gemini (${turn.modelUsed})`
@@ -271,22 +392,20 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                 ? 'المحرك الذكي المدمج'
                 : 'Built-In Smart Engine',
           };
+          setLastBuiltMsgId(botMsgId);
         }
-      }
 
-      const botMsgId = `a_${Date.now()}`;
-      const botMsg: ConsultantChatMessage = {
-        id: botMsgId,
-        role: 'assistant',
-        text: turn.replyText,
-        timestamp: new Date().toISOString(),
-        builtProjectSummary: builtSummary,
-        warningNote: turn.warningNote,
-      };
-      setMessages((prev) => [...prev, botMsg]);
-      if (builtSummary) {
-        setLastBuiltMsgId(botMsgId);
-        setSettingsExpanded(false);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === botMsgId
+              ? {
+                  ...m,
+                  executedActions: execRes.logs,
+                  builtProjectSummary: builtSummary,
+                }
+              : m
+          )
+        );
       }
     } catch (err) {
       setMessages((prev) => [
@@ -559,14 +678,14 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
               <span>
                 {isAr
-                  ? 'أهلاً بك! أنا مستشارك الصناعي داخل MK LineSim'
-                  : 'Welcome! I am your live Industrial Consultant inside MK LineSim'}
+                  ? 'أهلاً بك! أنا مستشارك الصناعي داخل MK LineSim — وبقدر أتحكم في البرنامج مباشرة!'
+                  : 'Welcome! I am your live Agentic Consultant — I can operate MK LineSim directly!'}
               </span>
             </div>
-            <p className="text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+            <p className="text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-300 whitespace-pre-line">
               {isAr
-                ? 'أقدر أساعدك في 3 حاجات داخل محادثة مستمرة معاك وانت فاتح المصنع:\n1) تبني أي خط إنتاج 2D و 3D بالوصف (زي سير 40م وعليه 39 مرحلة و48 عامل، أو خط لحام بسيور منفصلة).\n2) أشرحلك أي تقرير أو رقم مش واضح (OEE، نقطة الخنق، Monte Carlo، Factory Physics).\n3) أقترحلك تعديلات هندسية وأساعدك تستخدم البرنامج خطوة بخطوة.'
-                : 'I work alongside your open workspace in a continuous conversation to:\n1) Build any 2D/3D production line from plain text (shared long belts or point-to-point machines).\n2) Explain every KPI, bottleneck, OEE, Monte Carlo, and Factory Physics chart using your live numbers.\n3) Suggest ROI-backed improvements and guide you through MK LineSim.'}
+                ? 'أطلب مني أي حاجة وهنفّذها قدامك لايف:\n1) أشغّلك Monte Carlo أو TOC Optimizer وأفتحلك الرسوم البيانية وأطبّقلك التحسين مباشرة على نقطة الخنق بدون مسح خطك.\n2) أحفظلك سيناريوهات قبل وبعد وأقارنها قدامك، أو أعدّل الوردية/SMED/الأعطال، أو أصدّرلك تقرير PDF.\n3) أبني لك أي خط إنتاج 2D و 3D بالوصف، أو أشرحلك أي رقم وتقرير في المصنع.'
+                : 'Ask me to operate the app live in front of you:\n1) Run Monte Carlo or TOC Optimizer, open charts, and apply safe in-place bottleneck improvements (Ctrl+Z undoable).\n2) Save & compare Before/After Scenarios, tune Shift/SMED/Breakdowns, or export Executive PDF.\n3) Build brand-new 2D/3D production lines from text, or explain every live KPI & chart.'}
             </p>
           </div>
         )}
@@ -574,6 +693,13 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         {messages.map((msg) => {
           const isUser = msg.role === 'user';
           const showLiveKpis = msg.id === lastBuiltMsgId && Boolean(liveSimResult);
+          const hasEdits = Boolean(
+            msg.executedActions?.some(
+              (a) =>
+                a.status === 'done' &&
+                (a.type === 'apply_stage_patch' || a.type === 'apply_global_patch')
+            )
+          );
           return (
             <div
               key={msg.id}
@@ -596,15 +722,70 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                     : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-800 dark:text-neutral-100'
                 }`}
               >
-                <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                {isUser ? (
+                  <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                ) : (
+                  renderFormattedChatText(msg.text)
+                )}
+
+                {msg.executedActions && msg.executedActions.length > 0 && (
+                  <div
+                    data-testid="ai-executed-actions"
+                    className="rounded-lg border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/60 dark:bg-indigo-950/30 p-2 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-indigo-900 dark:text-indigo-200">
+                      <span className="flex items-center gap-1">
+                        <Zap className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />
+                        {isAr ? 'التنفيذ المباشر على البرنامج:' : 'Live App Actions:'}
+                      </span>
+                      {hasEdits && (
+                        <button
+                          type="button"
+                          onClick={() => undo()}
+                          className="flex items-center gap-1 rounded bg-white dark:bg-neutral-900 border border-indigo-200 dark:border-indigo-800 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 cursor-pointer"
+                          title="Ctrl+Z"
+                        >
+                          <Undo2 className="w-2.5 h-2.5" />
+                          <span>{isAr ? 'تراجع (Ctrl+Z)' : 'Undo (Ctrl+Z)'}</span>
+                        </button>
+                      )}
+                    </div>
+                    <ul className="space-y-1">
+                      {msg.executedActions.map((act) => (
+                        <li
+                          key={act.id}
+                          className="flex items-start gap-1.5 text-[10px] leading-snug text-neutral-800 dark:text-neutral-200"
+                        >
+                          {act.status === 'done' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                          ) : act.status === 'error' ? (
+                            <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+                          ) : (
+                            <Loader2 className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin text-indigo-600" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold">
+                              {isAr ? act.labelAr : act.labelEn}
+                            </div>
+                            {(isAr ? act.detailAr : act.detailEn) && (
+                              <div className="text-[9.5px] text-neutral-600 dark:text-neutral-400 font-mono-tabular break-words">
+                                {isAr ? act.detailAr : act.detailEn}
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {msg.warningNote && (
                   <div className="flex items-start gap-1.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-[10px] text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>
                       {isAr
-                        ? `ملاحظة Gemini: ${msg.warningNote} — تم التنفيذ بالمحرك المدمج.`
-                        : `Gemini notice: ${msg.warningNote} — handled via Built-In Engine.`}
+                        ? `ملاحظة Gemini: ${msg.warningNote}`
+                        : `Gemini notice: ${msg.warningNote}`}
                     </span>
                   </div>
                 )}
@@ -699,7 +880,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         {sending && (
           <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
             <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-            <span>{isAr ? 'المستشار الذكي يحلل طلبك...' : 'AI Consultant is thinking...'}</span>
+            <span>{isAr ? 'المستشار الذكي ينفّذ طلبك الآن...' : 'AI Consultant is executing live...'}</span>
           </div>
         )}
         <div ref={messagesEndRef} />
@@ -715,7 +896,11 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               data-testid={`ai-chip-${chip.id}`}
               disabled={sending}
               onClick={() => void handleSendMessage(isAr ? chip.promptAr : chip.promptEn)}
-              className="shrink-0 rounded-full border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-2.5 py-1 text-[10px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold transition-colors cursor-pointer ${
+                chip.highlight
+                  ? 'border-violet-400 dark:border-violet-600 bg-violet-50 dark:bg-violet-950/50 text-violet-800 dark:text-violet-200 hover:bg-violet-100 dark:hover:bg-violet-900/60'
+                  : 'border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300'
+              }`}
             >
               {isAr ? chip.labelAr : chip.labelEn}
             </button>
@@ -736,8 +921,8 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
             }}
             placeholder={
               isAr
-                ? 'اوصف خط إنتاج لبنائه، أو اسأل عن أي تقرير أو رقم في البرنامج...'
-                : 'Describe a production line to build, or ask about any report or KPI...'
+                ? 'اطلب مني أشغّل Monte Carlo، أطبّق تحسين مباشر، أبني خط جديد، أو أشرحلك أي تقرير...'
+                : 'Ask me to run Monte Carlo, apply live improvements, build a new line, or explain any KPI...'
             }
             className="flex-1 resize-none rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 px-2.5 py-2 text-xs leading-relaxed text-neutral-900 dark:text-neutral-100 focus:border-indigo-500 focus:bg-white dark:focus:bg-neutral-900 focus:outline-none"
           />

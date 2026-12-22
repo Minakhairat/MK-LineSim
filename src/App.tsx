@@ -121,7 +121,8 @@ export default function App() {
   );
   const [mobilePropsOpen, setMobilePropsOpen] = React.useState(false);
   const [guideOpen, setGuideOpen] = React.useState(false);
-  const [guidedModeOpen, setGuidedModeOpen] = React.useState(false);
+  const guidedModeOpen = useAppStore((s) => s.guidedModeOpen);
+  const setGuidedModeOpen = useAppStore((s) => s.setGuidedModeOpen);
   const [aiArchitectOpen, setAiArchitectOpen] = React.useState(false);
   const [simpleNavEnabled, setSimpleNavEnabled] = React.useState(true);
   const [cadMenuOpen, setCadMenuOpen] = React.useState(false);
@@ -528,7 +529,7 @@ export default function App() {
             </button>
 
             <button
-              onClick={() => setGuidedModeOpen((v) => !v)}
+              onClick={() => setGuidedModeOpen(!guidedModeOpen)}
               data-testid="guided-mode-toggle"
               title={isAr ? 'الوضع المرشد المبسط (5 خطوات فقط)' : 'Guided Simplified Mode (5 Steps)'}
               className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${

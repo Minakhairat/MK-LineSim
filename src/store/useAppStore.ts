@@ -26,6 +26,16 @@ import { createDesertAirCoolerProject } from '../data/sampleProject';
 import { BUILTIN_EQUIPMENT_TEMPLATES } from '../data/equipmentCatalog';
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
+import type { MonteCarloReport } from '../engineering/monteCarloEngine';
+import type { TocOptimizationReport } from '../engineering/lineBalancingEngine';
+
+export type DecisionLabTabId =
+  | 'monteCarlo'
+  | 'yamazumi'
+  | 'physics'
+  | 'economics'
+  | 'fleet'
+  | 'calibration';
 import {
   cancelSimulationWorker,
   runFullSimulationInWorker,
@@ -107,6 +117,12 @@ interface AppState {
   simWorkerProgressPct: number;
   simActiveRequestId: string | null;
 
+  // Decision Lab & Guided Mode shared state (controllable by UI & AI Agent)
+  decisionLabTab: DecisionLabTabId;
+  latestMonteCarloReport: MonteCarloReport | null;
+  latestTocReport: TocOptimizationReport | null;
+  guidedModeOpen: boolean;
+
   // Export capture hooks registered by 2D/3D viewports
   capture3DPng: (() => string | null) | null;
   get2DSvgElement: (() => SVGSVGElement | null) | null;
@@ -118,6 +134,10 @@ interface AppState {
   setTheme: (theme: AppTheme) => void;
   setLanguage: (lang: AppLanguage) => void;
   setActiveModule: (mod: WorkspaceModuleId) => void;
+  setDecisionLabTab: (tab: DecisionLabTabId) => void;
+  setLatestMonteCarloReport: (report: MonteCarloReport | null) => void;
+  setLatestTocReport: (report: TocOptimizationReport | null) => void;
+  setGuidedModeOpen: (open: boolean) => void;
   setViewportMode: (mode: ViewportMode) => void;
   setCameraPreset: (preset: CameraPreset) => void;
   setVisualVariant: (variant: VisualVariant) => void;
@@ -278,6 +298,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   simWorkerProgressPct: 0,
   simActiveRequestId: null,
 
+  decisionLabTab: 'monteCarlo',
+  latestMonteCarloReport: null,
+  latestTocReport: null,
+  guidedModeOpen: false,
+
   capture3DPng: null,
   get2DSvgElement: null,
 
@@ -366,6 +391,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setActiveModule: (activeModule) => set({ activeModule }),
+  setDecisionLabTab: (decisionLabTab) => set({ decisionLabTab }),
+  setLatestMonteCarloReport: (latestMonteCarloReport) => set({ latestMonteCarloReport }),
+  setLatestTocReport: (latestTocReport) => set({ latestTocReport }),
+  setGuidedModeOpen: (guidedModeOpen) => set({ guidedModeOpen }),
   setViewportMode: (viewportMode) => set({ viewportMode }),
   setCameraPreset: (cameraPreset) => set({ cameraPreset }),
   setVisualVariant: (visualVariant) => set({ visualVariant }),
