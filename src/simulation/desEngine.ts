@@ -4221,8 +4221,31 @@ export class DiscreteEventSimulationEngine {
         ? { x: toObj.geometry.position.x, y: toObj.geometry.dimensions.height, z: toObj.geometry.position.z }
         : rawStart;
 
-    const fromConv = explicitConveyorStage ? undefined : findNearestConveyor(rawStart, fromStage?.conveyorObjectId);
-    const toConv = explicitConveyorStage ? undefined : findNearestConveyor(rawEnd, nextStage.conveyorObjectId);
+    const fromConv = explicitConveyorStage
+      ? undefined
+      : fromStage?.conveyorObjectId
+      ? findNearestConveyor(rawStart, fromStage.conveyorObjectId)
+      : (() => {
+          const cand = findNearestConveyor(rawStart);
+          if (
+            cand &&
+            fromObj &&
+            cand.connectedToIds.length > 0 &&
+            cand.connectedToIds.includes(fromObj.id) &&
+            (!toObj || !cand.connectedToIds.includes(toObj.id))
+          ) {
+            return undefined;
+          }
+          return cand;
+        })();
+    const fromConvFeedsToObjDirectly = Boolean(
+      fromConv && toObj && fromConv.connectedToIds.includes(toObj.id)
+    );
+    const toConv = explicitConveyorStage
+      ? undefined
+      : fromConvFeedsToObjDirectly
+      ? fromConv
+      : findNearestConveyor(rawEnd, nextStage.conveyorObjectId);
 
     const transferConvCandidate = fromConv;
     const transferConvFull =
@@ -4326,13 +4349,19 @@ export class DiscreteEventSimulationEngine {
 
       const waypoints: Vec3[] = [pStart];
       if (toConv && toConv.id !== fromConv.id) {
-        const bridge = allConveyors.find(
-          (c) =>
-            c.id !== fromConv.id &&
-            c.id !== toConv.id &&
-            fromConv.productionLineId &&
-            c.productionLineId === fromConv.productionLineId
-        );
+        const zMin = Math.min(fromConv.geometry.position.z, toConv.geometry.position.z);
+        const zMax = Math.max(fromConv.geometry.position.z, toConv.geometry.position.z);
+        const isParallelArms = zMax - zMin > 0.5;
+        const bridge = isParallelArms
+          ? allConveyors.find((c) => {
+              if (c.id === fromConv.id || c.id === toConv.id) return false;
+              if (!fromConv.productionLineId || c.productionLineId !== fromConv.productionLineId) return false;
+              const angleDiffRad = ((c.geometry.rotationDeg - fromConv.geometry.rotationDeg) * Math.PI) / 180;
+              const isCrossOriented = Math.abs(Math.sin(angleDiffRad)) > 0.7;
+              const cz = c.geometry.position.z;
+              return isCrossOriented && cz >= zMin - 0.5 && cz <= zMax + 0.5;
+            })
+          : undefined;
         if (bridge) {
           waypoints.push({
             x: bridge.geometry.position.x,

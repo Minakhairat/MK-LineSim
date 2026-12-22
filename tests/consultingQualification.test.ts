@@ -174,3 +174,139 @@ test('Empirical Plant Calibration & V&V Certificate: Welch t-test certifies matc
   assert.ok(failReport.throughputAudit.biasPct > 20);
   assert.ok(failReport.calibrationActionsEn.length > 0 && failReport.calibrationActionsAr.length > 0);
 });
+
+test('Point-to-point multi-conveyor straight line routes along dedicated inter-machine belts without false U-shape bridge back-routing', () => {
+  const proj = createDesertAirCoolerProject();
+  proj.productionLines = [
+    {
+      ...proj.productionLines[0],
+      id: 'line_p2p',
+      name: 'Point-to-Point Multi-Conveyor Line',
+      type: 'straight',
+    },
+  ];
+  proj.layoutObjects = [];
+  proj.stages = [];
+  proj.workers = [];
+
+  const stationCount = 5;
+  for (let i = 0; i < stationCount; i++) {
+    const objId = `m_${i + 1}`;
+    const stId = `s_${i + 1}`;
+    const x = 4 + i * 5.0;
+    proj.layoutObjects.push({
+      id: objId,
+      name: `Machine ${i + 1}`,
+      kind: 'machine',
+      category: 'welding_machine',
+      templateId: 'tpl_welding_machine',
+      productionLineId: 'line_p2p',
+      stageId: stId,
+      connectedToIds: i < 3 ? [`conv_${i + 1}_${i + 2}`] : i === 3 ? ['m_5'] : [],
+      geometry: {
+        position: { x, y: 0, z: 8 },
+        dimensions: { length: 1.8, width: 1.5, height: 2.0 },
+        rotationDeg: 0,
+        clearanceM: 0.4,
+      },
+      operations: {
+        processingTimeSec: 20,
+        setupTimeSec: 0,
+        loadingTimeSec: 0,
+        unloadingTimeSec: 0,
+        capacity: 1,
+        availability: 1,
+        requiredOperators: 0,
+      },
+      rendering: { color: '#DC2626', visible: true, locked: false, layer: 'equipment' },
+    });
+
+    proj.stages.push({
+      id: stId,
+      code: `OP-${(i + 1) * 10}`,
+      name: `Stage ${i + 1}`,
+      description: '',
+      processingTimeSec: 20,
+      setupTimeSec: 0,
+      loadingTimeSec: 0,
+      unloadingTimeSec: 0,
+      requiredWorkers: 0,
+      requiredMachines: 1,
+      inputQty: 1,
+      outputQty: 1,
+      scrapRate: 0,
+      reworkProbability: 0,
+      bufferCapacity: 4,
+      predecessorIds: i > 0 ? [`s_${i}`] : [],
+      successorIds: i < stationCount - 1 ? [`s_${i + 2}`] : [],
+      assignedObjectIds: [objId],
+      conveyorObjectId: i < 3 ? `conv_${i + 1}_${i + 2}` : undefined,
+    });
+
+    if (i < 3) {
+      proj.layoutObjects.push({
+        id: `conv_${i + 1}_${i + 2}`,
+        name: `Sensor Belt ${i + 1}-${i + 2}`,
+        kind: 'conveyor',
+        category: 'conveyor_belt',
+        templateId: 'tpl_conveyor_belt',
+        productionLineId: 'line_p2p',
+        connectedToIds: [`m_${i + 2}`],
+        geometry: {
+          position: { x: x + 2.5, y: 0, z: 8 },
+          dimensions: { length: 3.0, width: 0.75, height: 0.85 },
+          rotationDeg: 0,
+          clearanceM: 0.2,
+        },
+        operations: {
+          processingTimeSec: 0,
+          setupTimeSec: 0,
+          loadingTimeSec: 0,
+          unloadingTimeSec: 0,
+          capacity: 4,
+          availability: 1,
+          requiredOperators: 0,
+          speedMps: 0.25,
+          productSpacingM: 0.15,
+          direction: 1,
+        },
+        rendering: { color: '#334155', visible: true, locked: false, layer: 'conveyors' },
+      });
+    }
+  }
+
+  const routeStageIds = proj.stages.map((s) => s.id);
+  proj.products = [
+    {
+      ...proj.products[0],
+      id: 'p_cab',
+      routeStageIds,
+      entryStageIds: [routeStageIds[0]],
+      targetQuantity: 180,
+      dimensions: { length: 0.55, width: 0.42, height: 0.35 },
+    },
+  ];
+  proj.routes = [{ id: 'r_p2p', name: 'Main', productId: 'p_cab', stageIds: routeStageIds }];
+  proj.simulationConfig = {
+    ...proj.simulationConfig,
+    durationSec: 3600,
+    warmupSec: 0,
+    arrivalIntervalSec: 20,
+    maxPlannedUnits: 180,
+    enableBreakdowns: false,
+    shifts: [{ id: 's1', name: '1h', startSec: 0, durationSec: 3600, breaks: [] }],
+    maintenanceWindows: [],
+  };
+
+  const res = new DiscreteEventSimulationEngine(proj).runToCompletion();
+  // 3 conveyors * (2.7m / 0.25m/s = 10.8s) + 1.6s direct transfer = ~34s total transport time
+  assert.ok(
+    res.kpis.avgTransportTimeSec > 25 && res.kpis.avgTransportTimeSec < 50,
+    `Expected physical transport time ~34s across 3x3m belts, got ${res.kpis.avgTransportTimeSec.toFixed(1)}s`
+  );
+  assert.ok(
+    res.kpis.goodUnits >= 170,
+    `Expected near-full 1h throughput (~173 units at 20s cycle), got ${res.kpis.goodUnits}`
+  );
+});
+
