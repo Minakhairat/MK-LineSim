@@ -493,7 +493,106 @@ export const SimulationInspectorModule: React.FC = () => {
               <option value="exponential">{isAr ? 'عشوائي (Poisson / Exponential)' : 'Exponential (Poisson)'}</option>
             </select>
           </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">{isAr ? 'فترة الإحماء (دقيقة)' : 'Warm-Up (min)'}</span>
+            <input
+              type="number"
+              min={0}
+              max={Math.max(0, Math.floor((project.simulationConfig.durationSec || 28800) / 60) - 1)}
+              step={5}
+              value={Math.round((project.simulationConfig.warmupSec ?? 0) / 60)}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  const mins = Math.max(0, Number(e.target.value) || 0);
+                  const maxSec = Math.max(0, (draft.simulationConfig.durationSec || 28800) - 60);
+                  draft.simulationConfig.warmupSec = Math.min(maxSec, Math.round(mins * 60));
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 font-mono-tabular"
+            />
+          </label>
+          <label className="flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">{isAr ? 'فريق الصيانة (0=مفتوح)' : 'Maint. Crew (0=∞)'}</span>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              step={1}
+              value={project.simulationConfig.maintenanceCrewSize ?? 0}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  draft.simulationConfig.maintenanceCrewSize = Math.max(0, Math.round(Number(e.target.value) || 0));
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 font-mono-tabular"
+            />
+          </label>
+          <label className="col-span-2 flex flex-col gap-0.5">
+            <span className="text-[10px] text-neutral-500">
+              {isAr ? 'زمن التغيير الافتراضي بين المنتجات SKU (ث)' : 'Default SKU Changeover Time (s)'}
+            </span>
+            <input
+              type="number"
+              min={0}
+              max={7200}
+              step={10}
+              value={project.simulationConfig.defaultChangeoverSec ?? 0}
+              onChange={(e) =>
+                commitProjectEdit((draft) => {
+                  draft.simulationConfig.defaultChangeoverSec = Math.max(0, Number(e.target.value) || 0);
+                })
+              }
+              className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 font-mono-tabular"
+            />
+          </label>
         </div>
+        {project.products.length > 1 && (
+          <div className="mt-1 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-2">
+            <div className="text-[10px] font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+              {isAr ? 'مصفوفة التغيير بين المنتجات (SKU A → B بالثانية)' : 'Sequence-Dependent Changeover Matrix (s)'}
+            </div>
+            <div className="flex flex-col gap-1 max-h-28 overflow-y-auto">
+              {project.products.flatMap((fromP) =>
+                project.products
+                  .filter((toP) => toP.id !== fromP.id)
+                  .map((toP) => {
+                    const existing = (project.simulationConfig.changeoverMatrix || []).find(
+                      (e) => !e.stageId && e.fromProductId === fromP.id && e.toProductId === toP.id
+                    );
+                    const val = existing?.changeoverTimeSec ?? project.simulationConfig.defaultChangeoverSec ?? 0;
+                    return (
+                      <div key={`${fromP.id}_${toP.id}`} className="flex items-center justify-between gap-1 text-[10px]">
+                        <span className="truncate text-neutral-600 dark:text-neutral-400">
+                          {fromP.code} → {toP.code}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={15}
+                          value={val}
+                          onChange={(e) => {
+                            const sec = Math.max(0, Number(e.target.value) || 0);
+                            commitProjectEdit((draft) => {
+                              const list = [...(draft.simulationConfig.changeoverMatrix || [])].filter(
+                                (x) => !(!x.stageId && x.fromProductId === fromP.id && x.toProductId === toP.id)
+                              );
+                              list.push({
+                                fromProductId: fromP.id,
+                                toProductId: toP.id,
+                                changeoverTimeSec: sec,
+                              });
+                              draft.simulationConfig.changeoverMatrix = list;
+                            });
+                          }}
+                          className="w-16 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-end font-mono-tabular"
+                        />
+                      </div>
+                    );
+                  })
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Diagnostic Panel: Theoretical vs. Actual Throughput & Cycle Deviation Insights */}

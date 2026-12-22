@@ -23,9 +23,11 @@ import {
   Maximize2,
   Minimize2,
   Play,
+  ShieldCheck,
   Sparkles,
   Square,
   TrendingUp,
+  Truck,
   Zap,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
@@ -34,6 +36,7 @@ import { formatDuration } from '../../utils/units';
 import {
   ArrivalDistribution,
   FactoryEconomicsConfig,
+  PlantCalibrationRecord,
   ProcessingTimeDistribution,
 } from '../../types/project';
 import { computeFactoryPhysicsAnalysis } from '../../engineering/factoryPhysicsEngine';
@@ -52,6 +55,17 @@ import {
   formatCurrency,
   resolveFactoryEconomics,
 } from '../../engineering/economicsEngine';
+import {
+  computeFleetLogisticsAnalysis,
+  FleetLogisticsConfig,
+  resolveDefaultFleetConfig,
+} from '../../engineering/fleetLogisticsEngine';
+import {
+  createExamplePlantCalibrationLog,
+  parsePlantCalibrationCsv,
+  PlantCalibrationReport,
+  runPlantCalibrationAudit,
+} from '../../engineering/calibrationEngine';
 import { exportExecutiveDecisionPdf } from '../../utils/reportExporter';
 
 Chart.register(
@@ -68,7 +82,7 @@ Chart.register(
   Filler
 );
 
-type DecisionTab = 'monteCarlo' | 'yamazumi' | 'physics' | 'economics';
+type DecisionTab = 'monteCarlo' | 'yamazumi' | 'physics' | 'economics' | 'fleet' | 'calibration';
 
 export const DecisionLabModule: React.FC = () => {
   const project = useAppStore((s) => s.project);
@@ -117,6 +131,15 @@ export const DecisionLabModule: React.FC = () => {
   // CAPEX per scenario for ROI calculator
   const [scenarioCapexMap, setScenarioCapexMap] = useState<Record<string, number>>({});
 
+  // Fleet & Intralogistics state
+  const [fleetOverrides, setFleetOverrides] = useState<Partial<FleetLogisticsConfig>>({});
+
+  // Plant Calibration & Empirical V&V state
+  const [calCsvText, setCalCsvText] = useState('');
+  const [calReplications, setCalReplications] = useState(12);
+  const [calRunning, setCalRunning] = useState(false);
+  const [calReport, setCalReport] = useState<PlantCalibrationReport | null>(null);
+
   // Chart refs
   const mcChartRef = useRef<HTMLCanvasElement | null>(null);
   const yamazumiChartRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +164,92 @@ export const DecisionLabModule: React.FC = () => {
     () => (result ? computeShiftEconomics(project, result, economicsCfg) : null),
     [project, result, economicsCfg]
   );
+
+  const defaultFleetCfg = useMemo(() => resolveDefaultFleetConfig(project), [project]);
+  const fleetReport = useMemo(
+    () => (result ? computeFleetLogisticsAnalysis(project, result, fleetOverrides) : null),
+    [project, result, fleetOverrides]
+  );
+
+  const calibrationRecords: PlantCalibrationRecord[] = project.calibrationHistory || [];
+
+  const setCalibrationRecords = (records: PlantCalibrationRecord[]) => {
+    commitProjectEdit((draft) => {
+      draft.calibrationHistory = records;
+    });
+  };
+
+  const handleLoadDemoPlantLog = () => {
+    if (!result) {
+      setToast(
+        isAr ? 'شغّل المحاكاة الكاملة أولاً لتوليد سجل معايرة تجريبي.' : 'Run a full shift simulation first to load a sample plant log.',
+        'error'
+      );
+      return;
+    }
+    const demo = createExamplePlantCalibrationLog(result);
+    setCalibrationRecords(demo);
+    setCalCsvText(
+      [
+        'Shift,GoodUnits,ScrapUnits,DowntimeMin,OeePct,LeadTimeMin',
+        ...demo.map(
+          (r) =>
+            `${r.shiftLabel},${r.actualGoodUnits},${r.actualScrapUnits ?? ''},,${r.actualOeePct ?? ''},${r.actualLeadTimeMin ?? ''}`
+        ),
+      ].join('\n')
+    );
+    setToast(
+      isAr ? 'تم تحميل سجل تجريبي لـ 7 ورديات (استبدله ببيانات مصنعك الحقيقية للمعايرة المعتمدة).' : 'Loaded 7-shift demo log (replace with your real MES/plant shift logs for true certification).',
+      'info'
+    );
+  };
+
+  const handleParseCalibrationCsv = () => {
+    const parsed = parsePlantCalibrationCsv(calCsvText);
+    if (parsed.length === 0) {
+      setToast(
+        isAr ? 'لم يتم العثور على صفوف صالحة. استخدم الصيغة: اسم_الوردية,الإنتاج_السليم,الهالك,أعطال_دقيقة,OEE,زمن_التسليم' : 'No valid rows found. Use format: Shift,GoodUnits[,Scrap,DowntimeMin,OeePct,LeadTimeMin]',
+        'error'
+      );
+      return;
+    }
+    setCalibrationRecords(parsed);
+    setToast(
+      isAr ? `تم استيراد ${parsed.length} وردية حقيقية للمعايرة.` : `Imported ${parsed.length} real plant shifts for calibration.`,
+      'success'
+    );
+  };
+
+  const handleRunCalibration = () => {
+    const records = calibrationRecords.length > 0 ? calibrationRecords : parsePlantCalibrationCsv(calCsvText);
+    if (records.length === 0) {
+      setToast(
+        isAr ? 'أدخل بيانات ورديات مصنع حقيقي أولاً (أو اضغط تحميل سجل تجريبي).' : 'Enter or import real plant shift records first (or load the demo log).',
+        'error'
+      );
+      return;
+    }
+    if (calibrationRecords.length === 0) {
+      setCalibrationRecords(records);
+    }
+    setCalRunning(true);
+    setTimeout(() => {
+      try {
+        const rep = runPlantCalibrationAudit(project, records, calReplications);
+        setCalReport(rep);
+        setToast(
+          isAr
+            ? `اكتملت المعايرة الإحصائية: انحياز ${rep.throughputAudit.biasPct.toFixed(1)}% · MAPE ${rep.throughputAudit.mapePct.toFixed(1)}%`
+            : `Calibration audit complete: Bias ${rep.throughputAudit.biasPct.toFixed(1)}% · MAPE ${rep.throughputAudit.mapePct.toFixed(1)}%`,
+          rep.verdict === 'certified_decision_grade' ? 'success' : 'info'
+        );
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : 'Calibration failed', 'error');
+      } finally {
+        setCalRunning(false);
+      }
+    }, 30);
+  };
 
   const updateEconomics = (partial: Partial<FactoryEconomicsConfig>) => {
     commitProjectEdit((draft) => {
@@ -214,6 +323,8 @@ export const DecisionLabModule: React.FC = () => {
       isAr,
       monteCarlo: mcReport || undefined,
       tocReport: tocReport || undefined,
+      fleetReport: fleetReport || undefined,
+      calibrationReport: calReport || undefined,
     });
     setToast(
       isAr ? 'تم تصدير تقرير القرار الهندسي والتنفيذي PDF' : 'Exported Executive Consulting Decision PDF',
@@ -551,6 +662,8 @@ export const DecisionLabModule: React.FC = () => {
     { id: 'yamazumi', label: isAr ? 'اتزان الخط (Yamazumi) و TOC' : 'Yamazumi & TOC Optimizer', icon: BarChart3 },
     { id: 'physics', label: isAr ? 'فيزياء المصنع و6 فواقد' : 'Factory Physics & 6 Losses', icon: Gauge },
     { id: 'economics', label: isAr ? 'التكلفة الصناعية وعائد ROI' : 'Unit Cost & CAPEX ROI', icon: DollarSign },
+    { id: 'fleet', label: isAr ? 'لوجستيات الرافعات وAGV' : 'Fleet & AGV Logistics', icon: Truck },
+    { id: 'calibration', label: isAr ? 'المعايرة الميدانية وشهادة V&V' : 'Plant Calibration & V&V', icon: ShieldCheck },
   ];
 
   return (
@@ -1413,6 +1526,383 @@ export const DecisionLabModule: React.FC = () => {
                       </tbody>
                     </table>
                   )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: FLEET & AGV INTRALOGISTICS */}
+        {activeTab === 'fleet' && (
+          <div className="flex flex-col gap-4">
+            <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 mb-3">
+                {isAr
+                  ? 'إعدادات مناولة المواد وأسطول الرافعات الشوكية / AGV (محسوبة من أبعاد التخطيط الفعلية)'
+                  : 'Material Handling & Forklift / AGV Fleet Parameters (Derived from Floor Geometry)'}
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'وحدات لكل باليت' : 'Units / Pallet'}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={fleetOverrides.unitsPerPallet ?? defaultFleetCfg.unitsPerPallet}
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({ ...p, unitsPerPallet: Math.max(1, Number(e.target.value) || 1) }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'عدد المركبات (تجاوز)' : 'Active Vehicles'}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={
+                      fleetOverrides.overrideVehicleCount ??
+                      Math.max(1, fleetReport?.detectedVehiclesCount ?? 1)
+                    }
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({
+                        ...p,
+                        overrideVehicleCount: Math.max(1, Math.round(Number(e.target.value) || 1)),
+                      }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'سرعة محمّل (م/ث)' : 'Loaded Speed (m/s)'}</span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0.2}
+                    value={fleetOverrides.loadedSpeedMps ?? defaultFleetCfg.loadedSpeedMps}
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({ ...p, loadedSpeedMps: Math.max(0.2, Number(e.target.value) || 1) }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'سرعة فارغ (م/ث)' : 'Empty Speed (m/s)'}</span>
+                  <input
+                    type="number"
+                    step={0.1}
+                    min={0.2}
+                    value={fleetOverrides.emptySpeedMps ?? defaultFleetCfg.emptySpeedMps}
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({ ...p, emptySpeedMps: Math.max(0.2, Number(e.target.value) || 1.2) }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'زمن رفع وتنزيل (ث)' : 'Pick + Drop (s)'}</span>
+                  <input
+                    type="number"
+                    min={5}
+                    value={fleetOverrides.pickDropTimeSec ?? defaultFleetCfg.pickDropTimeSec}
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({ ...p, pickDropTimeSec: Math.max(5, Number(e.target.value) || 35) }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'توفر البطارية (%)' : 'Battery Avail. (%)'}</span>
+                  <input
+                    type="number"
+                    min={20}
+                    max={100}
+                    value={fleetOverrides.batteryAvailabilityPct ?? defaultFleetCfg.batteryAvailabilityPct}
+                    onChange={(e) =>
+                      setFleetOverrides((p) => ({
+                        ...p,
+                        batteryAvailabilityPct: Math.max(20, Math.min(100, Number(e.target.value) || 88)),
+                      }))
+                    }
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {!fleetReport ? (
+              <div className="rounded border border-dashed border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 p-8 text-center text-xs text-neutral-500">
+                {isAr ? 'شغّل المحاكاة الكاملة أولاً لحساب رحلات الرافعات وAGV.' : 'Run a full shift simulation first to compute forklift / AGV pallet trip demand.'}
+              </div>
+            ) : (
+              <>
+                <div
+                  className={`rounded border p-3.5 text-xs ${
+                    fleetReport.riskLevel === 'healthy'
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100'
+                      : fleetReport.riskLevel === 'tight'
+                      ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100'
+                      : 'border-red-300 bg-red-50 text-red-950 dark:border-red-800 dark:bg-red-950/30 dark:text-red-100'
+                  }`}
+                >
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <Truck className="w-4 h-4 shrink-0" />
+                    <span>{isAr ? 'تقييم سعة اللوجستيات الداخلية (Intralogistics Assessment)' : 'Intralogistics Capacity Assessment'}</span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed">
+                    {isAr ? fleetReport.summaryAr : fleetReport.summaryEn}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                    <div className="text-[11px] text-neutral-500">{isAr ? 'إجمالي رحلات الوردية' : 'Pallet Trips / Shift'}</div>
+                    <div className="mt-1 text-lg font-semibold font-mono-tabular">{fleetReport.totalTripsPerShift}</div>
+                    <div className="text-[10px] font-mono-tabular text-neutral-500">
+                      {isAr
+                        ? `تغذية ${fleetReport.inboundTripsPerShift} · سحب ${fleetReport.outboundTripsPerShift}`
+                        : `In ${fleetReport.inboundTripsPerShift} · Out ${fleetReport.outboundTripsPerShift}`}
+                    </div>
+                  </div>
+                  <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                    <div className="text-[11px] text-neutral-500">{isAr ? 'مسافة الرحلة ذهاب وعودة' : 'Avg Round-Trip Dist.'}</div>
+                    <div className="mt-1 text-lg font-semibold font-mono-tabular">{fleetReport.weightedRoundTripDistM.toFixed(1)} m</div>
+                    <div className="text-[10px] font-mono-tabular text-neutral-500">
+                      {isAr ? `دورة الرحلة: ${fleetReport.avgTripCycleSec.toFixed(0)}ث` : `Cycle: ${fleetReport.avgTripCycleSec.toFixed(0)}s/trip`}
+                    </div>
+                  </div>
+                  <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                    <div className="text-[11px] text-neutral-500">{isAr ? 'استغلال الأسطول (%)' : 'Fleet Utilization'}</div>
+                    <div
+                      className={`mt-1 text-lg font-semibold font-mono-tabular ${
+                        fleetReport.riskLevel === 'healthy'
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : fleetReport.riskLevel === 'tight'
+                          ? 'text-amber-600'
+                          : 'text-red-600'
+                      }`}
+                    >
+                      {fleetReport.fleetUtilizationPct.toFixed(1)}%
+                    </div>
+                    <div className="text-[10px] font-mono-tabular text-neutral-500">
+                      {fleetReport.tripsPerHour.toFixed(1)} / {fleetReport.fleetCapacityTripsPerHr.toFixed(1)} {isAr ? 'رحلة/س' : 'trips/hr'}
+                    </div>
+                  </div>
+                  <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                    <div className="text-[11px] text-neutral-500">{isAr ? 'حجم الأسطول الموصى به' : 'Recommended Fleet'}</div>
+                    <div className="mt-1 text-lg font-semibold font-mono-tabular text-sky-700 dark:text-sky-400">
+                      {fleetReport.requiredVehiclesForTargetUtil}
+                    </div>
+                    <div className="text-[10px] text-neutral-500">
+                      {isAr ? `مركبات المخطط: ${fleetReport.detectedVehiclesCount}` : `On floor: ${fleetReport.detectedVehiclesCount}`}
+                    </div>
+                  </div>
+                  <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                    <div className="text-[11px] text-neutral-500">{isAr ? 'انتظار سحب الباليت (G/G/c)' : 'Pickup Wait (G/G/c)'}</div>
+                    <div className="mt-1 text-lg font-semibold font-mono-tabular">{formatDuration(fleetReport.expectedPickupWaitSec)}</div>
+                    <div className="text-[10px] text-neutral-500">
+                      {isAr ? 'نموذج طوابير Allen-Cunneen' : 'Allen-Cunneen queue est.'}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-x-auto">
+                  <table className="w-full text-start text-xs font-mono-tabular">
+                    <thead className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 text-[11px] text-neutral-500">
+                      <tr>
+                        <th className="px-4 py-2 text-start">{isAr ? 'المركبة' : 'Vehicle'}</th>
+                        <th className="px-3 py-2 text-start">{isAr ? 'النوع' : 'Type'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'الرحلات / وردية' : 'Trips / Shift'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'المسافة المقطوعة (م)' : 'Total Dist (m)'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'زمن التشغيل' : 'Busy Time'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'الاستغلال %' : 'Util %'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fleetReport.vehicles.map((v) => (
+                        <tr key={v.id} className="border-b border-neutral-100 dark:border-neutral-800/60">
+                          <td className="px-4 py-2 font-sans font-medium">{v.name}</td>
+                          <td className="px-3 py-2 font-sans text-neutral-500">{v.category}</td>
+                          <td className="px-3 py-2 text-end">{v.tripsAssignedPerShift.toFixed(1)}</td>
+                          <td className="px-3 py-2 text-end">{v.totalTravelDistanceM.toLocaleString()} m</td>
+                          <td className="px-3 py-2 text-end">{formatDuration(v.busyTimeSec)}</td>
+                          <td className="px-3 py-2 text-end font-semibold">{v.utilizationPct.toFixed(1)}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* TAB 6: EMPIRICAL PLANT CALIBRATION & V&V CERTIFICATE */}
+        {activeTab === 'calibration' && (
+          <div className="flex flex-col gap-4">
+            <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    {isAr
+                      ? 'المعايرة الميدانية مقابل سجل مصنع حقيقي (Empirical Calibration & Welch t-Test V&V)'
+                      : 'Empirical Plant Calibration & Statistical V&V Certificate (Welch t-Test / MAPE)'}
+                  </h3>
+                  <p className="text-[11px] text-neutral-500">
+                    {isAr
+                      ? 'الصق بيانات الإنتاج الحقيقية (CSV من Excel أو MES) لمقارنة النموذج الرقمي بالواقع وإصدار شهادة التطابق الإحصائي.'
+                      : 'Paste historical plant shift logs (CSV from Excel/MES) to validate model bias, MAPE, and Welch t-test p-value before mission-critical commitments.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleLoadDemoPlantLog}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    {isAr ? 'تحميل سجل تجريبي (7 ورديات)' : 'Load 7-Shift Demo Log'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleParseCalibrationCsv}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 px-2.5 py-1.5 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    {isAr ? 'حفظ CSV بالمشروع' : 'Import CSV Rows'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRunCalibration}
+                    disabled={calRunning}
+                    className="flex items-center gap-1.5 rounded bg-red-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-60"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>{calRunning ? t.actions.computing : isAr ? 'تشغيل تدقيق المعايرة V&V' : 'Run V&V Calibration Audit'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                <div className="lg:col-span-2 flex flex-col gap-1">
+                  <span className="text-[10px] font-mono-tabular text-neutral-500">
+                    {isAr
+                      ? 'الصيغة: ShiftLabel, GoodUnits, ScrapUnits, DowntimeMin, OeePct, LeadTimeMin'
+                      : 'CSV format: ShiftLabel, GoodUnits, ScrapUnits, DowntimeMin, OeePct, LeadTimeMin'}
+                  </span>
+                  <textarea
+                    rows={5}
+                    value={calCsvText}
+                    onChange={(e) => setCalCsvText(e.target.value)}
+                    placeholder={`Shift-1,405,28,15,89.4,24.2\nShift-2,418,24,10,92.1,23.5\nShift-3,398,31,18,88.0,25.1`}
+                    className="w-full rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 p-2 font-mono-tabular text-xs"
+                  />
+                </div>
+                <div className="flex flex-col justify-between gap-2 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-3 text-xs">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-neutral-500">{isAr ? 'تكرارات النموذج للمقارنة (N)' : 'Model Replications (N)'}</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={40}
+                      value={calReplications}
+                      onChange={(e) => setCalReplications(Math.max(5, Math.min(40, Number(e.target.value) || 12)))}
+                      className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5 font-mono-tabular"
+                    />
+                  </label>
+                  <div className="text-[11px] text-neutral-600 dark:text-neutral-400">
+                    {isAr
+                      ? `الورديات المحفوظة بالمشروع: ${calibrationRecords.length} وردية`
+                      : `Saved plant shifts in project: ${calibrationRecords.length}`}
+                  </div>
+                  <div className="text-[10px] text-neutral-500 leading-snug">
+                    {isAr
+                      ? 'معيار الاعتماد: ≥ 5 ورديات حقيقية، |الانحياز| ≤ 5%، MAPE ≤ 7%، وقيمة p لاختبار Welch ≥ 0.05.'
+                      : 'Certification gate: ≥ 5 real shifts, |Bias| ≤ 5%, MAPE ≤ 7%, and Welch t-test p ≥ 0.05.'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {calReport && (
+              <>
+                <div
+                  className={`rounded border p-4 text-xs ${
+                    calReport.verdict === 'certified_decision_grade'
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-100'
+                      : calReport.verdict === 'scenario_acceptable'
+                      ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100'
+                      : 'border-red-300 bg-red-50 text-red-950 dark:border-red-700 dark:bg-red-950/30 dark:text-red-100'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-sm flex items-center gap-2">
+                      <ShieldCheck className="w-5 h-5 shrink-0" />
+                      <span>{isAr ? calReport.verdictTitleAr : calReport.verdictTitleEn}</span>
+                    </div>
+                    <span className="font-mono-tabular text-[11px]">
+                      Theil U = {calReport.theilInequalityU.toFixed(4)} · Var Ratio = {calReport.varianceRatio.toFixed(2)}
+                    </span>
+                  </div>
+                  <ul className="mt-2 list-disc ps-5 flex flex-col gap-1 text-[11px]">
+                    {(isAr ? calReport.calibrationActionsAr : calReport.calibrationActionsEn).map((act, idx) => (
+                      <li key={idx}>{act}</li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-x-auto">
+                  <table className="w-full text-start text-xs font-mono-tabular">
+                    <thead className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 text-[11px] text-neutral-500">
+                      <tr>
+                        <th className="px-4 py-2 text-start">{isAr ? 'المؤشر' : 'Metric'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'المصنع الفعلي (Mean ± SD)' : 'Real Plant (Mean ± SD)'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'النموذج الرقمي (Mean ± SD)' : 'Digital Twin (Mean ± SD)'}</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'الانحياز %' : 'Bias %'}</th>
+                        <th className="px-3 py-2 text-end">MAPE %</th>
+                        <th className="px-3 py-2 text-end">Welch p-val</th>
+                        <th className="px-3 py-2 text-end">{isAr ? 'الحالة' : 'Status'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[calReport.throughputAudit, ...calReport.secondaryAudits].map((a) => (
+                        <tr key={a.metricKey} className="border-b border-neutral-100 dark:border-neutral-800/60">
+                          <td className="px-4 py-2 font-sans font-medium">{isAr ? a.labelAr : a.labelEn}</td>
+                          <td className="px-3 py-2 text-end">
+                            {a.plantMean.toFixed(1)} ± {a.plantStdDev.toFixed(1)} {a.unit}
+                          </td>
+                          <td className="px-3 py-2 text-end">
+                            {a.modelMean.toFixed(1)} ± {a.modelStdDev.toFixed(1)} {a.unit}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-end font-semibold ${
+                              Math.abs(a.biasPct) <= 5
+                                ? 'text-emerald-600'
+                                : Math.abs(a.biasPct) <= 10
+                                ? 'text-amber-600'
+                                : 'text-red-600'
+                            }`}
+                          >
+                            {a.biasPct >= 0 ? '+' : ''}
+                            {a.biasPct.toFixed(2)}%
+                          </td>
+                          <td className="px-3 py-2 text-end">{a.mapePct.toFixed(2)}%</td>
+                          <td className="px-3 py-2 text-end">{a.twoTailedPValue.toFixed(3)}</td>
+                          <td className="px-3 py-2 text-end font-sans font-semibold">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] ${
+                                a.statisticallyConsistent
+                                  ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-400'
+                                  : 'bg-red-600/15 text-red-700 dark:text-red-400'
+                              }`}
+                            >
+                              {a.statisticallyConsistent
+                                ? isAr ? 'متطابق إحصائياً' : 'Consistent'
+                                : isAr ? 'فارق دال' : 'Divergent'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               </>
             )}

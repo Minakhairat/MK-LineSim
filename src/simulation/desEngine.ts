@@ -17,6 +17,7 @@ import {
   SimulationResult,
   SimulationSnapshot,
   StageAnalytics,
+  SteadyStateWarmupSummary,
   Vec3,
   WipTimePoint,
   WorkerAnalytics,
@@ -246,6 +247,20 @@ export class DiscreteEventSimulationEngine {
   private conveyorLastEntryTime = new Map<string, number>();
   private blockedConveyorEntities = new Map<string, string[]>(); // conveyorId -> entityIds blocked at exit
   private setupDoneObjects = new Set<string>();
+  private lastProcessedProductByObject = new Map<string, string>();
+  private changeoverCount = 0;
+  private totalChangeoverTimeSec = 0;
+  private busyMaintenanceCrew = 0;
+  private maintenanceQueue: Array<{
+    objectId: string;
+    stageId?: string;
+    queuedAt: number;
+    repairDur: number;
+    repairModel: string;
+  }> = [];
+  private totalMaintenanceWaitSec = 0;
+  private maintenanceCrewBusyTimeSec = 0;
+  private maxMaintenanceQueueLength = 0;
   private sourceWaiting: { waiting: boolean; productId?: string; lastReleaseTime: number } | null = null;
   private sourceTimerScheduled = false;
   private lastSourceReleaseTime = -Infinity;
@@ -272,6 +287,7 @@ export class DiscreteEventSimulationEngine {
   private totalArrived = 0;
 
   private wipArea = 0;
+  private wipAreaAfterWarmup = 0;
   private lastWipUpdate = 0;
   private wipSeries: WipTimePoint[] = [];
   private nextSampleTime = 0;
@@ -312,6 +328,36 @@ export class DiscreteEventSimulationEngine {
       cfg.processingTimeCv ??
       0;
     return sampleStochasticDurationSec(meanSec, dist, cv, this.variabilityRng);
+  }
+
+  private resolveChangeoverTimeSec(
+    stageId: string,
+    fromProductId: string | undefined,
+    toProductId: string | undefined
+  ): number {
+    if (!fromProductId || !toProductId || fromProductId === toProductId) return 0;
+    const cfg = this.project.simulationConfig;
+    const matrix = cfg.changeoverMatrix || [];
+    const stageMatch = matrix.find(
+      (e) =>
+        e.stageId === stageId &&
+        e.fromProductId === fromProductId &&
+        e.toProductId === toProductId
+    );
+    if (stageMatch && Number.isFinite(stageMatch.changeoverTimeSec) && stageMatch.changeoverTimeSec >= 0) {
+      return stageMatch.changeoverTimeSec;
+    }
+    const globalMatch = matrix.find(
+      (e) =>
+        !e.stageId &&
+        e.fromProductId === fromProductId &&
+        e.toProductId === toProductId
+    );
+    if (globalMatch && Number.isFinite(globalMatch.changeoverTimeSec) && globalMatch.changeoverTimeSec >= 0) {
+      return globalMatch.changeoverTimeSec;
+    }
+    const def = cfg.defaultChangeoverSec;
+    return typeof def === 'number' && Number.isFinite(def) && def > 0 ? def : 0;
   }
 
   public importFlowchartRoutes(projectSnapshot?: ProjectData): void {
@@ -399,6 +445,14 @@ export class DiscreteEventSimulationEngine {
     this.conveyorLastEntryTime.clear();
     this.blockedConveyorEntities.clear();
     this.setupDoneObjects.clear();
+    this.lastProcessedProductByObject.clear();
+    this.changeoverCount = 0;
+    this.totalChangeoverTimeSec = 0;
+    this.busyMaintenanceCrew = 0;
+    this.maintenanceQueue = [];
+    this.totalMaintenanceWaitSec = 0;
+    this.maintenanceCrewBusyTimeSec = 0;
+    this.maxMaintenanceQueueLength = 0;
     this.sourceWaiting = null;
     this.sourceTimerScheduled = false;
     this.lastSourceReleaseTime = -Infinity;
@@ -424,8 +478,11 @@ export class DiscreteEventSimulationEngine {
     this.scrappedCount = 0;
     this.totalArrived = 0;
     this.wipArea = 0;
+    this.wipAreaAfterWarmup = 0;
     this.lastWipUpdate = 0;
-    this.rng = mulberry32(cfg.randomSeed || 4219);
+    const initSeed = cfg.randomSeed || 4219;
+    this.rng = mulberry32(initSeed);
+    this.variabilityRng = mulberry32((initSeed ^ 0x9e3779b9) >>> 0);
 
     for (const obj of this.project.layoutObjects) {
       this.objectsMap.set(obj.id, obj);
@@ -1143,9 +1200,15 @@ export class DiscreteEventSimulationEngine {
   }
 
   private updateWipIntegral(newTime: number): void {
-    const dt = Math.max(0, newTime - this.lastWipUpdate);
+    const prevTime = this.lastWipUpdate;
+    const dt = Math.max(0, newTime - prevTime);
     const activeWip = this.getActiveWipCount();
     this.wipArea += activeWip * dt;
+    const warmup = Math.max(0, Number(this.project.simulationConfig.warmupSec || 0));
+    if (warmup > 0 && newTime > warmup) {
+      const postDt = Math.max(0, newTime - Math.max(prevTime, warmup));
+      this.wipAreaAfterWarmup += activeWip * postDt;
+    }
     this.lastWipUpdate = newTime;
 
     while (this.nextSampleTime <= newTime && this.nextSampleTime <= this.project.simulationConfig.durationSec) {
@@ -3215,7 +3278,19 @@ export class DiscreteEventSimulationEngine {
 
       const needsSetup = !this.setupDoneObjects.has(stationObj.id) && (stage.setupTimeSec || 0) > 0;
       if (needsSetup) this.setupDoneObjects.add(stationObj.id);
-      const setupSec = needsSetup ? computeStageSetupDurationSec(stage, stationObj, chosenWorkers, stageAssignedObjs) : 0;
+      const prevProductId = this.lastProcessedProductByObject.get(stationObj.id);
+      const changeoverSec = this.resolveChangeoverTimeSec(stageId, prevProductId, nextProd?.id);
+      if (nextProd?.id) {
+        this.lastProcessedProductByObject.set(stationObj.id, nextProd.id);
+      }
+      if (changeoverSec > 0) {
+        this.changeoverCount += 1;
+        this.totalChangeoverTimeSec += changeoverSec;
+      }
+      const initialSetupSec = needsSetup
+        ? computeStageSetupDurationSec(stage, stationObj, chosenWorkers, stageAssignedObjs)
+        : 0;
+      const setupSec = initialSetupSec + changeoverSec;
       const procBase = this.applyProcessingVariability(
         computeStageProcessingTimeSec(stage, stationObj, chosenWorkers, false, nextProd, stageAssignedObjs),
         stage,
@@ -3642,6 +3717,32 @@ export class DiscreteEventSimulationEngine {
     const repairDur = sampleRepairDurationSec(failureParams, this.rng);
     if (!Number.isFinite(repairDur)) return;
     const boundedRepairDur = Math.max(0.1, repairDur);
+
+    const crewSize = Math.max(0, Math.round(Number(this.project.simulationConfig.maintenanceCrewSize || 0)));
+    if (crewSize > 0) {
+      if (this.busyMaintenanceCrew < crewSize) {
+        this.busyMaintenanceCrew += 1;
+        this.schedule(ev.timestamp + boundedRepairDur, 'RepairCompleted', {
+          objectId: objId,
+          stageId: ev.stageId || obj.stageId,
+          details: `Repair completed on ${obj.name} after ${boundedRepairDur.toFixed(1)}s (${failureParams.repairModel}, crew ${this.busyMaintenanceCrew}/${crewSize})`,
+          payload: { repairDur: boundedRepairDur, usedCrew: true },
+        });
+      } else {
+        this.maintenanceQueue.push({
+          objectId: objId,
+          stageId: ev.stageId || obj.stageId,
+          queuedAt: ev.timestamp,
+          repairDur: boundedRepairDur,
+          repairModel: failureParams.repairModel,
+        });
+        if (this.maintenanceQueue.length > this.maxMaintenanceQueueLength) {
+          this.maxMaintenanceQueueLength = this.maintenanceQueue.length;
+        }
+      }
+      return;
+    }
+
     this.schedule(ev.timestamp + boundedRepairDur, 'RepairCompleted', {
       objectId: objId,
       stageId: ev.stageId || obj.stageId,
@@ -3665,6 +3766,25 @@ export class DiscreteEventSimulationEngine {
       tele.completedRepairCount += 1;
       tele.completedRepairDurSum += repairDur;
       this.objectFailureTelemetry.set(objId, tele);
+    }
+
+    // Release maintenance technician and dispatch next queued broken equipment if crew pool is active
+    if (ev.payload?.usedCrew) {
+      this.maintenanceCrewBusyTimeSec += Math.max(0, repairDur);
+      this.busyMaintenanceCrew = Math.max(0, this.busyMaintenanceCrew - 1);
+      if (this.maintenanceQueue.length > 0) {
+        const nextJob = this.maintenanceQueue.shift()!;
+        const waitSec = Math.max(0, ev.timestamp - nextJob.queuedAt);
+        this.totalMaintenanceWaitSec += waitSec;
+        this.busyMaintenanceCrew += 1;
+        const nextObj = this.objectsMap.get(nextJob.objectId);
+        this.schedule(ev.timestamp + nextJob.repairDur, 'RepairCompleted', {
+          objectId: nextJob.objectId,
+          stageId: nextJob.stageId || nextObj?.stageId,
+          details: `Repair completed on ${nextObj?.name || nextJob.objectId} after ${nextJob.repairDur.toFixed(1)}s (${nextJob.repairModel}, waited ${waitSec.toFixed(1)}s for crew)`,
+          payload: { repairDur: nextJob.repairDur, usedCrew: true },
+        });
+      }
     }
 
     if (obj) {
@@ -3851,6 +3971,7 @@ export class DiscreteEventSimulationEngine {
 
       if (goodInBatch === 0 && reworkInBatch === 0) {
         ent.scrapped = true;
+        ent.scrappedAt = ev.timestamp;
         ent.locationKind = 'scrapped';
         this.activeEntities.delete(entId);
       } else {
@@ -3861,6 +3982,7 @@ export class DiscreteEventSimulationEngine {
           id: scrapRecordId,
           serialNumber: this.entityCounter,
           scrapped: true,
+          scrappedAt: ev.timestamp,
           locationKind: 'scrapped',
           batchCount: scrappedInBatch,
           isBatchCarrier: scrappedInBatch > 1 && Boolean(ent.isBatchCarrier),
@@ -6414,10 +6536,98 @@ export class DiscreteEventSimulationEngine {
       linePropagatedDowntimeSec,
     });
 
+    if (this.changeoverCount > 0 || (this.project.simulationConfig.changeoverMatrix?.length ?? 0) > 0 || (this.project.simulationConfig.defaultChangeoverSec ?? 0) > 0) {
+      kpis.changeoverCount = this.changeoverCount;
+      kpis.totalChangeoverTimeSec = this.totalChangeoverTimeSec;
+    }
+
+    const crewSize = Math.max(0, Math.round(Number(this.project.simulationConfig.maintenanceCrewSize || 0)));
+    if (crewSize > 0) {
+      // Include any queued machines still waiting at horizon end
+      let pendingWaitAtEnd = 0;
+      for (const q of this.maintenanceQueue) {
+        pendingWaitAtEnd += Math.max(0, simTime - q.queuedAt);
+      }
+      const totalMaintWait = this.totalMaintenanceWaitSec + pendingWaitAtEnd;
+      const crewCapacitySec = Math.max(1e-6, crewSize * shiftAudit.activeSimTimeSec);
+      kpis.maintenanceWaitTimeSec = totalMaintWait;
+      kpis.maintenanceCrewUtilizationPct = Math.min(100, (this.maintenanceCrewBusyTimeSec / crewCapacitySec) * 100);
+      kpis.maxMaintenanceQueueLength = this.maxMaintenanceQueueLength;
+    }
+
+    // Exact Steady-State Warm-Up Exclusion Summary over [warmupSec, simTime]
+    let steadyStateSummary: SteadyStateWarmupSummary | undefined;
+    const warmupSec = Math.max(0, Number(this.project.simulationConfig.warmupSec || 0));
+    if (warmupSec > 0 && simTime > warmupSec + 1e-3) {
+      const obsWindowSec = simTime - warmupSec;
+      let ssGood = 0;
+      let ssScrap = 0;
+      let ssLeadSum = 0;
+      for (const ent of this.entities.values()) {
+        if (ent.absorbedIntoEntityId) continue;
+        const u = Math.max(1, ent.batchCount ?? 1);
+        if (!ent.scrapped && ent.completedAt !== undefined && ent.completedAt >= warmupSec) {
+          ssGood += u;
+          ssLeadSum += (ent.completedAt - ent.createdAt) * u;
+        } else if (ent.scrapped && ent.scrappedAt !== undefined && ent.scrappedAt >= warmupSec) {
+          ssScrap += u;
+        }
+      }
+      const ssTotal = ssGood + ssScrap;
+      const ssAvgLead = ssGood > 0 ? ssLeadSum / ssGood : 0;
+      const ssAvgWip = this.wipAreaAfterWarmup / obsWindowSec;
+
+      // Post-warmup scheduled, down, setup time at the constraining stage
+      const bnId = lineConstraintStageId || kpis.bottleneckStageId;
+      const bnStage = bnId ? this.stagesMap.get(bnId) : undefined;
+      const bnTargets = bnStage ? getStageTargetResources(bnStage) : [];
+      let wSumSS = 0;
+      let wSptSS = 0;
+      let wDownSS = 0;
+      let wSetupSS = 0;
+      for (const t of bnTargets) {
+        const win = this.stateTracker.getMachineTotalsInWindow(t.id, warmupSec, simTime);
+        const sptWin = Math.max(0, win.total - win.unavailable - win.maintenance);
+        wSumSS += t.weight;
+        wSptSS += t.weight * sptWin;
+        wDownSS += t.weight * win.down;
+        wSetupSS += t.weight * win.setup;
+      }
+      const ssSchedSec = wSumSS > 0 ? wSptSS / wSumSS : obsWindowSec;
+      const ssDownSec = wSumSS > 0 ? wDownSS / wSumSS : 0;
+      const ssSetupSec = wSumSS > 0 ? wSetupSS / wSumSS : 0;
+      const ssPlannedDownSec = Math.max(0, obsWindowSec - ssSchedSec);
+      const idealCycle = kpis.theoreticalBottleneckCycleSec || timingAuditForLine.bottleneckCycleSec || 0;
+      const ssOee = computeOeeMetrics({
+        calendarTimeSec: obsWindowSec,
+        plannedDowntimeSec: ssPlannedDownSec,
+        unplannedDowntimeSec: ssDownSec,
+        setupTimeSec: ssSetupSec,
+        idealCycleTimeSec: idealCycle,
+        totalUnitsProcessed: ssTotal,
+        goodUnitsProduced: ssGood,
+      });
+
+      steadyStateSummary = {
+        warmupSec,
+        observationWindowSec: obsWindowSec,
+        goodUnits: ssGood,
+        scrappedUnits: ssScrap,
+        hourlyOutput: ssSchedSec > 1e-6 ? ssGood / (ssSchedSec / 3600) : 0,
+        avgLeadTimeSec: ssAvgLead,
+        avgWip: ssAvgWip,
+        availabilityPct: ssOee.availabilityPct,
+        performancePct: ssOee.performancePct,
+        qualityPct: ssOee.qualityPct,
+        oeePct: ssOee.oeePct,
+      };
+    }
+
     return {
       completedAtWallTime: new Date().toISOString(),
       simTimeSec: simTime,
       kpis,
+      ...(steadyStateSummary ? { steadyStateSummary } : {}),
       stageAnalytics,
       resourceAnalytics,
       workerAnalytics,

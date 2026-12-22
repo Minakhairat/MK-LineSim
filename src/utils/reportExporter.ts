@@ -10,6 +10,8 @@ import { computeFactoryPhysicsAnalysis } from '../engineering/factoryPhysicsEngi
 import { computeYamazumiBalance, TocOptimizationReport } from '../engineering/lineBalancingEngine';
 import { computeShiftEconomics, formatCurrency } from '../engineering/economicsEngine';
 import type { MonteCarloReport } from '../engineering/monteCarloEngine';
+import type { FleetLogisticsReport } from '../engineering/fleetLogisticsEngine';
+import type { PlantCalibrationReport } from '../engineering/calibrationEngine';
 
 export interface PdfExportOptions {
   orientation: 'landscape' | 'portrait';
@@ -856,6 +858,8 @@ export function exportScenariosCanvasPdf(project: ProjectData, opts: PdfExportOp
 export interface ExecutiveDecisionPdfOptions extends PdfExportOptions {
   monteCarlo?: MonteCarloReport;
   tocReport?: TocOptimizationReport;
+  fleetReport?: FleetLogisticsReport;
+  calibrationReport?: PlantCalibrationReport;
 }
 
 export function exportExecutiveDecisionPdf(
@@ -863,7 +867,7 @@ export function exportExecutiveDecisionPdf(
   result: SimulationResult,
   opts: ExecutiveDecisionPdfOptions
 ): void {
-  const { isAr, orientation, monteCarlo, tocReport } = opts;
+  const { isAr, orientation, monteCarlo, tocReport, fleetReport, calibrationReport } = opts;
   const { canvas, ctx, w, h } = createReportCanvas(orientation);
   const title = isAr
     ? 'التقرير الهندسي والاستشاري التنفيذي للقرارات'
@@ -1021,6 +1025,20 @@ export function exportExecutiveDecisionPdf(
       isAr
         ? `أفضل تدخل محاكى (DES Optimizer): ${top.titleAr} → ${top.goodUnits} وحدة سليمة (${top.deltaGoodUnits >= 0 ? '+' : ''}${top.deltaGoodUnits} وحدة، ${top.deltaThroughputPct >= 0 ? '+' : ''}${top.deltaThroughputPct.toFixed(1)}%). المخزن الموصى به: Buffer=${tocReport.recommendedBufferCapacity}.`
         : `Top Simulated Lever (DES Optimizer): ${top.titleEn} -> ${top.goodUnits} good units (${top.deltaGoodUnits >= 0 ? '+' : ''}${top.deltaGoodUnits}, ${top.deltaThroughputPct >= 0 ? '+' : ''}${top.deltaThroughputPct.toFixed(1)}%). Recommended lean buffer: B=${tocReport.recommendedBufferCapacity}.`
+    );
+  }
+  if (fleetReport) {
+    notes.push(
+      isAr
+        ? `لوجستيات الرافعات/AGV: ${fleetReport.totalTripsPerShift} رحلة باليت/وردية، استغلال الأسطول ${fleetReport.fleetUtilizationPct.toFixed(1)}%، الأسطول الموصى به: ${fleetReport.requiredVehiclesForTargetUtil} مركبة، انتظار السحب المتوقع: ${fleetReport.expectedPickupWaitSec.toFixed(0)}ث.`
+        : `Intralogistics Fleet: ${fleetReport.totalTripsPerShift} pallet trips/shift, fleet utilization ${fleetReport.fleetUtilizationPct.toFixed(1)}%, recommended fleet: ${fleetReport.requiredVehiclesForTargetUtil} vehicle(s), expected pickup wait: ${fleetReport.expectedPickupWaitSec.toFixed(0)}s.`
+    );
+  }
+  if (calibrationReport) {
+    notes.push(
+      isAr
+        ? `شهادة المعايرة الميدانية V&V: ${calibrationReport.verdictTitleAr} (${calibrationReport.plantShiftCount} وردية فعلية، الانحياز ${calibrationReport.throughputAudit.biasPct.toFixed(2)}%، MAPE ${calibrationReport.throughputAudit.mapePct.toFixed(2)}%، Welch p=${calibrationReport.throughputAudit.twoTailedPValue.toFixed(3)}).`
+        : `Empirical V&V Certificate: ${calibrationReport.verdictTitleEn} (${calibrationReport.plantShiftCount} plant shifts, Bias ${calibrationReport.throughputAudit.biasPct.toFixed(2)}%, MAPE ${calibrationReport.throughputAudit.mapePct.toFixed(2)}%, Welch p=${calibrationReport.throughputAudit.twoTailedPValue.toFixed(3)}).`
     );
   }
 

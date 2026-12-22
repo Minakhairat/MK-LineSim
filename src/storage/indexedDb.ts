@@ -425,6 +425,9 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
     ...(obj.economics && typeof obj.economics === 'object'
       ? { economics: obj.economics as ProjectData['economics'] }
       : {}),
+    ...(Array.isArray(obj.calibrationHistory)
+      ? { calibrationHistory: obj.calibrationHistory as ProjectData['calibrationHistory'] }
+      : {}),
     lastSimulationResult: obj.lastSimulationResult as ProjectData['lastSimulationResult'],
     ...(() => {
       const prior = Array.isArray(obj.importNotes) ? (obj.importNotes as unknown[]).map(String) : [];

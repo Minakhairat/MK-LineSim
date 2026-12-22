@@ -358,6 +358,63 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
     });
   }
 
+  if (
+    simulationConfig.warmupSec !== undefined &&
+    (!Number.isFinite(simulationConfig.warmupSec) ||
+      simulationConfig.warmupSec < 0 ||
+      simulationConfig.warmupSec >= simulationConfig.durationSec)
+  ) {
+    issues.push({
+      id: 'val_sim_warmup',
+      severity: 'error',
+      code: 'INVALID_WARMUP_PERIOD',
+      message: `Warm-up period (${simulationConfig.warmupSec}s) must be >= 0 and strictly less than simulation duration (${simulationConfig.durationSec}s).`,
+      messageAr: `فترة الإحماء (${simulationConfig.warmupSec}ث) يجب أن تكون >= 0 وأقل من مدة المحاكاة (${simulationConfig.durationSec}ث).`,
+      targetType: 'shift',
+    });
+  }
+
+  if (
+    simulationConfig.maintenanceCrewSize !== undefined &&
+    (!Number.isInteger(simulationConfig.maintenanceCrewSize) || simulationConfig.maintenanceCrewSize < 0)
+  ) {
+    issues.push({
+      id: 'val_sim_maint_crew',
+      severity: 'error',
+      code: 'INVALID_MAINTENANCE_CREW',
+      message: 'Maintenance crew size must be a whole number >= 0 (0 = unlimited).',
+      messageAr: 'عدد فنيي الصيانة يجب أن يكون عدداً صحيحاً >= 0 (0 = غير محدود).',
+      targetType: 'shift',
+    });
+  }
+
+  if (
+    simulationConfig.defaultChangeoverSec !== undefined &&
+    (!Number.isFinite(simulationConfig.defaultChangeoverSec) || simulationConfig.defaultChangeoverSec < 0)
+  ) {
+    issues.push({
+      id: 'val_sim_default_co',
+      severity: 'error',
+      code: 'INVALID_CHANGEOVER_TIME',
+      message: 'Default SKU changeover time cannot be negative.',
+      messageAr: 'زمن التغيير الافتراضي بين المنتجات لا يمكن أن يكون سالباً.',
+      targetType: 'shift',
+    });
+  }
+
+  for (const entry of simulationConfig.changeoverMatrix || []) {
+    if (!Number.isFinite(entry.changeoverTimeSec) || entry.changeoverTimeSec < 0) {
+      issues.push({
+        id: `val_co_${entry.fromProductId}_${entry.toProductId}`,
+        severity: 'error',
+        code: 'INVALID_CHANGEOVER_TIME',
+        message: `Changeover time (${entry.fromProductId} -> ${entry.toProductId}) must be >= 0s.`,
+        messageAr: `زمن التغيير بين المنتجين (${entry.fromProductId} إلى ${entry.toProductId}) يجب أن يكون >= 0ث.`,
+        targetType: 'product',
+      });
+    }
+  }
+
   return issues;
 }
 

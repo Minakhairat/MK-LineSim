@@ -554,6 +554,44 @@ export const AnalyticsModule: React.FC = () => {
                   <div className="font-mono-tabular font-semibold">{fp.pwcThroughputAtActualWip.toFixed(1)} u/hr</div>
                 </div>
               </div>
+              {(result.steadyStateSummary ||
+                (k.changeoverCount ?? 0) > 0 ||
+                k.maintenanceWaitTimeSec !== undefined) && (
+                <div className="mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                  {result.steadyStateSummary && (
+                    <div className="rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 px-2.5 py-1.5">
+                      <div className="font-semibold text-emerald-800 dark:text-emerald-300">
+                        {isAr
+                          ? `الحالة المستقرة (بعد إحماء ${formatDuration(result.steadyStateSummary.warmupSec)})`
+                          : `Steady-State (Post ${formatDuration(result.steadyStateSummary.warmupSec)} Warm-Up)`}
+                      </div>
+                      <div className="font-mono-tabular text-neutral-700 dark:text-neutral-200">
+                        {result.steadyStateSummary.hourlyOutput.toFixed(1)} u/hr · OEE {result.steadyStateSummary.oeePct.toFixed(1)}% · WIP {result.steadyStateSummary.avgWip.toFixed(1)}
+                      </div>
+                    </div>
+                  )}
+                  {(k.changeoverCount ?? 0) > 0 && (
+                    <div className="rounded bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-900 px-2.5 py-1.5">
+                      <div className="font-semibold text-sky-800 dark:text-sky-300">
+                        {isAr ? 'تغيير المنتجات (SKU Changeovers)' : 'Sequence-Dependent Changeovers'}
+                      </div>
+                      <div className="font-mono-tabular text-neutral-700 dark:text-neutral-200">
+                        {k.changeoverCount} {isAr ? 'تغيير' : 'switches'} · {formatDuration(k.totalChangeoverTimeSec ?? 0)}
+                      </div>
+                    </div>
+                  )}
+                  {k.maintenanceWaitTimeSec !== undefined && (
+                    <div className="rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 px-2.5 py-1.5">
+                      <div className="font-semibold text-amber-800 dark:text-amber-300">
+                        {isAr ? 'فريق الصيانة المشترك' : 'Shared Maintenance Crew Pool'}
+                      </div>
+                      <div className="font-mono-tabular text-neutral-700 dark:text-neutral-200">
+                        {isAr ? 'انتظار:' : 'Queue wait:'} {formatDuration(k.maintenanceWaitTimeSec)} · {isAr ? 'استغلال:' : 'Util:'} {(k.maintenanceCrewUtilizationPct ?? 0).toFixed(1)}%
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           );
         })()}
