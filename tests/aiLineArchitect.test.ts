@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildExecutiveConsultingVerdict,
+  chatWithIndustrialConsultant,
   generateFactoryFromPrompt,
   parsePromptOfflineToBlueprint,
+  rankGeminiModels,
 } from '../src/engineering/aiLineArchitect';
 import { compileBlueprintToProject } from '../src/engineering/aiBlueprintCompiler';
 import { validateProject } from '../src/simulation/validator';
@@ -16,21 +18,18 @@ test('AI Line Architect parses Egyptian Arabic microwave welding line with excep
   const out = await generateFactoryFromPrompt({ prompt, mode: 'offline_smart' });
   const { blueprint, project } = out;
 
-  // 1. Verify parsed engineering specs
   assert.equal(blueprint.targetDailyUnits, 1000);
   assert.equal(blueprint.shiftDurationHours, 12);
   assert.equal(blueprint.totalLineScrapPct, 0.5);
   assert.equal(blueprint.dispatchCartCapacity, 40);
   assert.equal(blueprint.totalModelChangeoverMin, 60);
-  assert.equal(blueprint.stations.length, 10); // 1 press + 7 welders + 1 finishing + 1 cart loading (painting excluded!)
+  assert.equal(blueprint.stations.length, 10);
 
-  // 2. Verify sheet racks ONLY at press + welders 1,2,3,4,6 (omitted at finish-welders 5 & 7)
   const racks = project.layoutObjects.filter((o) => o.kind === 'storage');
   assert.equal(racks.length, 6, `Expected 6 sheet racks (press + 5 sheet welders), got ${racks.length}`);
-  assert.equal(project.layoutObjects.some((o) => o.id === 'rack_stg_6'), false, 'Welder 5 (stg_6) must NOT have a sheet rack');
-  assert.equal(project.layoutObjects.some((o) => o.id === 'rack_stg_8'), false, 'Welder 7 (stg_8) must NOT have a sheet rack');
+  assert.equal(project.layoutObjects.some((o) => o.id === 'rack_stg_6'), false);
+  assert.equal(project.layoutObjects.some((o) => o.id === 'rack_stg_8'), false);
 
-  // 3. Verify 6x 3.0m sensor conveyors between the 7 welders + 2 wheeled dispatch carts
   const sensor3m = project.layoutObjects.filter(
     (o) => o.kind === 'conveyor' && Math.abs(o.geometry.dimensions.length - 3.0) < 0.05
   );
@@ -38,27 +37,85 @@ test('AI Line Architect parses Egyptian Arabic microwave welding line with excep
   const carts = project.layoutObjects.filter((o) => o.kind === 'vehicle');
   assert.equal(carts.length, 2);
 
-  // 4. Verify 1-hour red copper bar changeover matrix across all 7 welding machines
   const coEntries = project.simulationConfig.changeoverMatrix || [];
-  assert.equal(coEntries.length, 14); // 7 welders * (A->B and B->A)
+  assert.equal(coEntries.length, 14);
   const oneWayTotalSec = coEntries
     .filter((e) => e.fromProductId === 'prod_model_a')
     .reduce((sum, e) => sum + e.changeoverTimeSec, 0);
-  assert.ok(Math.abs(oneWayTotalSec - 3600) <= 10, `Expected ~3600s total changeover, got ${oneWayTotalSec}s`);
+  assert.ok(Math.abs(oneWayTotalSec - 3600) <= 10);
 
-  // 5. Verify ZERO validation errors and ZERO warnings
   const issues = validateProject(project);
   assert.equal(issues.filter((i) => i.severity === 'error').length, 0);
   assert.equal(issues.filter((i) => i.severity === 'warning').length, 0);
 
-  // 6. Verify real DES execution produces realistic throughput and consulting verdicts
   const res = new DiscreteEventSimulationEngine(project).runToCompletion();
-  assert.ok(res.kpis.goodUnits >= 780 && res.kpis.goodUnits <= 960, `Unexpected goodUnits=${res.kpis.goodUnits}`);
+  assert.ok(res.kpis.goodUnits >= 780 && res.kpis.goodUnits <= 960);
   assert.ok((res.kpis.totalChangeoverTimeSec ?? 0) >= 3500);
   const verdictAr = buildExecutiveConsultingVerdict(blueprint, res, true);
   const verdictEn = buildExecutiveConsultingVerdict(blueprint, res, false);
   assert.ok(verdictAr.includes('SMED'));
   assert.ok(verdictEn.includes('SMED'));
+});
+
+test('AI Line Architect builds exact 40m shared conveyor Desert Air Cooler line with 39 dual-sided stages, 48 workers, and testing station 15m before end with 0 validation issues', async () => {
+  const prompt =
+    'عاوز اعمل سير لمنتج المبرد الصحراوي طوله 40 متر و عليه 39 مرحلة بعدد 48 عامل متقسمين علي جانبين السير ، و فيه مرحلة اختبار قبل نهاية خط الانتاج علي السير ب 15 متر';
+
+  const out = await generateFactoryFromPrompt({ prompt, mode: 'offline_smart' });
+  const { blueprint, project } = out;
+
+  assert.equal(blueprint.layoutStyle, 'shared_long_conveyor');
+  assert.equal(blueprint.sharedConveyorLengthM, 40);
+  assert.equal(blueprint.dualSided, true);
+  assert.equal(blueprint.testingDistanceFromEndM, 15);
+  assert.equal(project.stages.length, 39);
+  assert.equal(project.workers.length, 48);
+
+  const northWorkers = project.workers.filter((w) => w.placementSide === 'north').length;
+  const southWorkers = project.workers.filter((w) => w.placementSide === 'south').length;
+  assert.ok(northWorkers >= 18 && southWorkers >= 18, `Expected workers on both sides, got N=${northWorkers}, S=${southWorkers}`);
+
+  const conveyors = project.layoutObjects.filter((o) => o.kind === 'conveyor');
+  assert.equal(conveyors.length, 1);
+  assert.ok(conveyors[0].geometry.dimensions.length >= 40);
+
+  // Testing station sits around 25m along the 40m belt (15m before end => index ~23..25)
+  const testStageIdx = project.stages.findIndex((s) => /اختبار|Testing/i.test(s.name));
+  assert.ok(testStageIdx >= 22 && testStageIdx <= 26, `Expected testing stage ~24 (15m before end), got index ${testStageIdx}`);
+
+  const issues = validateProject(project);
+  const errs = issues.filter((i) => i.severity === 'error');
+  const warns = issues.filter((i) => i.severity === 'warning');
+  assert.equal(errs.length, 0, `Validation errors: ${errs.map((e) => e.message).join('; ')}`);
+  assert.equal(warns.length, 0, `Validation warnings: ${warns.map((w) => w.message).join('; ')}`);
+
+  // Continuous consultant chat can explain the simulated report cleanly
+  const res = new DiscreteEventSimulationEngine(project).runToCompletion();
+  project.lastSimulationResult = res;
+  assert.ok(res.kpis.goodUnits > 300, `Expected high output on 40m line, got ${res.kpis.goodUnits}`);
+
+  const chatTurn = await chatWithIndustrialConsultant({
+    userMessage: 'اشرحلي التقرير والنتائج الحالية',
+    history: [],
+    project,
+    validationIssues: issues,
+    mode: 'offline_smart',
+    isAr: true,
+  });
+  assert.ok(chatTurn.replyText.includes('OEE'));
+  assert.ok(chatTurn.replyText.includes(String(res.kpis.goodUnits)) || chatTurn.replyText.includes(res.kpis.goodUnits.toLocaleString()));
+});
+
+test('rankGeminiModels sorts newest Gemini / Helium / Pro / Flash models ahead of legacy versions', () => {
+  const ranked = rankGeminiModels([
+    { id: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash' },
+    { id: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite' },
+    { id: 'gemini-3.5-pro', displayName: 'Gemini 3.5 Pro' },
+    { id: 'text-embedding-004', displayName: 'Embedding' },
+  ]);
+  assert.equal(ranked[0].id, 'gemini-3.5-pro');
+  assert.equal(ranked[1].id, 'gemini-3.5-flash-lite');
+  assert.equal(ranked[ranked.length - 1].id, 'text-embedding-004');
 });
 
 test('AI Line Architect compiles an English CNC + QC + Palletizing line with 0 validation issues and runs DES cleanly', () => {
@@ -67,7 +124,7 @@ test('AI Line Architect compiles an English CNC + QC + Palletizing line with 0 v
   const bp = parsePromptOfflineToBlueprint(prompt);
   const proj = compileBlueprintToProject(bp);
 
-  assert.equal(bp.stations.length, 6); // 4 CNC + 1 QC + 1 Cart/Pallet Loading
+  assert.equal(bp.stations.length, 6);
   assert.equal(proj.simulationConfig.durationSec, 28800);
   assert.equal(proj.simulationConfig.arrivalIntervalSec, 80);
 
@@ -78,3 +135,4 @@ test('AI Line Architect compiles an English CNC + QC + Palletizing line with 0 v
   const res = new DiscreteEventSimulationEngine(proj).runToCompletion();
   assert.ok(res.kpis.goodUnits >= 240, `Expected >=240 good units, got ${res.kpis.goodUnits}`);
 });
+
