@@ -135,6 +135,14 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
     }
   }, []);
 
+  // Auto-verify saved Gemini key silently when drawer opens so the green Connected badge stays accurate across reloads
+  useEffect(() => {
+    if (open && mode === 'gemini_api' && apiKey.trim() && keyStatus === 'idle') {
+      void handleVerifyKey(apiKey);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mode, apiKey]);
+
   // Auto-scroll to latest message
   useEffect(() => {
     if (open) {
@@ -205,21 +213,24 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
     setSending(true);
 
     try {
-      // If user chose Gemini with a key but hasn't verified/picked a model yet, auto-discover live first!
       let modelToUse = activeModelId;
-      if (mode === 'gemini_api' && apiKey.trim() && !modelToUse) {
+      let modelsForFailover = availableModels.map((m) => m.id);
+      if (mode === 'gemini_api' && apiKey.trim() && (!modelToUse || modelsForFailover.length === 0)) {
         const ver = await verifyGeminiKeyAndListModels(apiKey.trim());
         if (ver.ok && ver.recommendedModelId) {
           setAvailableModels(ver.models);
-          setSelectedModel(ver.recommendedModelId);
+          modelsForFailover = ver.models.map((m) => m.id);
+          if (!modelToUse) {
+            setSelectedModel(ver.recommendedModelId);
+            modelToUse = ver.recommendedModelId;
+          }
           setKeyStatus('connected');
           setKeyStatusMessage(
             isAr
               ? `تم الربط بنجاح! (${ver.models.length} موديل متاح على اشتراكك)`
               : `Connected! (${ver.models.length} models available on your subscription)`
           );
-          persistSettings(apiKey.trim(), ver.recommendedModelId, ver.models);
-          modelToUse = ver.recommendedModelId;
+          persistSettings(apiKey.trim(), modelToUse, ver.models);
         }
       }
 
@@ -231,8 +242,13 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         mode,
         apiKey: mode === 'gemini_api' ? apiKey : undefined,
         model: modelToUse,
+        fallbackModels: modelsForFailover,
         isAr,
       });
+
+      if (turn.engineUsed === 'gemini_api') {
+        setKeyStatus('connected');
+      }
 
       let builtSummary: ConsultantChatMessage['builtProjectSummary'] | undefined;
       if (turn.generated) {

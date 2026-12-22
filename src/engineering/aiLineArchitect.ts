@@ -1034,45 +1034,52 @@ export async function chatWithIndustrialConsultant(params: {
   mode: AiEngineMode;
   apiKey?: string;
   model?: string;
+  fallbackModels?: string[];
   isAr: boolean;
 }): Promise<ConsultantTurnOutcome> {
-  const { userMessage, history, project, validationIssues, mode, apiKey, model, isAr } = params;
+  const { userMessage, history, project, validationIssues, mode, apiKey, model, fallbackModels, isAr } = params;
 
   if (mode === 'gemini_api' && apiKey?.trim()) {
-    const chosenModel = (model || '').trim().replace(/^models\//, '');
-    if (!chosenModel) {
+    const primaryModel = (model || '').trim().replace(/^models\//, '');
+    if (!primaryModel) {
       const fb = buildOfflineConsultantReply(userMessage, project, validationIssues, isAr);
       return {
         ...fb,
         warningNote: isAr
-          ? 'اضغط "اختبار المفتاح وجلب الموديلات" أولاً لاختيار أحدث موديل متاح على اشتراكك.'
-          : 'Click "Verify Key & Load Models" first to select an active model on your account.',
+          ? 'اضغط "تحقق وجلب الموديلات" أولاً لاختيار أحدث موديل متاح على اشتراكك.'
+          : 'Click "Verify & Load Models" first to select an active model on your account.',
       };
     }
 
-    try {
-      const liveContext = buildLiveProjectTelemetryContext(project, validationIssues);
-      const recentHistory = history.slice(-10).map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.text }],
-      }));
+    const candidateModels = Array.from(
+      new Set([
+        primaryModel,
+        ...(fallbackModels || []).map((m) => m.trim().replace(/^models\//, '')).filter(Boolean),
+      ])
+    ).slice(0, 3);
 
-      const contents = [
-        ...recentHistory,
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `LIVE_PROJECT_CONTEXT:\n${liveContext}\n\nUSER_MESSAGE:\n${userMessage}`,
-            },
-          ],
-        },
-      ];
+    const liveContext = buildLiveProjectTelemetryContext(project, validationIssues);
+    const recentHistory = history.slice(-10).map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text }],
+    }));
 
+    const contents = [
+      ...recentHistory,
+      {
+        role: 'user',
+        parts: [
+          {
+            text: `LIVE_PROJECT_CONTEXT:\n${liveContext}\n\nUSER_MESSAGE:\n${userMessage}`,
+          },
+        ],
+      },
+    ];
+
+    const callModel = async (modelId: string) => {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        chosenModel
+        modelId
       )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
       const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1085,7 +1092,6 @@ export async function chatWithIndustrialConsultant(params: {
           },
         }),
       });
-
       if (!resp.ok) {
         let detail = resp.statusText;
         try {
@@ -1094,66 +1100,104 @@ export async function chatWithIndustrialConsultant(params: {
         } catch {
           // ignore
         }
-        throw new Error(`HTTP ${resp.status}: ${detail}`);
+        const err = new Error(`HTTP ${resp.status}: ${detail}`) as Error & { status?: number };
+        err.status = resp.status;
+        throw err;
       }
-
-      const payload = (await resp.json()) as {
+      return (await resp.json()) as {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
       };
-      const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    };
 
-      let parsed: { reply?: string; action?: string; blueprint?: Partial<AiLineBlueprint> };
+    let lastErr: Error | null = null;
+    for (let idx = 0; idx < candidateModels.length; idx++) {
+      const chosenModel = candidateModels[idx];
       try {
-        parsed = JSON.parse(cleaned);
-      } catch {
-        // Model returned plain text instead of JSON — still display it cleanly!
-        return {
-          replyText: rawText.trim() || (isAr ? 'تم استلام رد فارغ من Gemini.' : 'Empty reply from Gemini.'),
-          engineUsed: 'gemini_api',
-          modelUsed: chosenModel,
-        };
-      }
+        let payload: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        try {
+          payload = await callModel(chosenModel);
+        } catch (firstErr) {
+          const st = (firstErr as { status?: number })?.status;
+          // Retry once on transient 503/429 before failing over to next model
+          if (st === 503 || st === 429) {
+            await new Promise((r) => setTimeout(r, 900));
+            payload = await callModel(chosenModel);
+          } else {
+            throw firstErr;
+          }
+        }
 
-      const replyText =
-        typeof parsed.reply === 'string' && parsed.reply.trim()
-          ? parsed.reply.trim()
-          : isAr
-          ? 'تم تنفيذ طلبك بنجاح.'
-          : 'Request completed.';
+        const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const failoverNote =
+          idx > 0
+            ? isAr
+              ? `تم التحويل تلقائياً إلى ${chosenModel} بسبب ضغط مؤقت على ${primaryModel}.`
+              : `Auto-switched to ${chosenModel} due to temporary high demand on ${primaryModel}.`
+            : undefined;
 
-      if (parsed.action === 'build_factory' && parsed.blueprint) {
-        const fallbackBp = parsePromptOfflineToBlueprint(userMessage);
-        const bp = sanitizeGeminiBlueprint(parsed.blueprint, fallbackBp);
-        const compiled = compileBlueprintToProject(bp);
-        const hl = summarizeHighlights(bp, compiled);
+        let parsed: { reply?: string; action?: string; blueprint?: Partial<AiLineBlueprint> };
+        try {
+          parsed = JSON.parse(cleaned);
+        } catch {
+          return {
+            replyText: rawText.trim() || (isAr ? 'تم استلام رد فارغ من Gemini.' : 'Empty reply from Gemini.'),
+            engineUsed: 'gemini_api',
+            modelUsed: chosenModel,
+            warningNote: failoverNote,
+          };
+        }
+
+        const replyText =
+          typeof parsed.reply === 'string' && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : isAr
+            ? 'تم تنفيذ طلبك بنجاح.'
+            : 'Request completed.';
+
+        if (parsed.action === 'build_factory' && parsed.blueprint) {
+          const fallbackBp = parsePromptOfflineToBlueprint(userMessage);
+          const bp = sanitizeGeminiBlueprint(parsed.blueprint, fallbackBp);
+          const compiled = compileBlueprintToProject(bp);
+          const hl = summarizeHighlights(bp, compiled);
+          return {
+            replyText,
+            engineUsed: 'gemini_api',
+            modelUsed: chosenModel,
+            warningNote: failoverNote,
+            generated: {
+              blueprint: bp,
+              project: compiled,
+              engineUsed: 'gemini_api',
+              modelUsed: chosenModel,
+              parsedHighlightsEn: hl.en,
+              parsedHighlightsAr: hl.ar,
+            },
+          };
+        }
+
         return {
           replyText,
           engineUsed: 'gemini_api',
           modelUsed: chosenModel,
-          generated: {
-            blueprint: bp,
-            project: compiled,
-            engineUsed: 'gemini_api',
-            modelUsed: chosenModel,
-            parsedHighlightsEn: hl.en,
-            parsedHighlightsAr: hl.ar,
-          },
+          warningNote: failoverNote,
         };
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error('Gemini request failed.');
+        const st = (err as { status?: number })?.status;
+        // On transient 503/429 or 404 deprecated model, try next model in user's list
+        if (st === 503 || st === 429 || st === 404) {
+          continue;
+        }
+        break;
       }
-
-      return {
-        replyText,
-        engineUsed: 'gemini_api',
-        modelUsed: chosenModel,
-      };
-    } catch (err) {
-      const fb = buildOfflineConsultantReply(userMessage, project, validationIssues, isAr);
-      return {
-        ...fb,
-        warningNote: err instanceof Error ? err.message : 'Gemini request failed.',
-      };
     }
+
+    const fb = buildOfflineConsultantReply(userMessage, project, validationIssues, isAr);
+    return {
+      ...fb,
+      warningNote: lastErr?.message || 'Gemini request failed.',
+    };
   }
 
   return buildOfflineConsultantReply(userMessage, project, validationIssues, isAr);
