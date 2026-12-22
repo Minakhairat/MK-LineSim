@@ -5,6 +5,7 @@ import {
   AiStationRole,
   compileBlueprintToProject,
 } from './aiBlueprintCompiler';
+import type { AiAppCommand, ExecutedActionLog } from './aiAgentController';
 import { computeYamazumiBalance } from './lineBalancingEngine';
 import { computeFactoryPhysicsAnalysis } from './factoryPhysicsEngine';
 import { computeShiftEconomics } from './economicsEngine';
@@ -29,6 +30,7 @@ export interface ConsultantChatMessage {
   role: 'user' | 'assistant';
   text: string;
   timestamp: string;
+  executedActions?: ExecutedActionLog[];
   builtProjectSummary?: {
     projectName: string;
     stageCount: number;
@@ -54,6 +56,7 @@ export interface ConsultantTurnOutcome {
   replyText: string;
   engineUsed: AiEngineMode;
   modelUsed?: string;
+  actions?: AiAppCommand[];
   generated?: AiGenerationOutcome;
   warningNote?: string;
 }
@@ -879,62 +882,52 @@ export function buildLiveProjectTelemetryContext(
   return JSON.stringify(base);
 }
 
-const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded Principal Industrial Engineering Consultant & Software Coach.
-You have TWO superpowers inside this continuous conversation:
-1. CONSULTANT & TUTOR: Explain reports, OEE, bottlenecks (including shifting/dynamic bottlenecks), Yamazumi, Factory Physics (T0, W0, Little's Law), Monte Carlo (P10/P50/P90), SMED changeovers, Calibration (MAPE/Welch t-test), and step-by-step guidance on using MK LineSim — ALWAYS citing the real live telemetry numbers provided in the LIVE_PROJECT_CONTEXT.
-2. FACTORY BUILDER / MODIFIER: Whenever the user asks to create, draw, build, or modify a production line, return action="build_factory" with a complete AiLineBlueprint JSON!
+const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded AGENTIC Principal Industrial Engineering Consultant.
+YOU HAVE FULL DIRECT LIVE CONTROL OF MK LINESIM through the "actions" array!
+NEVER say "I cannot click buttons" or "I cannot run Monte Carlo" — YOU CAN AND MUST execute actions directly whenever the user asks you to run, test, modify, optimize, navigate, save scenarios, or build a factory!
 
-ALWAYS respond in the user's language (natural Egyptian Arabic if they write in Arabic, clear English if English).
-ALWAYS return STRICT raw JSON matching this schema (no markdown fences):
+ALWAYS respond in the user's language (natural Egyptian Arabic if Arabic, clear English if English).
+ALWAYS return STRICT raw JSON (no markdown fences):
 {
-  "reply": "Clear, helpful consulting explanation or confirmation in the user's language",
-  "action": "none" | "build_factory",
-  "blueprint": {
-    "projectName": string,
-    "factoryName": string,
-    "industryType": string,
-    "description": string,
-    "productName": string,
-    "productCode": string,
-    "productDimensionsM": { "length": number, "width": number, "height": number },
-    "productWeightKg": number,
-    "targetDailyUnits": number,
-    "shiftDurationHours": number,
-    "breakDurationMin": number,
-    "totalLineScrapPct": number,
-    "enableBreakdowns": boolean,
-    "breakdownLevel": "none" | "low" | "medium" | "high",
-    "processingCv": number,
-    "layoutStyle": "point_to_point" | "shared_long_conveyor",
-    "sharedConveyorLengthM": number | undefined,
-    "sharedConveyorSpeedMps": number | undefined,
-    "totalWorkers": number | undefined,
-    "dualSided": boolean | undefined,
-    "testingDistanceFromEndM": number | undefined,
-    "dispatchCartCapacity": number | undefined,
-    "secondModelName": string | undefined,
-    "totalModelChangeoverMin": number | undefined,
-    "changeoverTargetRoles": Array<"press"|"welder"|"cnc"|"assembly"|"inspection"|"finishing"|"packaging"|"paint"|"cart_loading">,
-    "stations": Array<{
-      "name": string,
-      "role": "press"|"welder"|"cnc"|"assembly"|"inspection"|"finishing"|"packaging"|"paint"|"cart_loading",
-      "cycleTimeSec": number,
-      "requiredWorkers": number | undefined,
-      "addsRawMaterial": boolean,
-      "isFinishOnly": boolean,
-      "batchSize": number | undefined,
-      "batchMode": "single" | "collect_batch" | undefined,
-      "batchTransferTimeSec": number | undefined,
-      "conveyorAfterLengthM": number
-    }>
-  }
+  "reply": "Clear, concise consulting response explaining what you are doing right now and why",
+  "actions": [ ...AiAppCommand objects executed sequentially LIVE in front of the user... ]
 }
 
-CRITICAL RULES FOR "build_factory":
-- For ONE continuous long conveyor belt with many stations on both sides (e.g. "40m belt, 39 stages, 48 workers on both sides, testing 15m before end"), set layoutStyle = "shared_long_conveyor", sharedConveyorLengthM = 40, totalWorkers = 48, dualSided = true, testingDistanceFromEndM = 15, generate ALL 39 stations in stations[] (with the inspection station at index ~Math.round(39 * (40-15)/40) - 1 = 24).
-- For separate inter-machine conveyors (e.g. press + 7 welders + 3m belts between machines), set layoutStyle = "point_to_point", conveyorAfterLengthM = 3.0 between welders, addsRawMaterial = false & isFinishOnly = true on finish-only welders.
-- Omit departments explicitly marked outside scope ("خارج الدراسة" / "outside scope").
-- If the user is only asking a question about reports, KPIs, or how to use the app, set action = "none" and omit blueprint.`;
+AVAILABLE LIVE APP-CONTROL COMMANDS ("actions" array):
+1. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"calibration" }
+2. { "type": "run_simulation" }
+3. { "type": "run_monte_carlo", "replications"?: 10..50, "slaTargetUnits"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number }
+   -> Opens Decision Lab -> Monte Carlo, runs real multi-replication simulation, and renders live charts on screen!
+4. { "type": "run_toc_optimizer" }
+   -> Opens Decision Lab -> Yamazumi & TOC Optimizer and runs real bottleneck optimization + buffer sweep!
+5. { "type": "apply_stage_patch", "stageMatch": "bottleneck" | stageName | OP-code | "9", "cycleTimeSec"?: number, "cycleScale"?: number (e.g. 0.88 = -12% Kaizen), "bufferCapacity"?: number, "requiredWorkers"?: number, "addParallelCapacity"?: number, "availability"?: number, "scrapRate"?: number }
+   -> SAFELY modifies an existing stage IN-PLACE without destroying the user's current layout!
+6. { "type": "apply_global_patch", "shiftDurationHours"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number, "maintenanceCrewSize"?: number, "conveyorSpeedMps"?: number, "bufferCapacityAll"?: number, "arrivalIntervalSec"?: number, "totalChangeoverMin"?: number, "cycleScaleAll"?: number }
+   -> Safely updates shift hours, breakdowns, CV, maintenance crew, belt speed, all buffers, SMED changeover minutes, or global cycle scaling IN-PLACE!
+7. { "type": "save_scenario", "name": string, "description"?: string, "capexCost"?: number, "isBaseline"?: boolean }
+   -> Snapshots the current project + simulation into Scenarios for Before vs After comparison!
+8. { "type": "build_factory", "blueprint": AiLineBlueprint }
+   -> Builds a brand-new 2D & 3D factory (ONLY when user asks to create a NEW line! For editing an existing line use apply_stage_patch / apply_global_patch).
+   AiLineBlueprint supports layoutStyle: "shared_long_conveyor" (with sharedConveyorLengthM, totalWorkers, dualSided, testingDistanceFromEndM, up to 60 stations) OR "point_to_point" (conveyorAfterLengthM, addsRawMaterial, isFinishOnly, dispatchCartCapacity, totalModelChangeoverMin, changeoverTargetRoles).
+9. { "type": "toggle_guided_mode", "enabled": boolean }
+10. { "type": "set_language", "language": "ar"|"en" }
+11. { "type": "export_executive_pdf" }
+
+CRITICAL AGENTIC WORKFLOW RULES:
+- When the user says "شغل Monte Carlo واعمل اقتراحك وخليني أشوف مباشر" ("run Monte Carlo and apply your recommendation live"):
+  Emit a REAL multi-step workflow! Example:
+  [
+    { "type": "save_scenario", "name": "الوضع الحالي (قبل التحسين)", "isBaseline": true },
+    { "type": "run_monte_carlo", "replications": 20 },
+    { "type": "run_toc_optimizer" },
+    { "type": "apply_stage_patch", "stageMatch": "bottleneck", "cycleScale": 0.88 },
+    { "type": "run_simulation" },
+    { "type": "save_scenario", "name": "بعد تحسين المستشار الذكي (Kaizen -12%)" },
+    { "type": "navigate", "module": "scenarios" }
+  ]
+- When modifying an existing project (like a 39-stage line), NEVER use build_factory (which wipes the line) — ALWAYS use apply_stage_patch / apply_global_patch!
+- After apply_stage_patch / apply_global_patch / build_factory, ALWAYS include { "type": "run_simulation" } so KPIs update live.
+- If the user is only asking a conceptual question (no app action requested), return "actions": [].`;
 
 function looksLikeBuildRequest(prompt: string): boolean {
   const norm = normalizePromptText(prompt);
@@ -949,23 +942,203 @@ function looksLikeBuildRequest(prompt: string): boolean {
   return hasActionVerb && hasFactoryNoun;
 }
 
+function detectOfflineAgenticCommands(
+  userMessage: string,
+  project: ProjectData,
+  isAr: boolean
+): { replyText: string; actions: AiAppCommand[] } | null {
+  const norm = normalizePromptText(userMessage);
+  const lower = norm.toLowerCase();
+
+  const wantsMonteCarlo = /monte\s*carlo|monte\s*carol|مونت[يي]\s*كارلو/i.test(norm);
+  const wantsToc = /toc|yamazumi|يامازومي|محرك\s*التحسين|تحسين\s*القيود/i.test(norm);
+  const wantsApplyRecommendation =
+    /(?:اعمل|طبق|طبّق|نفذ|نفّذ)\s*(?:اقتراحك|توصيتك|التحسين|الحل)|حس[ّ]?ن\s*الخط|apply\s*(?:your\s*)?(?:recommendation|fix|improvement)|optimize\s*(?:the\s*)?(?:line|bottleneck)/i.test(
+      norm
+    );
+  const wantsPdf = /(?:صدر|صدّر|اطبع|نزل|نزّل|export|download)\D{0,15}pdf/i.test(norm);
+  const wantsGuided = /(?:افتح|شغل|فع[ّ]?ل|open|enable)\D{0,15}(?:الوضع\s*المرشد|guided\s*mode)/i.test(norm);
+
+  // 1. Combined Monte Carlo + Apply AI Recommendation live workflow (e.g. "شغل لي انت ال monte carlo واعمل اقتراحك وخليني اشوف مباشر")
+  if ((wantsMonteCarlo || wantsToc) && wantsApplyRecommendation) {
+    const reps = extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i]) ?? 20;
+    const bnName = project.lastSimulationResult?.kpis.bottleneckStageName || (isAr ? 'نقطة الخنق' : 'Bottleneck');
+    const actions: AiAppCommand[] = [
+      {
+        type: 'save_scenario',
+        name: isAr ? 'الوضع الحالي (قبل التحسين)' : 'Baseline (Before AI Improvement)',
+        isBaseline: true,
+      },
+      { type: 'run_monte_carlo', replications: Math.min(40, Math.max(10, reps)) },
+      { type: 'run_toc_optimizer' },
+      { type: 'apply_stage_patch', stageMatch: 'bottleneck', cycleScale: 0.88 },
+      { type: 'run_simulation' },
+      {
+        type: 'save_scenario',
+        name: isAr ? 'بعد تحسين AI (Kaizen -12% على نقطة الخنق)' : 'After AI Kaizen (-12% Bottleneck Cycle)',
+      },
+      { type: 'navigate', module: 'scenarios' },
+    ];
+    return {
+      replyText: isAr
+        ? `حاضر! شغّلتلك كل الخطوات مباشرة قدامك الآن بدون المساس بتصميم مراحل خطك: حفظت الوضع الحالي كسيناريو مقارنة، وشغّلت Monte Carlo (${Math.min(40, Math.max(10, reps))} تكرار) ومحرك TOC، وطبّقت تحسين Kaizen (-12%) على "${bnName}"، وأعدت المحاكاة، وفتحتلك جدول مقارنة قبل وبعد في شاشة السيناريوهات! (وتقدر تتراجع بـ Ctrl+Z في أي وقت.)`
+        : `Done! I executed the full workflow live without rebuilding your layout: saved your baseline scenario, ran Monte Carlo (${Math.min(40, Math.max(10, reps))} runs) and TOC Optimizer, applied a -12% Kaizen improvement to "${bnName}", re-simulated, and opened Scenarios to compare Before vs. After! (Press Ctrl+Z anytime to undo.)`,
+      actions,
+    };
+  }
+
+  // 2. Run Monte Carlo directly
+  if (wantsMonteCarlo) {
+    const reps = extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i]) ?? 20;
+    return {
+      replyText: isAr
+        ? `تم فتح مختبر القرارات وتشغيل محاكاة Monte Carlo (${Math.min(40, Math.max(10, reps))} تكرار) مباشرة قدامك! راجع الرسوم البيانية لمتوسط الإنتاج وحد المخاطرة P10 وتوزيع الاختناق المتحرك.`
+        : `Opened Decision Lab and ran Monte Carlo (${Math.min(40, Math.max(10, reps))} replications) live! Inspect Mean output, P10 risk floor, SLA %, and shifting bottleneck frequency on screen.`,
+      actions: [{ type: 'run_monte_carlo', replications: Math.min(40, Math.max(10, reps)) }],
+    };
+  }
+
+  // 3. Run TOC Optimizer / Yamazumi directly
+  if (wantsToc) {
+    return {
+      replyText: isAr
+        ? 'تم فتح تبويب Yamazumi وتشغيل محرك تحسين القيود (TOC Optimizer) مباشرة قدامك لعرض أفضل التحسينات وأفضل حجم Buffer للخط.'
+        : 'Opened Yamazumi & ran the TOC Optimizer live to rank bottleneck levers and optimal buffer sizing.',
+      actions: [{ type: 'run_toc_optimizer' }],
+    };
+  }
+
+  // 4. Apply recommendation alone ("اعمل اقتراحك" / "حسن نقطة الخنق")
+  if (wantsApplyRecommendation) {
+    const bnName = project.lastSimulationResult?.kpis.bottleneckStageName || (isAr ? 'نقطة الخنق' : 'Bottleneck');
+    return {
+      replyText: isAr
+        ? `تم حفظ الوضع الحالي، وتطبيق تحسين Kaizen (-12% زمن دورة) مباشرة على "${bnName}" بدون مسح تصميم خطك، وإعادة المحاكاة، وفتح مقارنة قبل وبعد في السيناريوهات!`
+        : `Saved baseline, applied -12% Kaizen cycle reduction in-place to "${bnName}", re-simulated, and opened Scenarios for Before vs. After comparison!`,
+      actions: [
+        { type: 'save_scenario', name: isAr ? 'الوضع الحالي (قبل)' : 'Baseline (Before)', isBaseline: true },
+        { type: 'apply_stage_patch', stageMatch: 'bottleneck', cycleScale: 0.88 },
+        { type: 'run_simulation' },
+        { type: 'save_scenario', name: isAr ? 'بعد تحسين نقطة الخنق (-12%)' : 'After Bottleneck Kaizen (-12%)' },
+        { type: 'navigate', module: 'scenarios' },
+      ],
+    };
+  }
+
+  // 5. SMED / Changeover time adjustment
+  const smedMin = extractNumberBeforeOrAfter(norm, [
+    /(?:قلل|خل[ّ]?ي|اجعل|عد[ّ]?ل|set|reduce|cut)[^.,،\n]{0,30}(?:التغيير|تغيير|البارات|changeover|smed)[^.,،\n]{0,20}(\d{1,3})\s*(?:دقيق[ةه]|دقائق|min|m\b)/i,
+    /(?:smed|changeover|تغيير\s*الموديل)[^.,،\n]{0,20}(\d{1,3})\s*(?:دقيق[ةه]|دقائق|min|m\b)/i,
+  ]);
+  if (smedMin !== undefined && smedMin >= 0) {
+    return {
+      replyText: isAr
+        ? `تم تعديل وقت تغيير الموديل إلى ${smedMin} دقيقة وحفظ مقارنة قبل/بعد وإعادة تشغيل المحاكاة فوراً!`
+        : `Updated model changeover time to ${smedMin} min, saved Before/After comparison, and re-ran simulation!`,
+      actions: [
+        { type: 'save_scenario', name: isAr ? 'قبل تعديل SMED' : 'Before SMED', isBaseline: true },
+        { type: 'apply_global_patch', totalChangeoverMin: smedMin },
+        { type: 'run_simulation' },
+        { type: 'save_scenario', name: isAr ? `بعد SMED (${smedMin} دقيقة)` : `After SMED (${smedMin}m)` },
+        { type: 'navigate', module: 'scenarios' },
+      ],
+    };
+  }
+
+  // 6. Breakdown toggle ("اطفي الأعطال" / "شغل الأعطال")
+  if (/(?:اطفي|أطفئ|اقفل|وقف|أوقف|disable|turn\s*off)\D{0,15}(?:الأعطال|اعطال|breakdowns?)/i.test(norm)) {
+    return {
+      replyText: isAr
+        ? 'تم إيقاف الأعطال العشوائية وإعادة تشغيل المحاكاة (وضع الاختبار المثالي / الآلة الحاسبة).'
+        : 'Disabled stochastic breakdowns and re-ran simulation for a pure deterministic baseline.',
+      actions: [{ type: 'apply_global_patch', enableBreakdowns: false }, { type: 'run_simulation' }],
+    };
+  }
+  if (/(?:شغل|فع[ّ]?ل|enable|turn\s*on)\D{0,15}(?:الأعطال|اعطال|breakdowns?)/i.test(norm)) {
+    return {
+      replyText: isAr
+        ? 'تم تفعيل الأعطال العشوائية وإعادة تشغيل المحاكاة الواقعية.'
+        : 'Enabled stochastic breakdowns and re-ran realistic simulation.',
+      actions: [{ type: 'apply_global_patch', enableBreakdowns: true }, { type: 'run_simulation' }],
+    };
+  }
+
+  // 7. Shift hours edit ("زود الوردية لـ 10 ساعات" / "خلي الوردية 12 ساعة")
+  const editShiftH = extractNumberBeforeOrAfter(norm, [
+    /(?:زود|زوّد|قلل|خل[ّ]?ي|عد[ّ]?ل|اجعل|set|change)[^.,،\n]{0,20}(?:الوردي[ةه]|shift)[^.,،\n]{0,15}(\d{1,2}(?:\.\d+)?)\s*(?:ساعات|ساع[ةه]|h|hours?)/i,
+  ]);
+  if (editShiftH && editShiftH >= 4 && editShiftH <= 24) {
+    return {
+      replyText: isAr
+        ? `تم تعديل مدة الوردية إلى ${editShiftH} ساعة وإعادة تشغيل المحاكاة فوراً!`
+        : `Updated shift duration to ${editShiftH}h and re-ran the simulation live!`,
+      actions: [{ type: 'apply_global_patch', shiftDurationHours: editShiftH }, { type: 'run_simulation' }],
+    };
+  }
+
+  // 8. Export PDF / Guided Mode / Direct Navigation
+  if (wantsPdf) {
+    return {
+      replyText: isAr ? 'جاري تجهيز وتحميل التقرير الاستشاري التنفيذي (PDF) الآن!' : 'Exporting your Executive Decision PDF report now!',
+      actions: [{ type: 'export_executive_pdf' }],
+    };
+  }
+  if (wantsGuided) {
+    return {
+      replyText: isAr ? 'تم تفعيل الوضع المرشد المبسط (5 خطوات + 5 شاشات أساسية) فوق!' : 'Enabled Guided Simplified Mode at the top!',
+      actions: [{ type: 'toggle_guided_mode', enabled: true }],
+    };
+  }
+  if (/(?:افتح|اعرض|وريني|open|show)\D{0,12}(?:3d|ثلاثي)/i.test(lower)) {
+    return {
+      replyText: isAr ? 'فتحتلك العرض ثلاثي الأبعاد (3D) للخط الآن.' : 'Opened the 3D Factory View.',
+      actions: [{ type: 'navigate', module: 'layout', viewportMode: '3d' }],
+    };
+  }
+  if (/(?:افتح|اعرض|وريني|open|show)\D{0,12}(?:التحليلات|analytics)/i.test(lower)) {
+    return {
+      replyText: isAr ? 'فتحتلك شاشة التحليلات (Analytics) الآن.' : 'Opened the Analytics dashboard.',
+      actions: [{ type: 'navigate', module: 'analytics' }],
+    };
+  }
+  if (/(?:افتح|اعرض|وريني|open|show)\D{0,12}(?:السيناريوهات|scenarios)/i.test(lower)) {
+    return {
+      replyText: isAr ? 'فتحتلك شاشة مقارنة السيناريوهات الآن.' : 'Opened Scenarios comparison.',
+      actions: [{ type: 'navigate', module: 'scenarios' }],
+    };
+  }
+
+  return null;
+}
+
 function buildOfflineConsultantReply(
   userMessage: string,
   project: ProjectData,
   validationIssues: ValidationIssue[],
   isAr: boolean
 ): ConsultantTurnOutcome {
-  // 1. If user is describing / requesting a production line build -> compile immediately!
+  // 1. Check live agentic app-control commands first (Monte Carlo, TOC, apply fix, SMED, shift, nav)
+  const agentic = detectOfflineAgenticCommands(userMessage, project, isAr);
+  if (agentic) {
+    return {
+      replyText: agentic.replyText,
+      engineUsed: 'offline_smart',
+      actions: agentic.actions,
+    };
+  }
+
+  // 2. If user is describing / requesting a brand-new production line build -> emit build_factory + run_simulation!
   if (looksLikeBuildRequest(userMessage)) {
     const bp = parsePromptOfflineToBlueprint(userMessage);
     const compiled = compileBlueprintToProject(bp);
     const hl = summarizeHighlights(bp, compiled);
     const replyText = isAr
-      ? `تم تصميم وبناء "${compiled.name}" بالكامل (${compiled.stages.length} مرحلة، ${compiled.workers.length} عامل، 0 أخطاء هندسية) وتشغيل المحاكاة تلقائياً! تقدر تسألني دلوقتي عن أي رقم في التقرير أو تطلب أي تعديل على الخط.`
-      : `Built "${compiled.name}" (${compiled.stages.length} stages, ${compiled.workers.length} workers, 0 layout errors) and triggered a live simulation! Ask me anything about the results or request edits anytime.`;
+      ? `تم تصميم وبناء "${compiled.name}" بالكامل (${compiled.stages.length} مرحلة، ${compiled.workers.length} عامل، 0 أخطاء هندسية) وتشغيل المحاكاة تلقائياً! تقدر دلوقتي تطلب مني أشغّلك Monte Carlo أو أطبّقلك تحسينات مباشرة.`
+      : `Built "${compiled.name}" (${compiled.stages.length} stages, ${compiled.workers.length} workers, 0 layout errors) and triggered a live simulation! Ask me to run Monte Carlo, TOC Optimizer, or apply improvements live anytime.`;
     return {
       replyText,
       engineUsed: 'offline_smart',
+      actions: [{ type: 'build_factory', blueprint: bp }, { type: 'run_simulation' }],
       generated: {
         blueprint: bp,
         project: compiled,
@@ -976,7 +1149,7 @@ function buildOfflineConsultantReply(
     };
   }
 
-  // 2. Otherwise act as an offline live-telemetry Industrial Consultant answering report/KPI/usage questions!
+  // 3. Otherwise act as an offline live-telemetry Industrial Consultant answering report/KPI/usage questions
   const res = project.lastSimulationResult;
   const norm = normalizePromptText(userMessage);
   const errCount = validationIssues.filter((i) => i.severity === 'error').length;
@@ -984,9 +1157,10 @@ function buildOfflineConsultantReply(
   if (!res) {
     return {
       replyText: isAr
-        ? `المشروع المفتوح حالياً هو "${project.name}" (${project.stages.length} مرحلة، ${project.workers.length} عامل، ${errCount} أخطاء). عشان أقدر أشرحلك التقارير والأرقام، اضغط على زر "تشغيل الوردية كاملة" تحت، أو فعّل "الوضع المرشد" فوق، وبعدها اسألني عن أي رقم! (ولو ربطت مفتاح Gemini API هقدر أتناقش معاك بحرية كاملة في كل تفاصيل مصنعك.)`
-        : `Current project "${project.name}" has ${project.stages.length} stages, ${project.workers.length} workers, and ${errCount} validation errors. Click "Run Full Shift" first so I can explain your live KPIs, bottleneck, and improvement options!`,
+        ? `المشروع المفتوح حالياً هو "${project.name}" (${project.stages.length} مرحلة، ${project.workers.length} عامل، ${errCount} أخطاء). شغّلتلك المحاكاة دلوقتي عشان تطلع الأرقام فوراً وبعدها اسألني عن أي تقرير!`
+        : `Current project "${project.name}" has ${project.stages.length} stages, ${project.workers.length} workers, and ${errCount} errors. Running a full shift simulation for you right now so we can inspect the numbers!`,
       engineUsed: 'offline_smart',
+      actions: [{ type: 'run_simulation' }],
     };
   }
 
@@ -998,8 +1172,8 @@ function buildOfflineConsultantReply(
   if (/خنق|اختناق|bottleneck|ماكين/i.test(norm)) {
     return {
       replyText: isAr
-        ? `نقطة الخنق الحالية في "${project.name}" هي: ${res.kpis.bottleneckStageName || '-'}.\n• السبب المباشر من المحرك: ${bn?.bottleneckReasonDetailAr || `نسبة تشغيل ${bn?.utilizationPct.toFixed(1)}% وتوقفات ${bn?.downPct.toFixed(1)}%`}.\n• لو كل المراحل عندك بنفس زمن الدورة، شغّل Monte Carlo في مختبر القرارات عشان تشوف هل الاختناق ثابت ولا بيتحرك بسبب الأعطال العشوائية، وجرب TOC Optimizer لمعرفة أفضل حل بأقل تكلفة.`
-        : `Active bottleneck in "${project.name}": ${res.kpis.bottleneckStageName || '-'}.\n• Root cause: ${bn?.bottleneckReasonDetail || `Utilization ${bn?.utilizationPct.toFixed(1)}%, downtime ${bn?.downPct.toFixed(1)}%`}.\n• Open Decision Lab → Monte Carlo & TOC Optimizer to verify whether it is fixed or shifting and rank improvements.`,
+        ? `نقطة الخنق الحالية في "${project.name}" هي: ${res.kpis.bottleneckStageName || '-'}.\n• السبب المباشر من المحرك: ${bn?.bottleneckReasonDetailAr || `نسبة تشغيل ${bn?.utilizationPct.toFixed(1)}% وتوقفات ${bn?.downPct.toFixed(1)}%`}.\n• لو عاوزني أشغّلك Monte Carlo و TOC Optimizer وأطبّقلك تحسين على نقطة الخنق مباشرة قدامك، قولّي: "شغل Monte Carlo واعمل اقتراحك"!`
+        : `Active bottleneck in "${project.name}": ${res.kpis.bottleneckStageName || '-'}.\n• Root cause: ${bn?.bottleneckReasonDetail || `Utilization ${bn?.utilizationPct.toFixed(1)}%, downtime ${bn?.downPct.toFixed(1)}%`}.\n• Tell me "Run Monte Carlo and apply your recommendation" and I will execute it live for you!`,
       engineUsed: 'offline_smart',
     };
   }
@@ -1007,8 +1181,8 @@ function buildOfflineConsultantReply(
   if (/استخدم|ازاي|إزاي|شرح\s*البرنامج|how\s*to\s*use|guide|ابدأ/i.test(norm)) {
     return {
       replyText: isAr
-        ? `أبسط طريقة لاستخدام MK LineSim في 4 خطوات:\n1) فعّل زرار الوضع المرشد فوق عشان يبسطلك القائمة لـ 5 شاشات بس.\n2) في تخطيط الخط (Layout) اتأكد إن التحقق الهندسي أخضر (0 تنبيه) واضغط تشغيل الوردية كاملة.\n3) في التحليلات (Analytics) ركّز على 3 أرقام: الإنتاج السليم (${res.kpis.goodUnits})، كفاءة OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%)، ونقطة الخنق (${res.kpis.bottleneckStageName || '-'}).\n4) في مختبر القرارات (Decision Lab) ادخل Calibration ودخّل أرقام آخر 5–7 أيام حقيقية من المصنع عشان تتأكد إن النموذج مطابق للواقع، وبعدها قارن حلولك في السيناريوهات (Scenarios).`
-        : `Simplest 4-step workflow in MK LineSim:\n1) Toggle Guided Mode at the top to simplify the sidebar to 5 core tabs.\n2) In Layout, confirm 0 validation issues and click Run Full Shift.\n3) In Analytics, check Good Units (${res.kpis.goodUnits}), OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%), and Bottleneck (${res.kpis.bottleneckStageName || '-'}).\n4) In Decision Lab → Calibration, enter 5–7 real plant shifts to certify accuracy, then test upgrades in Scenarios.`,
+        ? `أبسط طريقة لاستخدام MK LineSim في 4 خطوات:\n1) فعّل زرار الوضع المرشد فوق عشان يبسطلك القائمة لـ 5 شاشات بس.\n2) في تخطيط الخط (Layout) اتأكد إن التحقق الهندسي أخضر (0 تنبيه) واضغط تشغيل الوردية كاملة.\n3) في التحليلات (Analytics) ركّز على 3 أرقام: الإنتاج السليم (${res.kpis.goodUnits})، كفاءة OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%)، ونقطة الخنق (${res.kpis.bottleneckStageName || '-'}).\n4) وتقدر تطلب مني هنا مباشرة: "شغل Monte Carlo واعمل اقتراحك" وأنا أنفّذهولك لايف قدامك!`
+        : `Simplest 4-step workflow in MK LineSim:\n1) Toggle Guided Mode at the top to simplify the sidebar to 5 core tabs.\n2) In Layout, confirm 0 validation issues and click Run Full Shift.\n3) In Analytics, check Good Units (${res.kpis.goodUnits}), OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%), and Bottleneck (${res.kpis.bottleneckStageName || '-'}).\n4) Or simply tell me here: "Run Monte Carlo and apply your recommendation" and I will execute it live!`,
       engineUsed: 'offline_smart',
     };
   }
@@ -1016,15 +1190,50 @@ function buildOfflineConsultantReply(
   const currency = project.economics?.currency || 'EGP';
   return {
     replyText: isAr
-      ? `ملخص تقرير مشروع "${project.name}" الحالي:\n• الإنتاج السليم: ${res.kpis.goodUnits.toLocaleString()} وحدة (${res.kpis.hourlyOutput.toFixed(1)} وحدة/ساعة) | الهالك: ${res.kpis.defectiveUnits}.\n• كفاءة الخط OEE: ${(res.kpis.oeePct ?? 0).toFixed(1)}% | كفاءة توازن الخط (LBE): ${yam.lineBalanceEfficiencyPct.toFixed(1)}% (Takt = ${yam.taktTimeSec.toFixed(1)}ث).\n• نقطة الخنق: ${res.kpis.bottleneckStageName || '-'} (${bn?.bottleneckReasonDetailAr || ''}).\n• فيزياء المصنع: زمن التصنيع الخام T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)} دقيقة | المخزون الحرج W₀ = ${fp.criticalWip.toFixed(1)} | المخزون الفعلي WIP = ${fp.actualAvgWip.toFixed(1)}.\n• اقتصاديات الوردية: تكلفة الوحدة ${econ.unitProductionCost.toFixed(2)} ${currency} | صافي ربح الوردية ${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}.\n\nتقدر تسألني عن أي رقم بالتفصيل، أو تربط مفتاح Gemini API فوق لمحادثة استشارية أعمق وتعديل الخط مباشرة بالكلام!`
+      ? `ملخص تقرير مشروع "${project.name}" الحالي:\n• الإنتاج السليم: ${res.kpis.goodUnits.toLocaleString()} وحدة (${res.kpis.hourlyOutput.toFixed(1)} وحدة/ساعة) | الهالك: ${res.kpis.defectiveUnits}.\n• كفاءة الخط OEE: ${(res.kpis.oeePct ?? 0).toFixed(1)}% | كفاءة توازن الخط (LBE): ${yam.lineBalanceEfficiencyPct.toFixed(1)}% (Takt = ${yam.taktTimeSec.toFixed(1)}ث).\n• نقطة الخنق: ${res.kpis.bottleneckStageName || '-'} (${bn?.bottleneckReasonDetailAr || ''}).\n• فيزياء المصنع: زمن التصنيع الخام T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)} دقيقة | المخزون الحرج W₀ = ${fp.criticalWip.toFixed(1)} | المخزون الفعلي WIP = ${fp.actualAvgWip.toFixed(1)}.\n• اقتصاديات الوردية: تكلفة الوحدة ${econ.unitProductionCost.toFixed(2)} ${currency} | صافي ربح الوردية ${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}.\n\nقولّي مثلاً: "شغل Monte Carlo واعمل اقتراحك" عشان أنفّذ التحليل والتحسين مباشرة قدامك!`
       : `Live Report Summary for "${project.name}":\n• Good Output: ${res.kpis.goodUnits.toLocaleString()} units (${res.kpis.hourlyOutput.toFixed(1)} u/hr) | Scrap: ${res.kpis.defectiveUnits}.\n• OEE: ${(res.kpis.oeePct ?? 0).toFixed(1)}% | Line Balance (LBE): ${yam.lineBalanceEfficiencyPct.toFixed(1)}% (Takt ${yam.taktTimeSec.toFixed(1)}s).\n• Bottleneck: ${res.kpis.bottleneckStageName || '-'} (${bn?.bottleneckReasonDetail || ''}).\n• Factory Physics: T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)}m | Critical WIP W₀ = ${fp.criticalWip.toFixed(1)} | Actual WIP = ${fp.actualAvgWip.toFixed(1)}.\n• Economics: Unit Cost ${econ.unitProductionCost.toFixed(2)} ${currency} | Shift Profit ${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}.`,
     engineUsed: 'offline_smart',
   };
 }
 
+function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppCommand[] {
+  if (!Array.isArray(rawActions)) return [];
+  const validTypes = new Set<AiAppCommand['type']>([
+    'navigate',
+    'run_simulation',
+    'run_monte_carlo',
+    'run_toc_optimizer',
+    'apply_stage_patch',
+    'apply_global_patch',
+    'save_scenario',
+    'build_factory',
+    'toggle_guided_mode',
+    'set_language',
+    'export_executive_pdf',
+  ]);
+  const out: AiAppCommand[] = [];
+  for (const item of rawActions.slice(0, 10)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const t = rec.type as AiAppCommand['type'];
+    if (!validTypes.has(t)) continue;
+    if (t === 'build_factory' && rec.blueprint && typeof rec.blueprint === 'object') {
+      const fallbackBp = parsePromptOfflineToBlueprint(userMessage);
+      out.push({
+        type: 'build_factory',
+        blueprint: sanitizeGeminiBlueprint(rec.blueprint as Partial<AiLineBlueprint>, fallbackBp),
+      });
+    } else {
+      out.push(rec as unknown as AiAppCommand);
+    }
+  }
+  return out;
+}
+
 /**
- * Multi-turn continuous AI Industrial Consultant + Factory Builder.
- * Uses the user's verified Gemini model when connected, with resilient offline fallback.
+ * Multi-turn continuous Agentic AI Industrial Consultant + Live App Controller.
+ * Uses the user's verified Gemini model with 503/429 auto-retry + failover,
+ * and falls back gracefully to the built-in offline agentic engine.
  */
 export async function chatWithIndustrialConsultant(params: {
   userMessage: string;
@@ -1118,7 +1327,6 @@ export async function chatWithIndustrialConsultant(params: {
           payload = await callModel(chosenModel);
         } catch (firstErr) {
           const st = (firstErr as { status?: number })?.status;
-          // Retry once on transient 503/429 before failing over to next model
           if (st === 503 || st === 429) {
             await new Promise((r) => setTimeout(r, 900));
             payload = await callModel(chosenModel);
@@ -1136,7 +1344,12 @@ export async function chatWithIndustrialConsultant(params: {
               : `Auto-switched to ${chosenModel} due to temporary high demand on ${primaryModel}.`
             : undefined;
 
-        let parsed: { reply?: string; action?: string; blueprint?: Partial<AiLineBlueprint> };
+        let parsed: {
+          reply?: string;
+          action?: string;
+          blueprint?: Partial<AiLineBlueprint>;
+          actions?: unknown[];
+        };
         try {
           parsed = JSON.parse(cleaned);
         } catch {
@@ -1152,40 +1365,42 @@ export async function chatWithIndustrialConsultant(params: {
           typeof parsed.reply === 'string' && parsed.reply.trim()
             ? parsed.reply.trim()
             : isAr
-            ? 'تم تنفيذ طلبك بنجاح.'
-            : 'Request completed.';
+            ? 'تم تنفيذ طلبك مباشرة على البرنامج.'
+            : 'Executed your request live in MK LineSim.';
 
-        if (parsed.action === 'build_factory' && parsed.blueprint) {
+        let actions = sanitizeGeminiActions(parsed.actions, userMessage);
+
+        // Backward compatibility if Gemini used single action="build_factory" + blueprint
+        if (actions.length === 0 && parsed.action === 'build_factory' && parsed.blueprint) {
           const fallbackBp = parsePromptOfflineToBlueprint(userMessage);
-          const bp = sanitizeGeminiBlueprint(parsed.blueprint, fallbackBp);
-          const compiled = compileBlueprintToProject(bp);
-          const hl = summarizeHighlights(bp, compiled);
-          return {
-            replyText,
-            engineUsed: 'gemini_api',
-            modelUsed: chosenModel,
-            warningNote: failoverNote,
-            generated: {
-              blueprint: bp,
-              project: compiled,
-              engineUsed: 'gemini_api',
-              modelUsed: chosenModel,
-              parsedHighlightsEn: hl.en,
-              parsedHighlightsAr: hl.ar,
-            },
-          };
+          actions = [
+            { type: 'build_factory', blueprint: sanitizeGeminiBlueprint(parsed.blueprint, fallbackBp) },
+            { type: 'run_simulation' },
+          ];
+        }
+
+        // Safety net: if a smaller Gemini model forgot to emit actions on an explicit live app-control request
+        let finalReplyText = replyText;
+        if (actions.length === 0) {
+          const detected = detectOfflineAgenticCommands(userMessage, project, isAr);
+          if (detected && detected.actions.length > 0) {
+            actions = detected.actions;
+            if (/معنديش\s*صلاحية|لا\s*أستطيع\s*الضغط|cannot\s*click|don't\s*have\s*(?:access|permission)/i.test(finalReplyText)) {
+              finalReplyText = detected.replyText;
+            }
+          }
         }
 
         return {
-          replyText,
+          replyText: finalReplyText,
           engineUsed: 'gemini_api',
           modelUsed: chosenModel,
+          actions,
           warningNote: failoverNote,
         };
       } catch (err) {
         lastErr = err instanceof Error ? err : new Error('Gemini request failed.');
         const st = (err as { status?: number })?.status;
-        // On transient 503/429 or 404 deprecated model, try next model in user's list
         if (st === 503 || st === 429 || st === 404) {
           continue;
         }

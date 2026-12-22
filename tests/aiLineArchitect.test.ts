@@ -7,9 +7,13 @@ import {
   parsePromptOfflineToBlueprint,
   rankGeminiModels,
 } from '../src/engineering/aiLineArchitect';
+import { AiExecutorBridge, executeAiCommands } from '../src/engineering/aiAgentController';
 import { compileBlueprintToProject } from '../src/engineering/aiBlueprintCompiler';
 import { validateProject } from '../src/simulation/validator';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
+import type { MonteCarloReport } from '../src/engineering/monteCarloEngine';
+import type { TocOptimizationReport } from '../src/engineering/lineBalancingEngine';
+import type { ProjectData, ScenarioRecord, WorkspaceModuleId } from '../src/types/project';
 
 test('AI Line Architect parses Egyptian Arabic microwave welding line with exceptions, 3m conveyors, 40/cart, 12h shift, and 1h copper-bar changeover into a 0-error DES model', async () => {
   const prompt =
@@ -148,4 +152,119 @@ test('AI Line Architect compiles an English CNC + QC + Palletizing line with 0 v
   const res = new DiscreteEventSimulationEngine(proj).runToCompletion();
   assert.ok(res.kpis.goodUnits >= 240, `Expected >=240 good units, got ${res.kpis.goodUnits}`);
 });
+
+test('Agentic AI Controller executes live Monte Carlo, TOC Optimizer, safe in-place bottleneck Kaizen, and Before/After scenarios without wiping existing layout', async () => {
+  // 1. Verify full live pipeline (Monte Carlo + TOC + Kaizen + Before/After scenarios) on 6-stage CNC line
+  const cncBp = parsePromptOfflineToBlueprint(
+    'CNC machining line with 4 CNC machines connected by 2m conveyors, 1 quality inspection station, and 20 units per pallet dispatch. 8h shift targeting 300 units/day, 80s cycle time, low breakdowns, 0.8% scrap.'
+  );
+  let liveProject: ProjectData = compileBlueprintToProject(cncBp);
+  liveProject.lastSimulationResult = new DiscreteEventSimulationEngine(liveProject).runToCompletion();
+
+  const bnId = liveProject.lastSimulationResult.kpis.bottleneckStageId;
+  const bnBefore = liveProject.stages.find((s) => s.id === bnId) || liveProject.stages[0];
+  const bnCycleBefore =
+    bnBefore.processingTimeSec + bnBefore.loadingTimeSec + bnBefore.unloadingTimeSec;
+
+  // Exact Arabic user prompt (including "monte carol" spelling)
+  const turn = await chatWithIndustrialConsultant({
+    userMessage: 'شغل لي انت ال monte carol و اعمل اقتراحك ، و خليني اشوف اللي بتعمله مباشر',
+    history: [],
+    project: liveProject,
+    validationIssues: validateProject(liveProject),
+    mode: 'offline_smart',
+    isAr: true,
+  });
+
+  assert.ok(turn.actions && turn.actions.length >= 6, 'Expected full multi-step agentic workflow');
+  const actionTypes = turn.actions.map((a) => a.type);
+  assert.ok(actionTypes.includes('save_scenario'));
+  assert.ok(actionTypes.includes('run_monte_carlo'));
+  assert.ok(actionTypes.includes('run_toc_optimizer'));
+  assert.ok(actionTypes.includes('apply_stage_patch'));
+  assert.ok(actionTypes.includes('run_simulation'));
+  assert.ok(actionTypes.includes('navigate'));
+
+  let activeModule: WorkspaceModuleId = 'layout';
+  let latestMc: MonteCarloReport | null = null;
+  let latestToc: TocOptimizationReport | null = null;
+  const savedScenarios: ScenarioRecord[] = [];
+
+  const mockBridge: AiExecutorBridge = {
+    getProject: () => liveProject,
+    getLanguage: () => 'ar',
+    setActiveModule: (mod) => {
+      activeModule = mod;
+    },
+    setViewportMode: () => {},
+    setDecisionLabTab: () => {},
+    setLatestMonteCarloReport: (rep) => {
+      latestMc = rep;
+    },
+    setLatestTocReport: (rep) => {
+      latestToc = rep;
+    },
+    setGuidedModeOpen: () => {},
+    setLanguage: () => {},
+    commitProjectEdit: (updater) => {
+      const next = structuredClone(liveProject);
+      updater(next);
+      liveProject = next;
+    },
+    importProjectJson: async (raw) => {
+      liveProject = JSON.parse(raw) as ProjectData;
+      return true;
+    },
+    runFullShiftSimulation: async () => {
+      const sim = new DiscreteEventSimulationEngine(liveProject).runToCompletion();
+      liveProject = { ...liveProject, lastSimulationResult: sim };
+      return sim;
+    },
+    addScenario: (sc) => {
+      savedScenarios.push(sc);
+      liveProject = { ...liveProject, scenarios: [...liveProject.scenarios, sc] };
+    },
+  };
+
+  const fastActions = turn.actions.map((a) =>
+    a.type === 'run_monte_carlo' ? { ...a, replications: 5 } : a
+  );
+  const exec = await executeAiCommands(fastActions, mockBridge);
+
+  assert.equal(
+    exec.logs.filter((l) => l.status === 'error').length,
+    0,
+    `Expected 0 command errors, got: ${JSON.stringify(exec.logs.filter((l) => l.status === 'error'))}`
+  );
+  assert.equal(liveProject.stages.length, 6, 'All 6 stages must be preserved intact');
+  assert.ok(latestMc !== null && (latestMc as MonteCarloReport).replications === 5);
+  assert.ok(latestToc !== null && (latestToc as TocOptimizationReport).interventions.length > 0);
+  assert.equal(savedScenarios.length, 2, 'Should save Before and After scenarios for comparison');
+  assert.equal(activeModule, 'scenarios');
+
+  const bnAfter = liveProject.stages.find((s) => s.id === bnBefore.id)!;
+  const bnCycleAfter =
+    bnAfter.processingTimeSec + bnAfter.loadingTimeSec + bnAfter.unloadingTimeSec;
+  assert.ok(
+    bnCycleAfter < bnCycleBefore * 0.92,
+    `Expected bottleneck cycle to decrease ~12% (${bnCycleBefore}s -> ${bnCycleAfter}s)`
+  );
+
+  // 2. Also verify in-place bottleneck patching on 39-stage Desert Air Cooler preserves all 39 stages & 48 workers
+  const coolerBuilt = await generateFactoryFromPrompt({
+    prompt:
+      'عاوز اعمل سير لمنتج المبرد الصحراوي طوله 40 متر و عليه 39 مرحلة بعدد 48 عامل متقسمين علي جانبين السير ، و فيه مرحلة اختبار قبل نهاية خط الانتاج علي السير ب 15 متر',
+    mode: 'offline_smart',
+  });
+  liveProject = coolerBuilt.project;
+  const st0Before = liveProject.stages[0].processingTimeSec;
+  await executeAiCommands(
+    [{ type: 'apply_stage_patch', stageMatch: '1', cycleScale: 0.85 }],
+    mockBridge
+  );
+  assert.equal(liveProject.stages.length, 39, 'All 39 stages preserved after in-place patch');
+  assert.equal(liveProject.workers.length, 48, 'All 48 workers preserved after in-place patch');
+  assert.ok(liveProject.stages[0].processingTimeSec < st0Before * 0.9);
+});
+
 

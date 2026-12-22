@@ -528,3 +528,192 @@ export function runTocOptimizationStudy(
     recommendedBufferCapacity: knee?.bufferCapacity ?? 4,
   };
 }
+
+/**
+ * Non-blocking event-loop-yielding TOC optimization study for responsive live UI execution.
+ * Automatically trims redundant sweep points on very large lines (20+ stages) to keep browser responsive.
+ */
+export async function runTocOptimizationStudyAsync(
+  project: ProjectData,
+  baselineResultInput?: SimulationResult,
+  options?: { onProgress?: (done: number, total: number) => void }
+): Promise<TocOptimizationReport> {
+  const yieldTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const baseline = baselineResultInput || runQuickDes(project);
+  await yieldTick();
+
+  const bKpi = baseline.kpis;
+  const bnStageAnalytics =
+    baseline.stageAnalytics.find((s) => s.isBottleneck) ||
+    [...baseline.stageAnalytics].sort((a, b) => b.utilizationPct - a.utilizationPct)[0];
+
+  const bnStageId = bnStageAnalytics?.stageId || project.stages[0]?.id || '';
+  const bnStage = project.stages.find((s) => s.id === bnStageId) || project.stages[0];
+  const bnStageName = bnStage?.name || bnStageAnalytics?.stageName || 'Bottleneck';
+
+  const isLargeLine = project.stages.length >= 20;
+  const sweepValues = isLargeLine ? [1, 4, 8] : [0, 1, 2, 4, 6, 8, 12];
+  const interventions: OptimizationInterventionResult[] = [];
+
+  type CandidateSpec = {
+    id: string;
+    category: OptimizationInterventionResult['category'];
+    titleEn: string;
+    titleAr: string;
+    rationaleEn: string;
+    rationaleAr: string;
+    mutator: (draft: ProjectData) => boolean;
+  };
+
+  const candidates: CandidateSpec[] = [];
+  if (bnStage) {
+    candidates.push({
+      id: 'opt_bn_server',
+      category: 'capacity',
+      titleEn: `Add +1 Parallel Station/Slot at "${bnStageName}"`,
+      titleAr: `إضافة محطة/سعة متوازية (+1) في "${bnStageName}"`,
+      rationaleEn:
+        'Elevates the primary TOC constraint by adding parallel capacity (and matching operator coverage if manual).',
+      rationaleAr: 'يفك الاختناق الرئيسي (TOC) بإضافة سعة تشغيل متوازية مع توفير عمالة مطابقة عند الحاجة.',
+      mutator: (draft) => {
+        const st = draft.stages.find((s) => s.id === bnStage.id);
+        if (!st) return false;
+        const primaryObj = draft.layoutObjects.find(
+          (o) => st.assignedObjectIds.includes(o.id) && (o.kind === 'machine' || o.kind === 'workstation')
+        );
+        if (!primaryObj) return false;
+        primaryObj.operations.capacity = Math.max(1, Math.round(primaryObj.operations.capacity || 1)) + 1;
+        if (st.requiredWorkers > 0) {
+          for (let i = 0; i < st.requiredWorkers; i++) addOperatorToStage(draft, st.id, `cap${i}`);
+        }
+        return true;
+      },
+    });
+    candidates.push({
+      id: 'opt_bn_kaizen15',
+      category: 'kaizen',
+      titleEn: `Kaizen Cycle Reduction (-15%) at "${bnStageName}"`,
+      titleAr: `تحسين كايزن (-15% زمن دورة) في "${bnStageName}"`,
+      rationaleEn:
+        'Models work-study / fixture / tooling improvements that trim 15% from bottleneck processing time without CAPEX.',
+      rationaleAr: 'يمثل تحسينات طرق العمل والتثبيت (Kaizen) لخفض زمن دورة الاختناق 15% بدون شراء ماكينات جديدة.',
+      mutator: (draft) => {
+        const st = draft.stages.find((s) => s.id === bnStage.id);
+        if (!st) return false;
+        if (st.processingTimeSec > 0) {
+          st.processingTimeSec = Math.max(0.1, Number((st.processingTimeSec * 0.85).toFixed(2)));
+        }
+        for (const oid of st.assignedObjectIds) {
+          const obj = draft.layoutObjects.find((o) => o.id === oid);
+          if (obj && obj.operations.processingTimeSec > 0) {
+            obj.operations.processingTimeSec = Math.max(
+              0.1,
+              Number((obj.operations.processingTimeSec * 0.85).toFixed(2))
+            );
+          }
+        }
+        return true;
+      },
+    });
+    candidates.push({
+      id: 'opt_buffer_relief',
+      category: 'buffer',
+      titleEn: 'Decouple Flow: +4 Buffer Slots on Bottleneck & Blocked Stages',
+      titleAr: 'فك الحجب: زيادة المخزن الوسيط (+4) عند الاختناق والمراحل المحجوبة',
+      rationaleEn: 'Adds targeted WIP buffers ahead of the bottleneck to reduce cascading starvation/blocking.',
+      rationaleAr: 'يضيف سعة تخزين وسيط مستهدفة قبل الاختناق لمنع توقف الخط المتسلسل.',
+      mutator: (draft) => {
+        const blockedIds = new Set(
+          baseline.stageAnalytics.filter((s) => s.blockedPct >= 2).map((s) => s.stageId)
+        );
+        blockedIds.add(bnStage.id);
+        for (const st of draft.stages) {
+          if (blockedIds.has(st.id)) st.bufferCapacity = Math.max(0, Math.round(st.bufferCapacity)) + 4;
+        }
+        return true;
+      },
+    });
+  }
+
+  const totalSteps = candidates.length + sweepValues.length;
+  let doneSteps = 0;
+
+  for (const cand of candidates) {
+    const draft = structuredClone(project);
+    if (cand.mutator(draft)) {
+      const res = runQuickDes(draft);
+      const k = res.kpis;
+      const deltaGoodUnits = k.goodUnits - bKpi.goodUnits;
+      const deltaThroughputPct =
+        bKpi.goodUnits > 0 ? (deltaGoodUnits / bKpi.goodUnits) * 100 : deltaGoodUnits > 0 ? 100 : 0;
+      const newBn =
+        res.stageAnalytics.find((s) => s.isBottleneck)?.stageName || k.bottleneckStageName || '—';
+      interventions.push({
+        id: cand.id,
+        category: cand.category,
+        titleEn: cand.titleEn,
+        titleAr: cand.titleAr,
+        rationaleEn: cand.rationaleEn,
+        rationaleAr: cand.rationaleAr,
+        targetStageName: bnStageName,
+        goodUnits: k.goodUnits,
+        deltaGoodUnits,
+        deltaThroughputPct,
+        hourlyOutput: k.hourlyOutput,
+        avgLeadTimeSec: k.avgLeadTimeSec,
+        deltaLeadTimeSec: k.avgLeadTimeSec - bKpi.avgLeadTimeSec,
+        avgWip: k.avgWip,
+        oeePct: k.oeePct ?? 0,
+        deltaOeePct: (k.oeePct ?? 0) - (bKpi.oeePct ?? 0),
+        newBottleneckName: newBn,
+      });
+    }
+    doneSteps += 1;
+    options?.onProgress?.(doneSteps, totalSteps);
+    await yieldTick();
+  }
+
+  interventions.sort((a, b) => b.deltaGoodUnits - a.deltaGoodUnits);
+
+  const bufferSensitivity: BufferSensitivityPoint[] = [];
+  for (const bufCap of sweepValues) {
+    const draft = structuredClone(project);
+    for (const st of draft.stages) {
+      st.bufferCapacity = bufCap;
+    }
+    const res = runQuickDes(draft);
+    const blockedPctAvg =
+      res.stageAnalytics.length > 0
+        ? res.stageAnalytics.reduce((s, sa) => s + sa.blockedPct, 0) / res.stageAnalytics.length
+        : 0;
+    bufferSensitivity.push({
+      bufferCapacity: bufCap,
+      goodUnits: res.kpis.goodUnits,
+      hourlyOutput: res.kpis.hourlyOutput,
+      avgLeadTimeSec: res.kpis.avgLeadTimeSec,
+      avgWip: res.kpis.avgWip,
+      blockedPctAvg,
+      oeePct: res.kpis.oeePct ?? 0,
+    });
+    doneSteps += 1;
+    options?.onProgress?.(doneSteps, totalSteps);
+    await yieldTick();
+  }
+
+  const maxSweepGood = bufferSensitivity.reduce((m, p) => Math.max(m, p.goodUnits), 0);
+  const knee =
+    bufferSensitivity.find((p) => p.goodUnits >= maxSweepGood * 0.98) ||
+    bufferSensitivity[bufferSensitivity.length - 1];
+
+  return {
+    baselineGoodUnits: bKpi.goodUnits,
+    baselineHourlyOutput: bKpi.hourlyOutput,
+    baselineLeadTimeSec: bKpi.avgLeadTimeSec,
+    baselineOeePct: bKpi.oeePct ?? 0,
+    baselineBottleneckName: bnStageName,
+    interventions,
+    bufferSensitivity,
+    recommendedBufferCapacity: knee?.bufferCapacity ?? 4,
+  };
+}
+

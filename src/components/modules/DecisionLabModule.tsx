@@ -100,7 +100,8 @@ export const DecisionLabModule: React.FC = () => {
   const isAr = language === 'ar';
   const result = simSnapshot.result || project.lastSimulationResult;
 
-  const [activeTab, setActiveTab] = useState<DecisionTab>('monteCarlo');
+  const activeTab = useAppStore((s) => s.decisionLabTab);
+  const setActiveTab = useAppStore((s) => s.setDecisionLabTab);
 
   // Monte Carlo state
   const [mcReplications, setMcReplications] = useState(20);
@@ -121,12 +122,14 @@ export const DecisionLabModule: React.FC = () => {
   );
   const [mcRunning, setMcRunning] = useState(false);
   const [mcProgress, setMcProgress] = useState({ done: 0, total: 0 });
-  const [mcReport, setMcReport] = useState<MonteCarloReport | null>(null);
+  const mcReport = useAppStore((s) => s.latestMonteCarloReport);
+  const setMcReport = useAppStore((s) => s.setLatestMonteCarloReport);
   const mcCancelRef = useRef(false);
 
   // TOC Optimization & Buffer Sweep state
   const [tocRunning, setTocRunning] = useState(false);
-  const [tocReport, setTocReport] = useState<TocOptimizationReport | null>(null);
+  const tocReport = useAppStore((s) => s.latestTocReport);
+  const setTocReport = useAppStore((s) => s.setLatestTocReport);
 
   // CAPEX per scenario for ROI calculator
   const [scenarioCapexMap, setScenarioCapexMap] = useState<Record<string, number>>({});
