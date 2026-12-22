@@ -104,6 +104,19 @@ test('AI Line Architect builds exact 40m shared conveyor Desert Air Cooler line 
   });
   assert.ok(chatTurn.replyText.includes('OEE'));
   assert.ok(chatTurn.replyText.includes(String(res.kpis.goodUnits)) || chatTurn.replyText.includes(res.kpis.goodUnits.toLocaleString()));
+
+  // Verify Arabic build intent triggers factory compilation directly inside chat
+  const buildTurn = await chatWithIndustrialConsultant({
+    userMessage: 'ابني سير مبرد 40م (39 مرحلة، 48 عامل)',
+    history: [],
+    project,
+    validationIssues: issues,
+    mode: 'offline_smart',
+    isAr: true,
+  });
+  assert.ok(buildTurn.generated, 'Arabic build message must trigger factory build inside consultant chat');
+  assert.equal(buildTurn.generated.project.stages.length, 39);
+  assert.equal(buildTurn.generated.project.workers.length, 48);
 });
 
 test('rankGeminiModels sorts newest Gemini / Helium / Pro / Flash models ahead of legacy versions', () => {
