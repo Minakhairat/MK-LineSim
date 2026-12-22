@@ -66,6 +66,7 @@ import { EngineeringValidationCenterModule } from './components/modules/Engineer
 import { DecisionLabModule } from './components/modules/DecisionLabModule';
 import { HelpGuideModal } from './components/modals/HelpGuideModal';
 import { CORE_SIMPLE_MODULES, GuidedModeBar } from './components/modals/GuidedModeBar';
+import { AiLineArchitectModal } from './components/modals/AiLineArchitectModal';
 import {
   captureViewportPng,
   downloadBlob,
@@ -121,6 +122,7 @@ export default function App() {
   const [mobilePropsOpen, setMobilePropsOpen] = React.useState(false);
   const [guideOpen, setGuideOpen] = React.useState(false);
   const [guidedModeOpen, setGuidedModeOpen] = React.useState(false);
+  const [aiArchitectOpen, setAiArchitectOpen] = React.useState(false);
   const [simpleNavEnabled, setSimpleNavEnabled] = React.useState(true);
   const [cadMenuOpen, setCadMenuOpen] = React.useState(false);
   const [isRecording, setIsRecording] = React.useState(false);
@@ -512,6 +514,18 @@ export default function App() {
 
             {/* In-App PWA Install Button (Desktop / Android / iPhone) */}
             <PWAInstallButton />
+
+            <button
+              onClick={() => setAiArchitectOpen(true)}
+              data-testid="ai-architect-open"
+              title={isAr ? 'المهندس الذكي AI — اوصف خط الإنتاج وابنيه فوراً' : 'AI Line Architect — Build Factory from Prompt'}
+              className="flex items-center gap-1 rounded border border-indigo-500 bg-gradient-to-r from-indigo-600 to-violet-600 px-2.5 py-1 text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap shrink-0 transition-opacity"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {isAr ? 'المهندس الذكي AI' : 'AI Architect'}
+              </span>
+            </button>
 
             <button
               onClick={() => setGuidedModeOpen((v) => !v)}
@@ -993,6 +1007,7 @@ export default function App() {
       )}
 
       <HelpGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+      <AiLineArchitectModal open={aiArchitectOpen} onClose={() => setAiArchitectOpen(false)} />
 
       <OfflineIndicator />
 
