@@ -65,6 +65,7 @@ import { ReportsModule } from './components/modules/ReportsModule';
 import { EngineeringValidationCenterModule } from './components/modules/EngineeringValidationCenterModule';
 import { DecisionLabModule } from './components/modules/DecisionLabModule';
 import { HelpGuideModal } from './components/modals/HelpGuideModal';
+import { CORE_SIMPLE_MODULES, GuidedModeBar } from './components/modals/GuidedModeBar';
 import {
   captureViewportPng,
   downloadBlob,
@@ -119,6 +120,8 @@ export default function App() {
   );
   const [mobilePropsOpen, setMobilePropsOpen] = React.useState(false);
   const [guideOpen, setGuideOpen] = React.useState(false);
+  const [guidedModeOpen, setGuidedModeOpen] = React.useState(false);
+  const [simpleNavEnabled, setSimpleNavEnabled] = React.useState(true);
   const [cadMenuOpen, setCadMenuOpen] = React.useState(false);
   const [isRecording, setIsRecording] = React.useState(false);
   const [recSeconds, setRecSeconds] = React.useState(0);
@@ -240,6 +243,11 @@ export default function App() {
     { id: 'reports', label: t.modules.reports, icon: FileText },
     { id: 'validation', label: t.modules.validation, icon: ClipboardCheck },
   ];
+
+  const visibleNavItems =
+    guidedModeOpen && simpleNavEnabled
+      ? navItems.filter((item) => CORE_SIMPLE_MODULES.has(item.id) || item.id === activeModule)
+      : navItems;
 
   const isFullPageModule =
     activeModule === 'analytics' ||
@@ -506,6 +514,22 @@ export default function App() {
             <PWAInstallButton />
 
             <button
+              onClick={() => setGuidedModeOpen((v) => !v)}
+              data-testid="guided-mode-toggle"
+              title={isAr ? 'الوضع المرشد المبسط (5 خطوات فقط)' : 'Guided Simplified Mode (5 Steps)'}
+              className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                guidedModeOpen
+                  ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
+                  : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                {isAr ? 'الوضع المرشد' : 'Guided Mode'}
+              </span>
+            </button>
+
+            <button
               onClick={() => setGuideOpen(true)}
               title={t.actions.guide}
               className="hidden sm:flex items-center gap-1 rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
@@ -538,12 +562,21 @@ export default function App() {
         {betaLimitsText(isAr)}
       </div>
 
+      {!isFullscreen && (
+        <GuidedModeBar
+          open={guidedModeOpen}
+          simpleNav={simpleNavEnabled}
+          onToggleSimpleNav={() => setSimpleNavEnabled((v) => !v)}
+          onClose={() => setGuidedModeOpen(false)}
+        />
+      )}
+
       {/* Main Engineering Body */}
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Desktop Module Rail (docked md+) */}
         {!isFullscreen && (
           <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-1 border-e border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 py-2 overflow-y-auto z-30">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeModule === item.id;
               return (
@@ -590,7 +623,7 @@ export default function App() {
         {!isFullscreen && sidebarDrawerOpen && (
           <div className="fixed inset-y-0 top-12 start-0 z-40 flex max-w-[94vw] shadow-2xl md:hidden">
             <nav className="flex w-16 shrink-0 flex-col items-center gap-1 border-e border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 py-2 overflow-y-auto">
-              {navItems.map((item) => {
+              {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeModule === item.id;
                 const targetIsFull =
