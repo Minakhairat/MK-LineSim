@@ -395,8 +395,8 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     );
   const sharedBeltLenM = !hasInterMachineConveyorCue
     ? extractNumberBeforeOrAfter(scopedText, [
-        /(?:سير|خط|conveyor|belt)[^.,،\n]{0,45}?(?:طول[هة]?\s*)(\d{2,3}(?:\.\d+)?)\s*(?:متر|م\b|m\b|meters?)/i,
-        /(\d{2,3}(?:\.\d+)?)\s*(?:متر|m\b|meters?)\s*(?:سير|خط|conveyor|belt)/i,
+        /(?:سير|خط|conveyor|belt)[^.,،\n]{0,45}?(?:طول[هة]?\s*)?(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)/i,
+        /(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)\s*(?:سير|خط|conveyor|belt)/i,
       ])
     : undefined;
 
@@ -938,9 +938,15 @@ CRITICAL RULES FOR "build_factory":
 
 function looksLikeBuildRequest(prompt: string): boolean {
   const norm = normalizePromptText(prompt);
-  return /(?:اعمل|ابني|ابنِ|ارسم|صمم|انشئ|أنشئ|عاوز\s*خط|عاوز\s*سير|عندي\s*خط|build|create|design|draw|generate)\b/i.test(
-    norm
-  ) && /(?:خط|سير|ماكين|مرحل|محط|لحام|تجميع|تناي|مبرد|ميكروويف|cnc|line|conveyor|station|stage|welder|press)/i.test(norm);
+  const hasActionVerb =
+    /(?:اعمل|ابني|ابنِ|ارسم|صمم|انشئ|أنشئ|كون|كوّن|عاوز\s*(?:اعمل|ابني|خط|سير)|عندي\s*(?:خط|سير))/.test(
+      norm
+    ) || /\b(?:build|create|design|draw|generate|make)\b/i.test(norm);
+  const hasFactoryNoun =
+    /(?:خط|سير|ماكين|مرحل|محط|لحام|تجميع|تناي|مبرد|ميكروويف|مصنع|cnc|line|conveyor|station|stage|welder|press|belt)/i.test(
+      norm
+    );
+  return hasActionVerb && hasFactoryNoun;
 }
 
 function buildOfflineConsultantReply(
@@ -992,8 +998,8 @@ function buildOfflineConsultantReply(
   if (/خنق|اختناق|bottleneck|ماكين/i.test(norm)) {
     return {
       replyText: isAr
-        ? `نقطة الخنق الحالية في "${project.name}" هي: **${res.kpis.bottleneckStageName || '-'}**.\n• السبب المباشر من المحرك: ${bn?.bottleneckReasonDetailAr || `نسبة تشغيل ${bn?.utilizationPct.toFixed(1)}% وتوقفات ${bn?.downPct.toFixed(1)}%`}.\n• لو كل المراحل عندك بنفس زمن الدورة، شغّل **Monte Carlo** في مختبر القرارات عشان تشوف هل الاختناق ثابت ولا بيتحرك بسبب الأعطال العشوائية، وجرب **TOC Optimizer** لمعرفة أفضل حل بأقل تكلفة.`
-        : `Active bottleneck in "${project.name}": **${res.kpis.bottleneckStageName || '-'}**.\n• Root cause: ${bn?.bottleneckReasonDetail || `Utilization ${bn?.utilizationPct.toFixed(1)}%, downtime ${bn?.downPct.toFixed(1)}%`}.\n• Open Decision Lab → Monte Carlo & TOC Optimizer to verify whether it is fixed or shifting and rank improvements.`,
+        ? `نقطة الخنق الحالية في "${project.name}" هي: ${res.kpis.bottleneckStageName || '-'}.\n• السبب المباشر من المحرك: ${bn?.bottleneckReasonDetailAr || `نسبة تشغيل ${bn?.utilizationPct.toFixed(1)}% وتوقفات ${bn?.downPct.toFixed(1)}%`}.\n• لو كل المراحل عندك بنفس زمن الدورة، شغّل Monte Carlo في مختبر القرارات عشان تشوف هل الاختناق ثابت ولا بيتحرك بسبب الأعطال العشوائية، وجرب TOC Optimizer لمعرفة أفضل حل بأقل تكلفة.`
+        : `Active bottleneck in "${project.name}": ${res.kpis.bottleneckStageName || '-'}.\n• Root cause: ${bn?.bottleneckReasonDetail || `Utilization ${bn?.utilizationPct.toFixed(1)}%, downtime ${bn?.downPct.toFixed(1)}%`}.\n• Open Decision Lab → Monte Carlo & TOC Optimizer to verify whether it is fixed or shifting and rank improvements.`,
       engineUsed: 'offline_smart',
     };
   }
@@ -1001,8 +1007,8 @@ function buildOfflineConsultantReply(
   if (/استخدم|ازاي|إزاي|شرح\s*البرنامج|how\s*to\s*use|guide|ابدأ/i.test(norm)) {
     return {
       replyText: isAr
-        ? `أبسط طريقة لاستخدام MK LineSim في 4 خطوات:\n1) فعّل زرار **الوضع المرشد** فوق عشان يبسطلك القائمة لـ 5 شاشات بس.\n2) في **تخطيط الخط (Layout)** اتأكد إن التحقق الهندسي أخضر (0 تنبيه) واضغط **تشغيل الوردية كاملة**.\n3) في **التحليلات (Analytics)** ركّز على 3 أرقام: الإنتاج السليم (${res.kpis.goodUnits})، كفاءة OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%)، ونقطة الخنق (${res.kpis.bottleneckStageName || '-'}).\n4) في **مختبر القرارات (Decision Lab)** ادخل **Calibration** ودخّل أرقام آخر 5–7 أيام حقيقية من المصنع عشان تتأكد إن النموذج مطابق للواقع، وبعدها قارن حلولك في **السيناريوهات (Scenarios)**.`
-        : `Simplest 4-step workflow in MK LineSim:\n1) Toggle **Guided Mode** at the top to simplify the sidebar to 5 core tabs.\n2) In **Layout**, confirm 0 validation issues and click **Run Full Shift**.\n3) In **Analytics**, check Good Units (${res.kpis.goodUnits}), OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%), and Bottleneck (${res.kpis.bottleneckStageName || '-'}).\n4) In **Decision Lab → Calibration**, enter 5–7 real plant shifts to certify accuracy, then test upgrades in **Scenarios**.`,
+        ? `أبسط طريقة لاستخدام MK LineSim في 4 خطوات:\n1) فعّل زرار الوضع المرشد فوق عشان يبسطلك القائمة لـ 5 شاشات بس.\n2) في تخطيط الخط (Layout) اتأكد إن التحقق الهندسي أخضر (0 تنبيه) واضغط تشغيل الوردية كاملة.\n3) في التحليلات (Analytics) ركّز على 3 أرقام: الإنتاج السليم (${res.kpis.goodUnits})، كفاءة OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%)، ونقطة الخنق (${res.kpis.bottleneckStageName || '-'}).\n4) في مختبر القرارات (Decision Lab) ادخل Calibration ودخّل أرقام آخر 5–7 أيام حقيقية من المصنع عشان تتأكد إن النموذج مطابق للواقع، وبعدها قارن حلولك في السيناريوهات (Scenarios).`
+        : `Simplest 4-step workflow in MK LineSim:\n1) Toggle Guided Mode at the top to simplify the sidebar to 5 core tabs.\n2) In Layout, confirm 0 validation issues and click Run Full Shift.\n3) In Analytics, check Good Units (${res.kpis.goodUnits}), OEE (${(res.kpis.oeePct ?? 0).toFixed(1)}%), and Bottleneck (${res.kpis.bottleneckStageName || '-'}).\n4) In Decision Lab → Calibration, enter 5–7 real plant shifts to certify accuracy, then test upgrades in Scenarios.`,
       engineUsed: 'offline_smart',
     };
   }
@@ -1010,8 +1016,8 @@ function buildOfflineConsultantReply(
   const currency = project.economics?.currency || 'EGP';
   return {
     replyText: isAr
-      ? `ملخص تقرير مشروع "${project.name}" الحالي:\n• الإنتاج السليم: **${res.kpis.goodUnits.toLocaleString()}** وحدة (${res.kpis.hourlyOutput.toFixed(1)} وحدة/ساعة) | الهالك: ${res.kpis.defectiveUnits}.\n• كفاءة الخط OEE: **${(res.kpis.oeePct ?? 0).toFixed(1)}%** | كفاءة توازن الخط (LBE): **${yam.lineBalanceEfficiencyPct.toFixed(1)}%** (Takt = ${yam.taktTimeSec.toFixed(1)}ث).\n• نقطة الخنق: **${res.kpis.bottleneckStageName || '-'}** (${bn?.bottleneckReasonDetailAr || ''}).\n• فيزياء المصنع: زمن التصنيع الخام T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)} دقيقة | المخزون الحرج W₀ = ${fp.criticalWip.toFixed(1)} | المخزون الفعلي WIP = ${fp.actualAvgWip.toFixed(1)}.\n• اقتصاديات الوردية: تكلفة الوحدة **${econ.unitProductionCost.toFixed(2)} ${currency}** | صافي ربح الوردية **${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}**.\n\nتقدر تسألني عن أي رقم بالتفصيل، أو تربط مفتاح Gemini API فوق لمحادثة استشارية أعمق وتعديل الخط مباشرة بالكلام!`
-      : `Live Report Summary for "${project.name}":\n• Good Output: **${res.kpis.goodUnits.toLocaleString()}** units (${res.kpis.hourlyOutput.toFixed(1)} u/hr) | Scrap: ${res.kpis.defectiveUnits}.\n• OEE: **${(res.kpis.oeePct ?? 0).toFixed(1)}%** | Line Balance (LBE): **${yam.lineBalanceEfficiencyPct.toFixed(1)}%** (Takt ${yam.taktTimeSec.toFixed(1)}s).\n• Bottleneck: **${res.kpis.bottleneckStageName || '-'}** (${bn?.bottleneckReasonDetail || ''}).\n• Factory Physics: T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)}m | Critical WIP W₀ = ${fp.criticalWip.toFixed(1)} | Actual WIP = ${fp.actualAvgWip.toFixed(1)}.\n• Economics: Unit Cost **${econ.unitProductionCost.toFixed(2)} ${currency}** | Shift Profit **${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}**.`,
+      ? `ملخص تقرير مشروع "${project.name}" الحالي:\n• الإنتاج السليم: ${res.kpis.goodUnits.toLocaleString()} وحدة (${res.kpis.hourlyOutput.toFixed(1)} وحدة/ساعة) | الهالك: ${res.kpis.defectiveUnits}.\n• كفاءة الخط OEE: ${(res.kpis.oeePct ?? 0).toFixed(1)}% | كفاءة توازن الخط (LBE): ${yam.lineBalanceEfficiencyPct.toFixed(1)}% (Takt = ${yam.taktTimeSec.toFixed(1)}ث).\n• نقطة الخنق: ${res.kpis.bottleneckStageName || '-'} (${bn?.bottleneckReasonDetailAr || ''}).\n• فيزياء المصنع: زمن التصنيع الخام T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)} دقيقة | المخزون الحرج W₀ = ${fp.criticalWip.toFixed(1)} | المخزون الفعلي WIP = ${fp.actualAvgWip.toFixed(1)}.\n• اقتصاديات الوردية: تكلفة الوحدة ${econ.unitProductionCost.toFixed(2)} ${currency} | صافي ربح الوردية ${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}.\n\nتقدر تسألني عن أي رقم بالتفصيل، أو تربط مفتاح Gemini API فوق لمحادثة استشارية أعمق وتعديل الخط مباشرة بالكلام!`
+      : `Live Report Summary for "${project.name}":\n• Good Output: ${res.kpis.goodUnits.toLocaleString()} units (${res.kpis.hourlyOutput.toFixed(1)} u/hr) | Scrap: ${res.kpis.defectiveUnits}.\n• OEE: ${(res.kpis.oeePct ?? 0).toFixed(1)}% | Line Balance (LBE): ${yam.lineBalanceEfficiencyPct.toFixed(1)}% (Takt ${yam.taktTimeSec.toFixed(1)}s).\n• Bottleneck: ${res.kpis.bottleneckStageName || '-'} (${bn?.bottleneckReasonDetail || ''}).\n• Factory Physics: T₀ = ${(fp.rawProcessTimeSec / 60).toFixed(1)}m | Critical WIP W₀ = ${fp.criticalWip.toFixed(1)} | Actual WIP = ${fp.actualAvgWip.toFixed(1)}.\n• Economics: Unit Cost ${econ.unitProductionCost.toFixed(2)} ${currency} | Shift Profit ${Math.round(econ.shiftNetProfit).toLocaleString()} ${currency}.`,
     engineUsed: 'offline_smart',
   };
 }

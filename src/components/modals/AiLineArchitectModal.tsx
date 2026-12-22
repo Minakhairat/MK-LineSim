@@ -691,7 +691,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
       {/* Quick Action Chips + Continuous Composer */}
       <div className="shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 space-y-2">
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex flex-wrap gap-1.5">
           {QUICK_CHIPS.map((chip) => (
             <button
               key={chip.id}
