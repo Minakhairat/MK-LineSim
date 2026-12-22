@@ -310,6 +310,58 @@ export class ResourceStateTracker {
     return out;
   }
 
+  /**
+   * Computes exact machine state durations strictly within [windowStartSec, windowEndSec]
+   * by clipping recorded intervals and the active open interval to that window.
+   */
+  public getMachineTotalsInWindow(
+    id: string,
+    windowStartSec: number,
+    windowEndSec: number
+  ): MachineStateTotals {
+    const start = Math.max(0, windowStartSec);
+    const end = Math.min(this.horizonSec, Math.max(start, windowEndSec));
+    const out: MachineStateTotals = {
+      running: 0,
+      idle: 0,
+      blocked: 0,
+      starved: 0,
+      setup: 0,
+      down: 0,
+      maintenance: 0,
+      unavailable: 0,
+      total: 0,
+    };
+    if (end <= start + 1e-9) return out;
+
+    const intervals = this.machineIntervalsById.get(id) || [];
+    for (const iv of intervals) {
+      const s = Math.max(start, iv.startSec);
+      const e = Math.min(end, iv.endSec);
+      if (e > s) {
+        out[iv.state] += e - s;
+      }
+    }
+    const cur = this.machineCurrent.get(id);
+    if (cur && cur.since < end) {
+      const s = Math.max(start, cur.since);
+      const e = end;
+      if (e > s) {
+        out[cur.state] += e - s;
+      }
+    }
+    out.total =
+      out.running +
+      out.idle +
+      out.blocked +
+      out.starved +
+      out.setup +
+      out.down +
+      out.maintenance +
+      out.unavailable;
+    return out;
+  }
+
   public getWorkerTotals(id: string, atSec?: number): WorkerStateTotals {
     const acc = this.workerDurations.get(id) || {
       busy: 0,

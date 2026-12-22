@@ -31,6 +31,7 @@ import {
   Save,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Sun,
   Undo2,
@@ -62,6 +63,7 @@ import { AnalyticsModule } from './components/modules/AnalyticsModule';
 import { ScenariosModule } from './components/modules/ScenariosModule';
 import { ReportsModule } from './components/modules/ReportsModule';
 import { EngineeringValidationCenterModule } from './components/modules/EngineeringValidationCenterModule';
+import { DecisionLabModule } from './components/modules/DecisionLabModule';
 import { HelpGuideModal } from './components/modals/HelpGuideModal';
 import {
   captureViewportPng,
@@ -233,6 +235,7 @@ export default function App() {
     { id: 'workforce', label: t.modules.workforce, icon: Users },
     { id: 'simulation', label: t.modules.simulation, icon: PlayCircle },
     { id: 'analytics', label: t.modules.analytics, icon: BarChart3 },
+    { id: 'decisionLab', label: t.modules.decisionLab, icon: Sparkles },
     { id: 'scenarios', label: t.modules.scenarios, icon: GitBranch },
     { id: 'reports', label: t.modules.reports, icon: FileText },
     { id: 'validation', label: t.modules.validation, icon: ClipboardCheck },
@@ -240,6 +243,7 @@ export default function App() {
 
   const isFullPageModule =
     activeModule === 'analytics' ||
+    activeModule === 'decisionLab' ||
     activeModule === 'scenarios' ||
     activeModule === 'reports' ||
     activeModule === 'validation';
@@ -729,6 +733,7 @@ export default function App() {
           {isFullPageModule ? (
             <div className="flex-1 min-h-0 overflow-hidden">
               {activeModule === 'analytics' && <AnalyticsModule />}
+              {activeModule === 'decisionLab' && <DecisionLabModule />}
               {activeModule === 'scenarios' && <ScenariosModule />}
               {activeModule === 'reports' && <ReportsModule />}
               {activeModule === 'validation' && <EngineeringValidationCenterModule />}

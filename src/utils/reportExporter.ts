@@ -6,6 +6,12 @@ import { jsPDF } from 'jspdf';
 import { ProjectData, SimulationResult } from '../types/project';
 import { formatDuration } from './units';
 import { downloadBlob, downloadDataUrl, rasterize2DSvgCanvas, sanitizeFilename } from './mediaCapture';
+import { computeFactoryPhysicsAnalysis } from '../engineering/factoryPhysicsEngine';
+import { computeYamazumiBalance, TocOptimizationReport } from '../engineering/lineBalancingEngine';
+import { computeShiftEconomics, formatCurrency } from '../engineering/economicsEngine';
+import type { MonteCarloReport } from '../engineering/monteCarloEngine';
+import type { FleetLogisticsReport } from '../engineering/fleetLogisticsEngine';
+import type { PlantCalibrationReport } from '../engineering/calibrationEngine';
 
 export interface PdfExportOptions {
   orientation: 'landscape' | 'portrait';
@@ -847,4 +853,218 @@ export function exportScenariosCanvasPdf(project: ProjectData, opts: PdfExportOp
 
   ctx.restore();
   appendCanvasPagesToPdf([canvas], opts, `${sanitizeFilename(project.name)}_scenarios.pdf`);
+}
+
+export interface ExecutiveDecisionPdfOptions extends PdfExportOptions {
+  monteCarlo?: MonteCarloReport;
+  tocReport?: TocOptimizationReport;
+  fleetReport?: FleetLogisticsReport;
+  calibrationReport?: PlantCalibrationReport;
+}
+
+export function exportExecutiveDecisionPdf(
+  project: ProjectData,
+  result: SimulationResult,
+  opts: ExecutiveDecisionPdfOptions
+): void {
+  const { isAr, orientation, monteCarlo, tocReport, fleetReport, calibrationReport } = opts;
+  const { canvas, ctx, w, h } = createReportCanvas(orientation);
+  const title = isAr
+    ? 'التقرير الهندسي والاستشاري التنفيذي للقرارات'
+    : 'Executive Industrial Engineering & Decision Brief';
+
+  const topY = drawReportChrome(ctx, w, h, project, title, isAr, 1, 1, resultProvenance(result));
+
+  const physics = computeFactoryPhysicsAnalysis(project, result);
+  const yamazumi = computeYamazumiBalance(project, result);
+  const econ = computeShiftEconomics(project, result);
+  const cur = econ.config.currency;
+
+  ctx.save();
+  ctx.direction = isAr ? 'rtl' : 'ltr';
+  ctx.textBaseline = 'middle';
+  const marginX = 48;
+  const contentW = w - marginX * 2;
+  const xStart = isAr ? w - marginX : marginX;
+  let y = topY + 18;
+
+  const drawSectionHeader = (heading: string) => {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `bold 20px ${FONT_STACK}`;
+    ctx.textAlign = isAr ? 'right' : 'left';
+    ctx.fillText(heading, xStart, y, contentW);
+    y += 14;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(marginX, y);
+    ctx.lineTo(w - marginX, y);
+    ctx.stroke();
+    y += 18;
+  };
+
+  const drawCards = (cards: Array<{ label: string; value: string; sub: string }>) => {
+    const gap = 14;
+    const cols = cards.length;
+    const cardW = (contentW - gap * (cols - 1)) / cols;
+    const cardH = 88;
+    cards.forEach((c, idx) => {
+      const cx = isAr ? w - marginX - cardW - idx * (cardW + gap) : marginX + idx * (cardW + gap);
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(cx, y, cardW, cardH);
+      ctx.strokeRect(cx, y, cardW, cardH);
+
+      const tx = isAr ? cx + cardW - 14 : cx + 14;
+      ctx.textAlign = isAr ? 'right' : 'left';
+      ctx.fillStyle = '#64748b';
+      ctx.font = `600 13px ${FONT_STACK}`;
+      ctx.fillText(c.label, tx, y + 20, cardW - 28);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `bold 22px ${FONT_STACK}`;
+      ctx.fillText(c.value, tx, y + 48, cardW - 28);
+      ctx.fillStyle = '#475569';
+      ctx.font = `500 12px ${FONT_STACK}`;
+      ctx.fillText(c.sub, tx, y + 72, cardW - 28);
+    });
+    y += cardH + 22;
+  };
+
+  // Section 1: Factory Physics & Line Balancing
+  drawSectionHeader(
+    isAr
+      ? '١. فيزياء المصنع واتزان الخط (Factory Physics & Yamazumi)'
+      : '1. Factory Physics, Little\'s Law & Yamazumi Line Balance'
+  );
+  drawCards([
+    {
+      label: isAr ? 'كفاءة اتزان الخط LBE' : 'Line Balance Eff. (LBE)',
+      value: `${yamazumi.lineBalanceEfficiencyPct.toFixed(1)}%`,
+      sub: isAr ? `مؤشر النعومة SI: ${yamazumi.smoothnessIndexSec.toFixed(1)}ث` : `Smoothness SI: ${yamazumi.smoothnessIndexSec.toFixed(1)}s`,
+    },
+    {
+      label: isAr ? 'الحد الحرج W₀ / الفعلي WIP' : 'Critical WIP W₀ / Actual',
+      value: `${physics.criticalWip.toFixed(1)} / ${physics.actualAvgWip.toFixed(1)}`,
+      sub: isAr ? `قانون ليتل: ${physics.littlesLawWip.toFixed(1)} (فارق ${physics.littlesLawGapPct.toFixed(1)}%)` : `Little's Law: ${physics.littlesLawWip.toFixed(1)} (Δ ${physics.littlesLawGapPct.toFixed(1)}%)`,
+    },
+    {
+      label: isAr ? 'زمن التشغيل الصافي T₀' : 'Raw Process Time T₀',
+      value: formatDuration(physics.rawProcessTimeSec),
+      sub: isAr ? `كفاءة التدفق: ${physics.flowEfficiencyPct.toFixed(1)}%` : `Flow Efficiency: ${physics.flowEfficiencyPct.toFixed(1)}%`,
+    },
+    {
+      label: isAr ? 'الزمن المنتج الفعلي (OEE)' : 'Fully Productive (OEE)',
+      value: `${physics.sixBigLosses.percentages.fullyProductivePct.toFixed(1)}%`,
+      sub: isAr
+        ? `أعطال ${physics.sixBigLosses.percentages.equipmentFailurePct.toFixed(1)}% · حجب/خمول ${physics.sixBigLosses.percentages.idlingBlockingStarvationPct.toFixed(1)}%`
+        : `Fail ${physics.sixBigLosses.percentages.equipmentFailurePct.toFixed(1)}% · Flow ${physics.sixBigLosses.percentages.idlingBlockingStarvationPct.toFixed(1)}%`,
+    },
+  ]);
+
+  // Section 2: Manufacturing Cost & Hidden Factory Economics
+  drawSectionHeader(
+    isAr
+      ? '٢. اقتصاديات التصنيع والتكلفة الخفية (Unit Cost, COPQ & Downtime)'
+      : '2. Manufacturing Economics, Unit Cost & Hidden Factory Losses'
+  );
+  drawCards([
+    {
+      label: isAr ? 'تكلفة الوحدة السليمة' : 'Unit Production Cost',
+      value: formatCurrency(econ.unitProductionCost, cur),
+      sub: isAr ? `التعادل: ${econ.breakEvenUnitsPerShift} وحدة/وردية` : `Break-even: ${econ.breakEvenUnitsPerShift} u/shift`,
+    },
+    {
+      label: isAr ? 'صافي الربح السنوي' : 'Annual Net Profit',
+      value: formatCurrency(econ.annualNetProfit, cur),
+      sub: isAr ? `هامش الربح: ${econ.grossMarginPct.toFixed(1)}%` : `Gross Margin: ${econ.grossMarginPct.toFixed(1)}%`,
+    },
+    {
+      label: isAr ? 'تكلفة سوء الجودة (COPQ/سنة)' : 'Annual COPQ Loss',
+      value: formatCurrency(econ.copqAnnual, cur),
+      sub: isAr ? `هالك ${econ.scrappedUnits} · إعادة ${econ.reworkCycles}` : `Scrap ${econ.scrappedUnits} · Rework ${econ.reworkCycles}`,
+    },
+    {
+      label: isAr ? 'فاقد الأعطال السنوي (TOC)' : 'Annual Downtime Loss',
+      value: formatCurrency(econ.downtimeOpportunityLossAnnual, cur),
+      sub: isAr ? `${econ.shiftsPerYear} وردية/سنة` : `${econ.shiftsPerYear} shifts/year`,
+    },
+  ]);
+
+  // Section 3: Monte Carlo 95% CI or TOC Forecast & Recommendations
+  drawSectionHeader(
+    monteCarlo
+      ? isAr
+        ? `٣. نتائج مونت كارلو (${monteCarlo.replications} تكرار) وتوصيات الاختناق TOC`
+        : `3. Monte Carlo Risk (${monteCarlo.replications} Replications) & TOC Forecast`
+      : isAr
+      ? '٣. تشخيص نطاق التشغيل وتوقعات انتقال الاختناق TOC'
+      : '3. Operating Regime Diagnosis & TOC Bottleneck Shift Forecast'
+  );
+
+  const notes: string[] = [];
+  notes.push(isAr ? physics.regimeSummaryAr : physics.regimeSummaryEn);
+  if (yamazumi.tocShiftForecast) {
+    const f = yamazumi.tocShiftForecast;
+    notes.push(
+      isAr
+        ? `توقع TOC: الاختناق الرئيسي "${f.primaryStageName}" (${f.primaryCapacityPerHr.toFixed(1)} وحدة/س). إضافة سعة متوازية (+1) تنقل الاختناق إلى "${f.secondaryStageName}" وترفع السعة النظرية إلى ${f.newCapacityIfPrimaryDoubledPerHr.toFixed(1)} وحدة/س (+${f.theoreticalCapacityGainPct.toFixed(1)}%).`
+        : `TOC Forecast: Primary constraint "${f.primaryStageName}" (${f.primaryCapacityPerHr.toFixed(1)} u/hr). Adding +1 parallel capacity shifts bottleneck to "${f.secondaryStageName}" and lifts theoretical line capacity to ${f.newCapacityIfPrimaryDoubledPerHr.toFixed(1)} u/hr (+${f.theoreticalCapacityGainPct.toFixed(1)}%).`
+    );
+  }
+  if (monteCarlo) {
+    notes.push(
+      isAr
+        ? `مونت كارلو (95% CI): متوسط الإنتاج السليم ${monteCarlo.goodUnits.mean.toFixed(1)} ± ${monteCarlo.goodUnits.ci95HalfWidth.toFixed(1)} وحدة (P10=${monteCarlo.goodUnits.p10.toFixed(0)}، P50=${monteCarlo.goodUnits.p50.toFixed(0)}، P90=${monteCarlo.goodUnits.p90.toFixed(0)})، واحتمال تحقيق هدف SLA (${monteCarlo.slaTargetUnits} وحدة) = ${monteCarlo.slaAttainmentProbabilityPct.toFixed(1)}%.`
+        : `Monte Carlo (95% CI): Good Units = ${monteCarlo.goodUnits.mean.toFixed(1)} ± ${monteCarlo.goodUnits.ci95HalfWidth.toFixed(1)} (P10=${monteCarlo.goodUnits.p10.toFixed(0)}, P50=${monteCarlo.goodUnits.p50.toFixed(0)}, P90=${monteCarlo.goodUnits.p90.toFixed(0)}), SLA attainment (≥ ${monteCarlo.slaTargetUnits}) = ${monteCarlo.slaAttainmentProbabilityPct.toFixed(1)}%.`
+    );
+  }
+  if (tocReport && tocReport.interventions.length > 0) {
+    const top = tocReport.interventions[0];
+    notes.push(
+      isAr
+        ? `أفضل تدخل محاكى (DES Optimizer): ${top.titleAr} → ${top.goodUnits} وحدة سليمة (${top.deltaGoodUnits >= 0 ? '+' : ''}${top.deltaGoodUnits} وحدة، ${top.deltaThroughputPct >= 0 ? '+' : ''}${top.deltaThroughputPct.toFixed(1)}%). المخزن الموصى به: Buffer=${tocReport.recommendedBufferCapacity}.`
+        : `Top Simulated Lever (DES Optimizer): ${top.titleEn} -> ${top.goodUnits} good units (${top.deltaGoodUnits >= 0 ? '+' : ''}${top.deltaGoodUnits}, ${top.deltaThroughputPct >= 0 ? '+' : ''}${top.deltaThroughputPct.toFixed(1)}%). Recommended lean buffer: B=${tocReport.recommendedBufferCapacity}.`
+    );
+  }
+  if (fleetReport) {
+    notes.push(
+      isAr
+        ? `لوجستيات الرافعات/AGV: ${fleetReport.totalTripsPerShift} رحلة باليت/وردية، استغلال الأسطول ${fleetReport.fleetUtilizationPct.toFixed(1)}%، الأسطول الموصى به: ${fleetReport.requiredVehiclesForTargetUtil} مركبة، انتظار السحب المتوقع: ${fleetReport.expectedPickupWaitSec.toFixed(0)}ث.`
+        : `Intralogistics Fleet: ${fleetReport.totalTripsPerShift} pallet trips/shift, fleet utilization ${fleetReport.fleetUtilizationPct.toFixed(1)}%, recommended fleet: ${fleetReport.requiredVehiclesForTargetUtil} vehicle(s), expected pickup wait: ${fleetReport.expectedPickupWaitSec.toFixed(0)}s.`
+    );
+  }
+  if (calibrationReport) {
+    notes.push(
+      isAr
+        ? `شهادة المعايرة الميدانية V&V: ${calibrationReport.verdictTitleAr} (${calibrationReport.plantShiftCount} وردية فعلية، الانحياز ${calibrationReport.throughputAudit.biasPct.toFixed(2)}%، MAPE ${calibrationReport.throughputAudit.mapePct.toFixed(2)}%، Welch p=${calibrationReport.throughputAudit.twoTailedPValue.toFixed(3)}).`
+        : `Empirical V&V Certificate: ${calibrationReport.verdictTitleEn} (${calibrationReport.plantShiftCount} plant shifts, Bias ${calibrationReport.throughputAudit.biasPct.toFixed(2)}%, MAPE ${calibrationReport.throughputAudit.mapePct.toFixed(2)}%, Welch p=${calibrationReport.throughputAudit.twoTailedPValue.toFixed(3)}).`
+    );
+  }
+
+  ctx.fillStyle = '#1e293b';
+  ctx.font = `500 16px ${FONT_STACK}`;
+  ctx.textAlign = isAr ? 'right' : 'left';
+  for (const note of notes) {
+    const words = note.split(/\s+/);
+    let line = '• ';
+    for (const wd of words) {
+      const test = `${line}${wd} `;
+      if (ctx.measureText(test).width > contentW && line.trim().length > 2) {
+        ctx.fillText(line.trim(), xStart, y, contentW);
+        y += 24;
+        line = `  ${wd} `;
+      } else {
+        line = test;
+      }
+    }
+    if (line.trim()) {
+      ctx.fillText(line.trim(), xStart, y, contentW);
+      y += 30;
+    }
+    if (y > h - 80) break;
+  }
+
+  ctx.restore();
+  appendCanvasPagesToPdf([canvas], opts, `${sanitizeFilename(project.name)}_executive_decision.pdf`);
 }

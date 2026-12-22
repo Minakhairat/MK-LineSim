@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Box, Boxes, Compass, FileCode2, FileDown, FileJson, FileSpreadsheet, ImageDown, Maximize2, Minimize2 } from 'lucide-react';
+import { Box, Boxes, Compass, FileCode2, FileDown, FileJson, FileSpreadsheet, ImageDown, Maximize2, Minimize2, Sparkles } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getT } from '../../i18n/translations';
 import {
   export2DFactoryCanvasPdf,
+  exportExecutiveDecisionPdf,
   exportKpiCanvasPdf,
   exportScenariosCanvasPdf,
 } from '../../utils/reportExporter';
@@ -60,6 +61,21 @@ export const ReportsModule: React.FC = () => {
     exportScenariosCanvasPdf(project, { orientation, paperSize, isAr });
     setToast(
       isAr ? 'تم تصدير مقارنة السيناريوهات PDF' : 'Exported Scenario Comparison PDF',
+      'success'
+    );
+  };
+
+  const exportExecutivePdf = () => {
+    if (!result) {
+      setToast(
+        isAr ? 'قم بتشغيل المحاكاة أولاً لإصدار التقرير الاستشاري التنفيذي.' : 'Run a simulation first to generate the Executive Decision PDF.',
+        'error'
+      );
+      return;
+    }
+    exportExecutiveDecisionPdf(project, result, { orientation, paperSize, isAr });
+    setToast(
+      isAr ? 'تم تصدير التقرير الاستشاري التنفيذي PDF' : 'Exported Executive Consulting Decision PDF',
       'success'
     );
   };
@@ -171,6 +187,7 @@ export const ReportsModule: React.FC = () => {
     () => void export3DPng(),
     exportEventsCsv,
     exportJson,
+    exportExecutivePdf,
   ];
   const icons = [
     FileDown,
@@ -184,6 +201,7 @@ export const ReportsModule: React.FC = () => {
     ImageDown,
     FileSpreadsheet,
     FileJson,
+    Sparkles,
   ];
 
   return (

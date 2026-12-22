@@ -90,8 +90,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
@@ -99,9 +99,24 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-three', test: /[\\/]node_modules[\\/]three[\\/]/ },
+              { name: 'vendor-charts', test: /[\\/]node_modules[\\/]chart\.js[\\/]/ },
+              { name: 'vendor-pdf', test: /[\\/]node_modules[\\/](jspdf|html2canvas|canvg|dompurify)[\\/]/ },
+              { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|zustand|lucide-react)[\\/]/ },
+            ],
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

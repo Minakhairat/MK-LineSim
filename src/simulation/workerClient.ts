@@ -128,14 +128,45 @@ export function applyScenarioOverrides(
 ): ProjectData {
   const cloned: ProjectData = structuredClone(baseProject);
 
-  // Adjust simulation duration, breakdowns, target
-  cloned.simulationConfig.durationSec = Math.max(600, overrides.shiftDurationSec);
+  const targetDur = Math.max(600, overrides.shiftDurationSec);
+  cloned.simulationConfig.durationSec = targetDur;
   cloned.simulationConfig.enableBreakdowns = overrides.enableBreakdowns;
   // 0 means unlimited (SimulationConfig.maxPlannedUnits); keep it instead of forcing 1 unit.
   cloned.simulationConfig.maxPlannedUnits =
     overrides.targetProduction > 0 ? Math.max(1, Math.round(overrides.targetProduction)) : 0;
-  if (cloned.simulationConfig.shifts[0]) {
-    cloned.simulationConfig.shifts[0].durationSec = cloned.simulationConfig.durationSec;
+
+  if (cloned.simulationConfig.shifts.length === 1) {
+    const s0 = cloned.simulationConfig.shifts[0];
+    s0.durationSec = targetDur;
+    const shiftEnd = s0.startSec + s0.durationSec;
+    s0.breaks = (s0.breaks || [])
+      .filter((b) => b.startSec < shiftEnd && b.startSec + b.durationSec > s0.startSec)
+      .map((b) => {
+        const start = Math.max(s0.startSec, b.startSec);
+        const end = Math.min(shiftEnd, b.startSec + b.durationSec);
+        return { ...b, startSec: start, durationSec: Math.max(1, end - start) };
+      });
+  } else if (cloned.simulationConfig.shifts.length > 1) {
+    // Preserve non-overlapping multi-shift structure: clip shifts & breaks to [0, targetDur]
+    const sorted = [...cloned.simulationConfig.shifts].sort((a, b) => a.startSec - b.startSec);
+    const adjusted = [];
+    for (const sh of sorted) {
+      if (sh.startSec >= targetDur) continue;
+      const newDur = Math.min(sh.durationSec, targetDur - sh.startSec);
+      if (newDur <= 0) continue;
+      const shiftEnd = sh.startSec + newDur;
+      const validBreaks = (sh.breaks || [])
+        .filter((b) => b.startSec < shiftEnd && b.startSec + b.durationSec > sh.startSec)
+        .map((b) => {
+          const start = Math.max(sh.startSec, b.startSec);
+          const end = Math.min(shiftEnd, b.startSec + b.durationSec);
+          return { ...b, startSec: start, durationSec: Math.max(1, end - start) };
+        });
+      adjusted.push({ ...sh, durationSec: newDur, breaks: validBreaks });
+    }
+    if (adjusted.length > 0) {
+      cloned.simulationConfig.shifts = adjusted;
+    }
   }
 
   // Adjust processing time scale & buffer capacities

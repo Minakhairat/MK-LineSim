@@ -308,6 +308,111 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
         });
       }
     }
+    if (
+      obj.operations.processingTimeCv !== undefined &&
+      (!Number.isFinite(obj.operations.processingTimeCv) ||
+        obj.operations.processingTimeCv < 0 ||
+        obj.operations.processingTimeCv > 2)
+    ) {
+      issues.push({
+        id: `val_proc_cv_${obj.id}`,
+        severity: 'error',
+        code: 'INVALID_VARIABILITY_PARAM',
+        message: `${obj.name} processing time CV must be between 0 and 2.`,
+        messageAr: `معامل تباين زمن التشغيل (CV) للمعدة "${obj.name}" يجب أن يكون بين 0 و 2.`,
+        resourceName: obj.name,
+        targetId: obj.id,
+        targetType: 'object',
+      });
+    }
+  }
+
+  if (
+    simulationConfig.processingTimeCv !== undefined &&
+    (!Number.isFinite(simulationConfig.processingTimeCv) ||
+      simulationConfig.processingTimeCv < 0 ||
+      simulationConfig.processingTimeCv > 2)
+  ) {
+    issues.push({
+      id: 'val_sim_proc_cv',
+      severity: 'error',
+      code: 'INVALID_VARIABILITY_PARAM',
+      message: 'Global processing time CV must be between 0 and 2.',
+      messageAr: 'معامل تباين زمن التشغيل العام (CV) يجب أن يكون بين 0 و 2.',
+      targetType: 'shift',
+    });
+  }
+  if (
+    simulationConfig.arrivalCv !== undefined &&
+    (!Number.isFinite(simulationConfig.arrivalCv) ||
+      simulationConfig.arrivalCv < 0 ||
+      simulationConfig.arrivalCv > 2)
+  ) {
+    issues.push({
+      id: 'val_sim_arr_cv',
+      severity: 'error',
+      code: 'INVALID_VARIABILITY_PARAM',
+      message: 'Arrival interval CV must be between 0 and 2.',
+      messageAr: 'معامل تباين فاصل الوصول (CV) يجب أن يكون بين 0 و 2.',
+      targetType: 'shift',
+    });
+  }
+
+  if (
+    simulationConfig.warmupSec !== undefined &&
+    (!Number.isFinite(simulationConfig.warmupSec) ||
+      simulationConfig.warmupSec < 0 ||
+      simulationConfig.warmupSec >= simulationConfig.durationSec)
+  ) {
+    issues.push({
+      id: 'val_sim_warmup',
+      severity: 'error',
+      code: 'INVALID_WARMUP_PERIOD',
+      message: `Warm-up period (${simulationConfig.warmupSec}s) must be >= 0 and strictly less than simulation duration (${simulationConfig.durationSec}s).`,
+      messageAr: `فترة الإحماء (${simulationConfig.warmupSec}ث) يجب أن تكون >= 0 وأقل من مدة المحاكاة (${simulationConfig.durationSec}ث).`,
+      targetType: 'shift',
+    });
+  }
+
+  if (
+    simulationConfig.maintenanceCrewSize !== undefined &&
+    (!Number.isInteger(simulationConfig.maintenanceCrewSize) || simulationConfig.maintenanceCrewSize < 0)
+  ) {
+    issues.push({
+      id: 'val_sim_maint_crew',
+      severity: 'error',
+      code: 'INVALID_MAINTENANCE_CREW',
+      message: 'Maintenance crew size must be a whole number >= 0 (0 = unlimited).',
+      messageAr: 'عدد فنيي الصيانة يجب أن يكون عدداً صحيحاً >= 0 (0 = غير محدود).',
+      targetType: 'shift',
+    });
+  }
+
+  if (
+    simulationConfig.defaultChangeoverSec !== undefined &&
+    (!Number.isFinite(simulationConfig.defaultChangeoverSec) || simulationConfig.defaultChangeoverSec < 0)
+  ) {
+    issues.push({
+      id: 'val_sim_default_co',
+      severity: 'error',
+      code: 'INVALID_CHANGEOVER_TIME',
+      message: 'Default SKU changeover time cannot be negative.',
+      messageAr: 'زمن التغيير الافتراضي بين المنتجات لا يمكن أن يكون سالباً.',
+      targetType: 'shift',
+    });
+  }
+
+  for (const entry of simulationConfig.changeoverMatrix || []) {
+    if (!Number.isFinite(entry.changeoverTimeSec) || entry.changeoverTimeSec < 0) {
+      issues.push({
+        id: `val_co_${entry.fromProductId}_${entry.toProductId}`,
+        severity: 'error',
+        code: 'INVALID_CHANGEOVER_TIME',
+        message: `Changeover time (${entry.fromProductId} -> ${entry.toProductId}) must be >= 0s.`,
+        messageAr: `زمن التغيير بين المنتجين (${entry.fromProductId} إلى ${entry.toProductId}) يجب أن يكون >= 0ث.`,
+        targetType: 'product',
+      });
+    }
   }
 
   return issues;
