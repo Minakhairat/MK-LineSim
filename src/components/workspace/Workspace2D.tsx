@@ -1099,7 +1099,7 @@ export const Workspace2D: React.FC = () => {
             return (
               <g style={{ pointerEvents: 'none' }}>
                 {project.layoutObjects.map((obj) =>
-                  obj.connectedToIds.map((targetId) => {
+                  (obj.connectedToIds || []).map((targetId) => {
                     const target = project.layoutObjects.find((o) => o.id === targetId);
                     if (!target) return null;
                     return renderFlowArrow(

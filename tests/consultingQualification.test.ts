@@ -310,3 +310,32 @@ test('Point-to-point multi-conveyor straight line routes along dedicated inter-m
   );
 });
 
+test('migrateProjectSchema auto-repairs missing structural arrays, rendering defaults, and scenario overrides on external JSON imports', () => {
+  const broken = structuredClone(createDesertAirCoolerProject()) as unknown as Record<string, unknown>;
+  const los = broken.layoutObjects as Array<Record<string, unknown>>;
+  delete los[0].connectedToIds;
+  delete los[0].rendering;
+  const sts = broken.stages as Array<Record<string, unknown>>;
+  delete sts[0].predecessorIds;
+  delete sts[0].successorIds;
+  const wrks = broken.workers as Array<Record<string, unknown>>;
+  delete wrks[0].assignedStageIds;
+  const rts = broken.routes as Array<Record<string, unknown>>;
+  delete rts[0].stageIds;
+  broken.scenarios = [{ id: 'sc_partial', name: 'Partial External Scenario' }];
+
+  const repaired = migrateProjectSchema(broken);
+  assert.ok(Array.isArray(repaired.layoutObjects[0].connectedToIds));
+  assert.equal(repaired.layoutObjects[0].rendering.visible, true);
+  assert.ok(Array.isArray(repaired.stages[0].predecessorIds));
+  assert.ok(Array.isArray(repaired.stages[0].successorIds));
+  assert.ok(Array.isArray(repaired.workers[0].assignedStageIds));
+  assert.ok(Array.isArray(repaired.routes[0].stageIds));
+  assert.equal(repaired.scenarios.length, 1);
+  assert.equal(repaired.scenarios[0].isBaseline, false);
+  assert.equal(typeof repaired.scenarios[0].overrides.workerCount, 'number');
+  assert.ok(repaired.scenarios[0].overrides.shiftDurationSec > 0);
+  assert.ok(repaired.scenarios[0].overrides.conveyorSpeedMps > 0);
+});
+
+

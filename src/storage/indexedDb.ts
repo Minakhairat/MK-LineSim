@@ -295,9 +295,23 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
     },
     productionLines: Array.isArray(obj.productionLines) ? obj.productionLines : [],
     layoutObjects: Array.isArray(obj.layoutObjects)
-      ? obj.layoutObjects.map((lo) => {
-          const rec = lo as Record<string, unknown>;
-          const ops = (rec.operations as Record<string, unknown>) || {};
+      ? obj.layoutObjects.map((lo, idx) => {
+          const rec = (lo && typeof lo === 'object' ? lo : {}) as Record<string, unknown>;
+          const ops = (rec.operations && typeof rec.operations === 'object'
+            ? rec.operations
+            : {}) as Record<string, unknown>;
+          const geom = (rec.geometry && typeof rec.geometry === 'object'
+            ? rec.geometry
+            : {}) as Record<string, unknown>;
+          const pos = (geom.position && typeof geom.position === 'object'
+            ? geom.position
+            : {}) as Record<string, unknown>;
+          const dims = (geom.dimensions && typeof geom.dimensions === 'object'
+            ? geom.dimensions
+            : {}) as Record<string, unknown>;
+          const rend = (rec.rendering && typeof rec.rendering === 'object'
+            ? rec.rendering
+            : {}) as Record<string, unknown>;
           const breakPolicy =
             ops.breakPolicy === 'stop_immediately' ||
             ops.breakPolicy === 'finish_current_cycle' ||
@@ -308,9 +322,42 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
               : undefined;
           return {
             ...rec,
+            id: typeof rec.id === 'string' && rec.id ? rec.id : `obj_imported_${idx + 1}`,
+            name: typeof rec.name === 'string' && rec.name ? rec.name : `Object ${idx + 1}`,
+            connectedToIds: Array.isArray(rec.connectedToIds)
+              ? rec.connectedToIds.map(String)
+              : [],
+            geometry: {
+              ...geom,
+              position: {
+                x: Number.isFinite(Number(pos.x)) ? Number(pos.x) : 1,
+                y: Number.isFinite(Number(pos.y)) ? Number(pos.y) : 0,
+                z: Number.isFinite(Number(pos.z)) ? Number(pos.z) : 1,
+              },
+              dimensions: {
+                length: Number(dims.length) > 0 ? Number(dims.length) : 1.5,
+                width: Number(dims.width) > 0 ? Number(dims.width) : 1.2,
+                height: Number(dims.height) > 0 ? Number(dims.height) : 1.5,
+              },
+              rotationDeg: Number.isFinite(Number(geom.rotationDeg)) ? Number(geom.rotationDeg) : 0,
+              clearanceM: Number.isFinite(Number(geom.clearanceM)) ? Number(geom.clearanceM) : 0.3,
+            },
             operations: {
+              processingTimeSec: 0,
+              setupTimeSec: 0,
+              loadingTimeSec: 0,
+              unloadingTimeSec: 0,
+              capacity: 1,
+              availability: 1,
+              requiredOperators: 0,
               ...ops,
               ...(breakPolicy ? { breakPolicy } : {}),
+            },
+            rendering: {
+              color: typeof rend.color === 'string' && rend.color ? rend.color : '#64748B',
+              visible: rend.visible !== false,
+              locked: Boolean(rend.locked),
+              layer: typeof rend.layer === 'string' && rend.layer ? rend.layer : 'equipment',
             },
           };
         }) as ProjectData['layoutObjects']
@@ -329,30 +376,56 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
               );
             }
           }
+          const dims = (rec.dimensions && typeof rec.dimensions === 'object'
+            ? rec.dimensions
+            : {}) as Record<string, unknown>;
           return {
             ...rec,
+            dimensions: {
+              length: Number(dims.length) > 0 ? Number(dims.length) : 0.5,
+              width: Number(dims.width) > 0 ? Number(dims.width) : 0.4,
+              height: Number(dims.height) > 0 ? Number(dims.height) : 0.3,
+            },
             priority: rec.priority !== undefined ? Number(rec.priority) : 1,
             mixWeight: rec.mixWeight !== undefined ? Number(rec.mixWeight) : 1,
             cycleTimeMultiplier:
               rec.cycleTimeMultiplier !== undefined ? Number(rec.cycleTimeMultiplier) : 1,
             // Older files can omit the route list; an empty list means "all stages" and is filled by syncProductRoutes.
-            routeStageIds: Array.isArray(rec.routeStageIds) ? rec.routeStageIds : [],
+            routeStageIds: Array.isArray(rec.routeStageIds) ? rec.routeStageIds.map(String) : [],
+            ...(Array.isArray(rec.entryStageIds)
+              ? { entryStageIds: rec.entryStageIds.map(String) }
+              : {}),
           };
         }) as ProjectData['products']
       : [],
     stages: Array.isArray(obj.stages)
-      ? obj.stages.map((st) => {
-          const rec = st as Record<string, unknown>;
+      ? obj.stages.map((st, idx) => {
+          const rec = (st && typeof st === 'object' ? st : {}) as Record<string, unknown>;
           return {
             ...rec,
+            id: typeof rec.id === 'string' && rec.id ? rec.id : `stg_imported_${idx + 1}`,
+            predecessorIds: Array.isArray(rec.predecessorIds) ? rec.predecessorIds.map(String) : [],
+            successorIds: Array.isArray(rec.successorIds) ? rec.successorIds.map(String) : [],
+            assignedObjectIds: Array.isArray(rec.assignedObjectIds)
+              ? rec.assignedObjectIds.map(String)
+              : [],
             defectModel: rec.defectModel === 'batch' ? 'batch' : 'unit',
           };
         }) as ProjectData['stages']
       : [],
-    routes: Array.isArray(obj.routes) ? obj.routes : [],
+    routes: Array.isArray(obj.routes)
+      ? obj.routes.map((rt, idx) => {
+          const rec = (rt && typeof rt === 'object' ? rt : {}) as Record<string, unknown>;
+          return {
+            ...rec,
+            id: typeof rec.id === 'string' && rec.id ? rec.id : `route_imported_${idx + 1}`,
+            stageIds: Array.isArray(rec.stageIds) ? rec.stageIds.map(String) : [],
+          };
+        }) as ProjectData['routes']
+      : [],
     workers: Array.isArray(obj.workers)
-      ? obj.workers.map((w) => {
-          const rec = w as Record<string, unknown>;
+      ? obj.workers.map((w, idx) => {
+          const rec = (w && typeof w === 'object' ? w : {}) as Record<string, unknown>;
           const rot = Number(rec.rotation ?? rec.rotationDeg ?? 0);
           const targetId =
             typeof rec.assignedTo === 'string' && rec.assignedTo
@@ -373,8 +446,20 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
                   side: segRaw.side === -1 ? (-1 as const) : (1 as const),
                 }
               : undefined;
+          const pos = (rec.position && typeof rec.position === 'object'
+            ? rec.position
+            : {}) as Record<string, unknown>;
           return {
             ...rec,
+            id: typeof rec.id === 'string' && rec.id ? rec.id : `wrk_imported_${idx + 1}`,
+            position: {
+              x: Number.isFinite(Number(pos.x)) ? Number(pos.x) : 1,
+              y: Number.isFinite(Number(pos.y)) ? Number(pos.y) : 0,
+              z: Number.isFinite(Number(pos.z)) ? Number(pos.z) : 1,
+            },
+            assignedStageIds: Array.isArray(rec.assignedStageIds)
+              ? rec.assignedStageIds.map(String)
+              : [],
             rotation: rot,
             rotationDeg: rot,
             ...(placementSide ? { placementSide } : {}),
@@ -434,6 +519,74 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
       const merged = Array.from(new Set([...prior, ...detectImportNotes(obj)]));
       return merged.length > 0 ? { importNotes: merged } : {};
     })(),
-    scenarios: Array.isArray(obj.scenarios) ? obj.scenarios : [],
+    scenarios: Array.isArray(obj.scenarios)
+      ? obj.scenarios.map((rawSc, idx) => {
+          const sc = (rawSc && typeof rawSc === 'object' ? rawSc : {}) as Record<string, unknown>;
+          const ov = (sc.overrides && typeof sc.overrides === 'object'
+            ? sc.overrides
+            : {}) as Record<string, unknown>;
+          const simCfg = (obj.simulationConfig && typeof obj.simulationConfig === 'object'
+            ? obj.simulationConfig
+            : {}) as Record<string, unknown>;
+          const rawWorkers = Array.isArray(obj.workers) ? obj.workers : [];
+          const rawObjects = Array.isArray(obj.layoutObjects) ? obj.layoutObjects : [];
+          const firstConv = rawObjects.find(
+            (o) => o && typeof o === 'object' && (o as Record<string, unknown>).kind === 'conveyor'
+          ) as Record<string, unknown> | undefined;
+          const defaultSpeed = Number(
+            (firstConv?.operations as Record<string, unknown> | undefined)?.speedMps ?? 0.25
+          );
+          const rawProducts = Array.isArray(obj.products) ? obj.products : [];
+          const defaultTarget =
+            rawProducts.reduce((sum, p) => {
+              const tq = Number((p as Record<string, unknown> | undefined)?.targetQuantity ?? 0);
+              return sum + (Number.isFinite(tq) && tq > 0 ? tq : 0);
+            }, 0) ||
+            Number(simCfg.maxPlannedUnits ?? 500) ||
+            500;
+          return {
+            ...sc,
+            id: typeof sc.id === 'string' && sc.id ? sc.id : `scn_imported_${idx + 1}`,
+            name: typeof sc.name === 'string' && sc.name ? sc.name : `Scenario ${idx + 1}`,
+            description: typeof sc.description === 'string' ? sc.description : '',
+            createdAt:
+              typeof sc.createdAt === 'string' && sc.createdAt
+                ? sc.createdAt
+                : new Date().toISOString(),
+            isBaseline: Boolean(sc.isBaseline),
+            overrides: {
+              workerCount: Number.isFinite(Number(ov.workerCount))
+                ? Number(ov.workerCount)
+                : rawWorkers.length,
+              processingTimeScale:
+                Number(ov.processingTimeScale) > 0 ? Number(ov.processingTimeScale) : 1.0,
+              conveyorSpeedMps:
+                Number(ov.conveyorSpeedMps) > 0
+                  ? Number(ov.conveyorSpeedMps)
+                  : Number.isFinite(defaultSpeed) && defaultSpeed > 0
+                  ? defaultSpeed
+                  : 0.25,
+              ...(ov.bufferCapacity !== undefined && Number.isFinite(Number(ov.bufferCapacity))
+                ? { bufferCapacity: Number(ov.bufferCapacity) }
+                : {}),
+              shiftDurationSec:
+                Number(ov.shiftDurationSec) > 0
+                  ? Number(ov.shiftDurationSec)
+                  : Number(simCfg.durationSec) > 0
+                  ? Number(simCfg.durationSec)
+                  : 28800,
+              enableBreakdowns:
+                ov.enableBreakdowns !== undefined
+                  ? Boolean(ov.enableBreakdowns)
+                  : Boolean(simCfg.enableBreakdowns),
+              targetProduction:
+                Number(ov.targetProduction) > 0 ? Number(ov.targetProduction) : defaultTarget,
+              ...(ov.capexCost !== undefined && Number.isFinite(Number(ov.capexCost))
+                ? { capexCost: Number(ov.capexCost) }
+                : {}),
+            },
+          };
+        }) as ProjectData['scenarios']
+      : [],
   };
 }
