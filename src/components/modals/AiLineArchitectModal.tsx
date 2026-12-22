@@ -20,7 +20,6 @@ import {
   generateFactoryFromPrompt,
 } from '../../engineering/aiLineArchitect';
 import { validateProject } from '../../simulation/validator';
-import { SimulationResult } from '../../types/project';
 
 interface AiLineArchitectModalProps {
   open: boolean;
@@ -62,6 +61,7 @@ const EXAMPLE_PROMPTS = [
 
 export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open, onClose }) => {
   const language = useAppStore((s) => s.language);
+  const liveSimResult = useAppStore((s) => s.project.lastSimulationResult);
   const importProjectJson = useAppStore((s) => s.importProjectJson);
   const runFullShiftSimulation = useAppStore((s) => s.runFullShiftSimulation);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
@@ -76,8 +76,9 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<AiGenerationOutcome | null>(null);
-  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [valErrors, setValErrors] = useState(0);
+
+  const simResult = outcome ? liveSimResult || null : null;
 
   useEffect(() => {
     if (!open) return;
@@ -118,7 +119,6 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
     setBusy(true);
     setErrorMsg(null);
     setOutcome(null);
-    setSimResult(null);
 
     try {
       const gen = await generateFactoryFromPrompt({
@@ -136,12 +136,9 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         throw new Error(isAr ? 'فشل تحميل المشروع المولّد في البرنامج.' : 'Failed to load generated project.');
       }
 
-      // Immediately run a full-shift simulation so KPIs & Consulting Verdict are live!
-      runFullShiftSimulation();
-      const latestResult = useAppStore.getState().project.lastSimulationResult || null;
-
+      // Immediately trigger async Web Worker full-shift simulation; liveSimResult updates reactively on completion
       setOutcome(gen);
-      setSimResult(latestResult);
+      void runFullShiftSimulation();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Generation failed.');
     } finally {
