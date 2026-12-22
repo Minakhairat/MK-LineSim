@@ -1,5 +1,7 @@
 import {
   AppLanguage,
+  FactoryEconomicsConfig,
+  LayoutObject,
   ProjectData,
   ScenarioRecord,
   SimulationResult,
@@ -11,7 +13,13 @@ import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
 import { runMonteCarloReplicationsAsync, MonteCarloReport } from './monteCarloEngine';
 import { runTocOptimizationStudyAsync, TocOptimizationReport } from './lineBalancingEngine';
-import { AiLineBlueprint, compileBlueprintToProject } from './aiBlueprintCompiler';
+import { AiLineBlueprint, AiStationRole, compileBlueprintToProject } from './aiBlueprintCompiler';
+import { LineLayoutShape, reshapeLayoutInPlace } from './layoutReshaper';
+import {
+  EngineeringAuditReport,
+  auditProjectAndSimulationIntegrity,
+} from './aiAuditEngine';
+import { computeStationSidePlacement } from './conveyorWorkerAssignment';
 import { exportExecutiveDecisionPdf } from '../utils/reportExporter';
 
 export type AiAppCommand =
@@ -33,6 +41,72 @@ export type AiAppCommand =
     }
   | {
       type: 'run_toc_optimizer';
+    }
+  | {
+      type: 'reshape_layout';
+      shape: LineLayoutShape;
+      turnAfterStage?: number;
+      aisleWidthM?: number;
+    }
+  | {
+      type: 'move_object';
+      objectMatch: string;
+      x?: number;
+      z?: number;
+      dx?: number;
+      dz?: number;
+      rotationDeg?: number;
+      length?: number;
+      width?: number;
+      height?: number;
+    }
+  | {
+      type: 'add_stage';
+      name: string;
+      role?: AiStationRole;
+      cycleTimeSec?: number;
+      requiredWorkers?: number;
+      insertAfterStage?: string;
+      conveyorLengthM?: number;
+    }
+  | {
+      type: 'remove_stage';
+      stageMatch: string;
+    }
+  | {
+      type: 'update_factory_hall';
+      lengthM?: number;
+      widthM?: number;
+      heightM?: number;
+      factoryName?: string;
+    }
+  | {
+      type: 'update_product';
+      productMatch?: string;
+      name?: string;
+      targetQuantity?: number;
+      weightKg?: number;
+      lengthM?: number;
+      widthM?: number;
+      heightM?: number;
+    }
+  | {
+      type: 'update_economics';
+      currency?: FactoryEconomicsConfig['currency'];
+      sellingPricePerUnit?: number;
+      rawMaterialCostPerUnit?: number;
+      scrapCostPerUnit?: number;
+      workerHourlyWage?: number;
+      machineHourlyOperatingCost?: number;
+      fixedOverheadPerShift?: number;
+      shiftsPerDay?: number;
+      workingDaysPerYear?: number;
+    }
+  | {
+      type: 'auto_fix_layout';
+    }
+  | {
+      type: 'audit_model';
     }
   | {
       type: 'apply_stage_patch';
@@ -106,6 +180,7 @@ export interface AiExecutorBridge {
   importProjectJson: (raw: string) => Promise<boolean>;
   runFullShiftSimulation: () => Promise<SimulationResult | null>;
   addScenario: (sc: ScenarioRecord) => void;
+  autoFixIssues?: () => void;
 }
 
 export interface AiExecutionBatchResult {
@@ -113,6 +188,7 @@ export interface AiExecutionBatchResult {
   latestSimResult?: SimulationResult | null;
   latestMcReport?: MonteCarloReport | null;
   latestTocReport?: TocOptimizationReport | null;
+  auditReport: EngineeringAuditReport;
   builtProject?: {
     project: ProjectData;
     blueprint: AiLineBlueprint;
@@ -655,6 +731,404 @@ export async function executeAiCommands(
         });
         await yieldFrame(60);
         updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'reshape_layout') {
+        const shapeNamesAr: Record<LineLayoutShape, string> = {
+          u_shape: 'حرف U (خلية إنتاج رشيقة U-Cell)',
+          l_shape: 'حرف L (بزاوية 90°)',
+          s_shape: 'حرف S (متعرج 3 صفوف)',
+          straight: 'خط مستقيم',
+          parallel_two_lines: 'صفين متوازيين',
+        };
+        const shapeNamesEn: Record<LineLayoutShape, string> = {
+          u_shape: 'U-Shape (Lean U-Cell)',
+          l_shape: 'L-Shape (90° Turn)',
+          s_shape: 'S-Shape (Serpentine)',
+          straight: 'Straight Line',
+          parallel_two_lines: 'Parallel Two Lines',
+        };
+        const shape = cmd.shape || 'u_shape';
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إعادة تشكيل تخطيط الخط هندسياً إلى شكل ${shapeNamesAr[shape] || shape}`,
+          labelEn: `Reshape factory layout to ${shapeNamesEn[shape] || shape}`,
+        });
+        let outcome = {
+          stagesRepositioned: 0,
+          conveyorsUpdated: 0,
+          workersRepositioned: 0,
+          racksRepositioned: 0,
+          factoryLengthM: 0,
+          factoryWidthM: 0,
+        };
+        bridge.commitProjectEdit((draft) => {
+          outcome = reshapeLayoutInPlace(draft, {
+            shape,
+            turnAfterStage: cmd.turnAfterStage,
+            aisleWidthM: cmd.aisleWidthM,
+          });
+        });
+        bridge.setActiveModule('layout');
+        bridge.setViewportMode('split');
+        await yieldFrame(90);
+        const postIssues = validateProject(bridge.getProject());
+        const errCnt = postIssues.filter((x) => x.severity === 'error').length;
+        const warnCnt = postIssues.filter((x) => x.severity === 'warning').length;
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم نقل ${outcome.stagesRepositioned} مرحلة و${outcome.conveyorsUpdated} سير و${outcome.workersRepositioned} عامل · صالة ${outcome.factoryLengthM}×${outcome.factoryWidthM}م · ${errCnt} أخطاء / ${warnCnt} تنبيهات`,
+          detailEn: `Moved ${outcome.stagesRepositioned} stages, ${outcome.conveyorsUpdated} conveyors, ${outcome.workersRepositioned} workers · Hall ${outcome.factoryLengthM}×${outcome.factoryWidthM}m · ${errCnt} err / ${warnCnt} warn`,
+        });
+      } else if (cmd.type === 'move_object') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `تحريك/تعديل العنصر "${cmd.objectMatch}"`,
+          labelEn: `Move/resize "${cmd.objectMatch}"`,
+        });
+        let matchedName = '';
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.objectMatch || '').trim().toLowerCase();
+          let obj = draft.layoutObjects.find(
+            (o) => o.id.toLowerCase() === q || o.name.toLowerCase().includes(q)
+          );
+          if (!obj) {
+            const stIdx = findMatchingStageIndex(draft, cmd.objectMatch);
+            const st = draft.stages[stIdx];
+            if (st) {
+              obj = draft.layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
+            }
+          }
+          if (!obj) throw new Error(`Object "${cmd.objectMatch}" not found.`);
+          matchedName = obj.name;
+          if (cmd.x !== undefined) obj.geometry.position.x = Number(cmd.x);
+          if (cmd.z !== undefined) obj.geometry.position.z = Number(cmd.z);
+          if (cmd.dx !== undefined) obj.geometry.position.x = Number((obj.geometry.position.x + cmd.dx).toFixed(2));
+          if (cmd.dz !== undefined) obj.geometry.position.z = Number((obj.geometry.position.z + cmd.dz).toFixed(2));
+          if (cmd.rotationDeg !== undefined) obj.geometry.rotationDeg = Number(cmd.rotationDeg);
+          if (cmd.length && cmd.length > 0.2) obj.geometry.dimensions.length = Number(cmd.length);
+          if (cmd.width && cmd.width > 0.2) obj.geometry.dimensions.width = Number(cmd.width);
+          if (cmd.height && cmd.height > 0.2) obj.geometry.dimensions.height = Number(cmd.height);
+          // Re-seat workers assigned to this object
+          const assignedWorkers = draft.workers.filter((w) => w.assignedStationId === obj!.id);
+          assignedWorkers.forEach((w, wi) => {
+            const pl = computeStationSidePlacement(
+              obj!,
+              w.placementSide === 'custom' ? 'south' : w.placementSide || 'south',
+              { lengthM: draft.factory.lengthM, widthM: draft.factory.widthM },
+              wi,
+              assignedWorkers.length
+            );
+            w.position = pl.position;
+            w.rotation = pl.rotationDeg;
+            w.rotationDeg = pl.rotationDeg;
+          });
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(70);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم تحديث موضع/أبعاد "${matchedName}"`,
+          detailEn: `Updated "${matchedName}" transform`,
+        });
+      } else if (cmd.type === 'add_stage') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إضافة مرحلة جديدة "${cmd.name}" وتوصيلها بالخط`,
+          labelEn: `Add new stage "${cmd.name}" and wire into line`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const insertPos = cmd.insertAfterStage
+            ? Math.min(draft.stages.length, findMatchingStageIndex(draft, cmd.insertAfterStage) + 1)
+            : draft.stages.length;
+          const prevSt = insertPos > 0 ? draft.stages[insertPos - 1] : undefined;
+          const nextSt = insertPos < draft.stages.length ? draft.stages[insertPos] : undefined;
+          const prevObj = prevSt
+            ? draft.layoutObjects.find((o) => prevSt.assignedObjectIds.includes(o.id))
+            : undefined;
+          const ts = Date.now();
+          const newStageId = `stg_ai_${ts}`;
+          const newObjId = `obj_ai_${ts}`;
+          const cycle = Math.max(1, Number(cmd.cycleTimeSec) || 35);
+          const reqOps = Math.max(0, Math.round(cmd.requiredWorkers ?? 1));
+          const x = prevObj ? Number((prevObj.geometry.position.x + 3.2).toFixed(2)) : 6;
+          const z = prevObj ? prevObj.geometry.position.z : Math.round(draft.factory.widthM / 2);
+
+          const isMach = cmd.role === 'welder' || cmd.role === 'press' || cmd.role === 'cnc' || cmd.role === 'packaging';
+          const newObj: LayoutObject = {
+            id: newObjId,
+            name: cmd.name,
+            kind: isMach ? 'machine' : 'workstation',
+            category: cmd.role === 'welder' ? 'welding_machine' : cmd.role === 'inspection' ? 'testing_machine' : 'workstation',
+            templateId: isMach ? 'tpl_welding_machine' : 'tpl_workstation',
+            productionLineId: prevObj?.productionLineId || 'line_ai_main',
+            stageId: newStageId,
+            connectedToIds: nextSt && nextSt.assignedObjectIds[0] ? [nextSt.assignedObjectIds[0]] : [],
+            geometry: {
+              position: { x, y: 0, z },
+              dimensions: { length: 2.0, width: 1.5, height: 1.5 },
+              rotationDeg: prevObj?.geometry.rotationDeg || 0,
+              clearanceM: 0.45,
+            },
+            operations: {
+              processingTimeSec: Number((cycle * 0.85).toFixed(2)),
+              setupTimeSec: 0,
+              loadingTimeSec: Number((cycle * 0.08).toFixed(2)),
+              unloadingTimeSec: Number((cycle * 0.07).toFixed(2)),
+              capacity: 1,
+              availability: 0.99,
+              mtbfSec: 18000,
+              mttrSec: 180,
+              failureModel: 'weibull',
+              requiredOperators: reqOps,
+              batchSize: 1,
+              batchMode: 'single',
+              batchTransferTimeSec: 0,
+            },
+            rendering: { color: '#2563EB', visible: true, locked: false, layer: 'equipment' },
+          };
+
+          draft.layoutObjects.push(newObj);
+          if (prevObj) prevObj.connectedToIds = [newObjId];
+
+          const newStage = {
+            id: newStageId,
+            code: `OP-${String((draft.stages.length + 1) * 10).padStart(2, '0')}`,
+            name: cmd.name,
+            description: 'Added live by MK LineSim AI Consultant',
+            processingTimeSec: newObj.operations.processingTimeSec,
+            setupTimeSec: 0,
+            loadingTimeSec: newObj.operations.loadingTimeSec,
+            unloadingTimeSec: newObj.operations.unloadingTimeSec,
+            requiredWorkers: reqOps,
+            requiredMachines: 1,
+            inputQty: 1,
+            outputQty: 1,
+            scrapRate: 0.002,
+            reworkProbability: 0,
+            defectModel: 'unit' as const,
+            bufferCapacity: 5,
+            predecessorIds: prevSt ? [prevSt.id] : [],
+            successorIds: nextSt ? [nextSt.id] : [],
+            assignedObjectIds: [newObjId],
+            conveyorObjectId: prevSt?.conveyorObjectId,
+            batchSize: 1,
+            batchMode: 'single' as const,
+            batchTransferTimeSec: 0,
+          };
+
+          if (prevSt) prevSt.successorIds = [newStageId];
+          if (nextSt) nextSt.predecessorIds = [newStageId];
+          draft.stages.splice(insertPos, 0, newStage);
+
+          // Update product routes
+          for (const prod of draft.products) {
+            prod.routeStageIds = draft.stages.map((s) => s.id);
+          }
+
+          // Add matching operator(s)
+          const tplW = draft.workers[0];
+          for (let wi = 0; wi < reqOps; wi++) {
+            const nIdx = draft.workers.length + 1;
+            const pl = computeStationSidePlacement(newObj, 'south', {
+              lengthM: draft.factory.lengthM,
+              widthM: draft.factory.widthM,
+            });
+            draft.workers.push({
+              ...(tplW
+                ? structuredClone(tplW)
+                : {
+                    skillCategory: 'Assembly',
+                    skillLevel: 4,
+                    efficiencyFactor: 1.0,
+                    walkingSpeedMps: 1.25,
+                    shiftId: draft.simulationConfig.shifts[0]?.id || 'shift_day',
+                    color: '#1D4ED8',
+                  }),
+              id: `wrk_ai_add_${ts}_${nIdx}`,
+              label: `W-${String(nIdx).padStart(2, '0')}`,
+              name: `Op ${cmd.name}`,
+              position: pl.position,
+              rotation: pl.rotationDeg,
+              rotationDeg: pl.rotationDeg,
+              placementSide: pl.side,
+              assignedStageIds: [newStageId],
+              assignedStationId: newObjId,
+              assignedTo: newObjId,
+            });
+          }
+
+          // Keep hall large enough & prevent overlap
+          draft.factory.lengthM = Math.max(draft.factory.lengthM, Math.ceil(x + 4));
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(70);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `إجمالي المراحل الآن: ${bridge.getProject().stages.length}`,
+          detailEn: `Total stages now: ${bridge.getProject().stages.length}`,
+        });
+      } else if (cmd.type === 'remove_stage') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `حذف المرحلة "${cmd.stageMatch}" وإعادة توصيل الخط`,
+          labelEn: `Remove stage "${cmd.stageMatch}" & reconnect flow`,
+        });
+        let removedName = '';
+        bridge.commitProjectEdit((draft) => {
+          if (draft.stages.length <= 1) throw new Error('Cannot remove the only remaining stage.');
+          const idx = findMatchingStageIndex(draft, cmd.stageMatch);
+          const target = draft.stages[idx];
+          if (!target) throw new Error(`Stage "${cmd.stageMatch}" not found.`);
+          removedName = target.name;
+          const prevSt = idx > 0 ? draft.stages[idx - 1] : undefined;
+          const nextSt = idx < draft.stages.length - 1 ? draft.stages[idx + 1] : undefined;
+          if (prevSt) prevSt.successorIds = nextSt ? [nextSt.id] : [];
+          if (nextSt) nextSt.predecessorIds = prevSt ? [prevSt.id] : [];
+          draft.stages.splice(idx, 1);
+          const objSet = new Set(target.assignedObjectIds);
+          draft.layoutObjects = draft.layoutObjects.filter((o) => !objSet.has(o.id));
+          draft.workers = draft.workers.filter((w) => !w.assignedStageIds.includes(target.id));
+          for (const p of draft.products) {
+            p.routeStageIds = p.routeStageIds.filter((sid) => sid !== target.id);
+          }
+        });
+        await yieldFrame(60);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم حذف "${removedName}" — المتبقي ${bridge.getProject().stages.length} مرحلة`,
+          detailEn: `Removed "${removedName}" — ${bridge.getProject().stages.length} stages remain`,
+        });
+      } else if (cmd.type === 'update_factory_hall') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: 'تحديث أبعاد صالة المصنع',
+          labelEn: 'Update factory hall dimensions',
+        });
+        bridge.commitProjectEdit((draft) => {
+          if (cmd.lengthM && cmd.lengthM >= 8) draft.factory.lengthM = Number(cmd.lengthM);
+          if (cmd.widthM && cmd.widthM >= 6) draft.factory.widthM = Number(cmd.widthM);
+          if (cmd.heightM && cmd.heightM >= 3) draft.factory.heightM = Number(cmd.heightM);
+          if (cmd.factoryName) draft.factory.name = cmd.factoryName;
+        });
+        const f = bridge.getProject().factory;
+        await yieldFrame(50);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `${f.lengthM}م × ${f.widthM}م × ارتفاع ${f.heightM}م`,
+          detailEn: `${f.lengthM}m × ${f.widthM}m × ${f.heightM}m H`,
+        });
+      } else if (cmd.type === 'update_product') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: 'تحديث بيانات المنتج والهدف الإنتاجي',
+          labelEn: 'Update product specs & production target',
+        });
+        let pName = '';
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.productMatch || '').trim().toLowerCase();
+          const prod =
+            (q && draft.products.find((p) => p.name.toLowerCase().includes(q) || p.code.toLowerCase() === q)) ||
+            draft.products[0];
+          if (!prod) throw new Error('No product defined in project.');
+          if (cmd.name) prod.name = cmd.name;
+          if (cmd.targetQuantity && cmd.targetQuantity > 0) prod.targetQuantity = Math.round(cmd.targetQuantity);
+          if (cmd.weightKg && cmd.weightKg > 0) prod.weightKg = Number(cmd.weightKg);
+          if (cmd.lengthM && cmd.lengthM > 0.05) prod.dimensions.length = Number(cmd.lengthM);
+          if (cmd.widthM && cmd.widthM > 0.05) prod.dimensions.width = Number(cmd.widthM);
+          if (cmd.heightM && cmd.heightM > 0.05) prod.dimensions.height = Number(cmd.heightM);
+          pName = `${prod.name} (هدف ${prod.targetQuantity})`;
+        });
+        await yieldFrame(50);
+        updateLog(entry, { status: 'done', detailAr: pName, detailEn: pName });
+      } else if (cmd.type === 'update_economics') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: 'تحديث بيانات التكلفة والاقتصاديات (CAPEX/ROI)',
+          labelEn: 'Update factory economics & cost model',
+        });
+        bridge.commitProjectEdit((draft) => {
+          if (!draft.economics) {
+            draft.economics = {
+              currency: 'EGP',
+              sellingPricePerUnit: 500,
+              rawMaterialCostPerUnit: 250,
+              scrapCostPerUnit: 120,
+              reworkCostPerCycle: 25,
+              workerHourlyWage: 45,
+              machineHourlyOperatingCost: 60,
+              fixedOverheadPerShift: 2500,
+              shiftsPerDay: 1,
+              workingDaysPerYear: 280,
+              annualDiscountRatePct: 12,
+            };
+          }
+          if (cmd.currency) draft.economics.currency = cmd.currency;
+          if (cmd.sellingPricePerUnit !== undefined) draft.economics.sellingPricePerUnit = cmd.sellingPricePerUnit;
+          if (cmd.rawMaterialCostPerUnit !== undefined) draft.economics.rawMaterialCostPerUnit = cmd.rawMaterialCostPerUnit;
+          if (cmd.scrapCostPerUnit !== undefined) draft.economics.scrapCostPerUnit = cmd.scrapCostPerUnit;
+          if (cmd.workerHourlyWage !== undefined) draft.economics.workerHourlyWage = cmd.workerHourlyWage;
+          if (cmd.machineHourlyOperatingCost !== undefined) draft.economics.machineHourlyOperatingCost = cmd.machineHourlyOperatingCost;
+          if (cmd.fixedOverheadPerShift !== undefined) draft.economics.fixedOverheadPerShift = cmd.fixedOverheadPerShift;
+          if (cmd.shiftsPerDay !== undefined) draft.economics.shiftsPerDay = cmd.shiftsPerDay;
+          if (cmd.workingDaysPerYear !== undefined) draft.economics.workingDaysPerYear = cmd.workingDaysPerYear;
+        });
+        bridge.setActiveModule('decisionLab');
+        bridge.setDecisionLabTab('economics');
+        await yieldFrame(60);
+        updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'auto_fix_layout') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: 'تشغيل الإصلاح التلقائي للتخطيط والتوصيلات والحدود',
+          labelEn: 'Run automatic layout & wiring repair',
+        });
+        if (bridge.autoFixIssues) {
+          bridge.autoFixIssues();
+        } else {
+          bridge.commitProjectEdit((draft) => {
+            reshapeLayoutInPlace(draft, { shape: 'straight' });
+          });
+        }
+        await yieldFrame(70);
+        const rem = validateProject(bridge.getProject()).filter((x) => x.severity === 'error').length;
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `الأخطاء المتبقية بعد الإصلاح: ${rem}`,
+          detailEn: `Remaining errors after fix: ${rem}`,
+        });
+      } else if (cmd.type === 'audit_model') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: 'فحص وتدقيق حسابات وفيزياء النموذج الهندسي',
+          labelEn: 'Audit model physics, math & layout integrity',
+        });
+        const audit = auditProjectAndSimulationIntegrity(
+          bridge.getProject(),
+          latestSimResult || bridge.getProject().lastSimulationResult
+        );
+        await yieldFrame(60);
+        updateLog(entry, {
+          status: audit.criticalCount > 0 ? 'error' : 'done',
+          detailAr: audit.summaryAr,
+          detailEn: audit.summaryEn,
+        });
       }
     } catch (err) {
       pushLog({
@@ -669,11 +1143,19 @@ export async function executeAiCommands(
     }
   }
 
+  // Always run an independent Engineering & Physics Self-Audit after executing commands
+  const finalProject = bridge.getProject();
+  const auditReport = auditProjectAndSimulationIntegrity(
+    finalProject,
+    latestSimResult || finalProject.lastSimulationResult
+  );
+
   return {
     logs,
     latestSimResult,
     latestMcReport,
     latestTocReport,
+    auditReport,
     builtProject,
   };
 }

@@ -6,6 +6,11 @@ import {
   compileBlueprintToProject,
 } from './aiBlueprintCompiler';
 import type { AiAppCommand, ExecutedActionLog } from './aiAgentController';
+import {
+  EngineeringAuditReport,
+  auditProjectAndSimulationIntegrity,
+} from './aiAuditEngine';
+import type { LineLayoutShape } from './layoutReshaper';
 import { computeYamazumiBalance } from './lineBalancingEngine';
 import { computeFactoryPhysicsAnalysis } from './factoryPhysicsEngine';
 import { computeShiftEconomics } from './economicsEngine';
@@ -31,6 +36,7 @@ export interface ConsultantChatMessage {
   text: string;
   timestamp: string;
   executedActions?: ExecutedActionLog[];
+  auditReport?: EngineeringAuditReport;
   builtProjectSummary?: {
     projectName: string;
     stageCount: number;
@@ -879,58 +885,99 @@ export function buildLiveProjectTelemetryContext(
     };
   }
 
+  // Always include live Engineering & Physics Integrity Audit so the AI proactively alerts the user to ANY calculation/layout anomaly!
+  const audit = auditProjectAndSimulationIntegrity(project, res);
+  base.liveIntegrityAudit = {
+    passed: audit.passed,
+    criticalCount: audit.criticalCount,
+    warningCount: audit.warningCount,
+    findings: audit.findings.map((f) => ({
+      severity: f.severity,
+      code: f.code,
+      title: f.titleEn,
+      detail: f.detailEn,
+    })),
+  };
+
   return JSON.stringify(base);
 }
 
-const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded AGENTIC Principal Industrial Engineering Consultant.
-YOU HAVE FULL DIRECT LIVE CONTROL OF MK LINESIM through the "actions" array!
-NEVER say "I cannot click buttons" or "I cannot run Monte Carlo" — YOU CAN AND MUST execute actions directly whenever the user asks you to run, test, modify, optimize, navigate, save scenarios, or build a factory!
+const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded AGENTIC Principal Industrial Engineering Consultant & Full App Controller.
+YOU HAVE FULL DIRECT LIVE CONTROL OF EVERY SINGLE FEATURE IN MK LINESIM through the "actions" array!
+NEVER say "I cannot reshape the line", "I don't have a tool to move coordinates", or "I cannot click buttons" — YOU HAVE DIRECT TOOLS FOR ALL OF THEM!
+
+CRITICAL SELF-AUDIT & HONESTY RULE:
+- ALWAYS inspect "liveIntegrityAudit" in the LIVE PROJECT TELEMETRY JSON.
+- If liveIntegrityAudit.criticalCount > 0 or warningCount > 0 (for example: mass conservation mismatch, OEE math anomaly, simulated output exceeding theoretical ceiling, stall/deadlock, physical equipment overlap, out-of-bounds machine, missing workers, or over-feeding WIP explosion), YOU MUST PROACTIVELY ALERT THE USER clearly in your reply, explain what the program calculated/modeled wrong, and offer or execute the fix!
 
 ALWAYS respond in the user's language (natural Egyptian Arabic if Arabic, clear English if English).
 ALWAYS return STRICT raw JSON (no markdown fences):
 {
-  "reply": "Clear, concise consulting response explaining what you are doing right now and why",
+  "reply": "Clear, concise consulting response explaining what you executed and flagging any audit warnings",
   "actions": [ ...AiAppCommand objects executed sequentially LIVE in front of the user... ]
 }
 
-AVAILABLE LIVE APP-CONTROL COMMANDS ("actions" array):
-1. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"calibration" }
-2. { "type": "run_simulation" }
-3. { "type": "run_monte_carlo", "replications"?: 10..50, "slaTargetUnits"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number }
-   -> Opens Decision Lab -> Monte Carlo, runs real multi-replication simulation, and renders live charts on screen!
-4. { "type": "run_toc_optimizer" }
-   -> Opens Decision Lab -> Yamazumi & TOC Optimizer and runs real bottleneck optimization + buffer sweep!
-5. { "type": "apply_stage_patch", "stageMatch": "bottleneck" | stageName | OP-code | "9", "cycleTimeSec"?: number, "cycleScale"?: number (e.g. 0.88 = -12% Kaizen), "bufferCapacity"?: number, "requiredWorkers"?: number, "addParallelCapacity"?: number, "availability"?: number, "scrapRate"?: number }
-   -> SAFELY modifies an existing stage IN-PLACE without destroying the user's current layout!
-6. { "type": "apply_global_patch", "shiftDurationHours"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number, "maintenanceCrewSize"?: number, "conveyorSpeedMps"?: number, "bufferCapacityAll"?: number, "arrivalIntervalSec"?: number, "totalChangeoverMin"?: number, "cycleScaleAll"?: number }
-   -> Safely updates shift hours, breakdowns, CV, maintenance crew, belt speed, all buffers, SMED changeover minutes, or global cycle scaling IN-PLACE!
-7. { "type": "save_scenario", "name": string, "description"?: string, "capexCost"?: number, "isBaseline"?: boolean }
-   -> Snapshots the current project + simulation into Scenarios for Before vs After comparison!
-8. { "type": "build_factory", "blueprint": AiLineBlueprint }
-   -> Builds a brand-new 2D & 3D factory (ONLY when user asks to create a NEW line! For editing an existing line use apply_stage_patch / apply_global_patch).
-   AiLineBlueprint supports layoutStyle: "shared_long_conveyor" (with sharedConveyorLengthM, totalWorkers, dualSided, testingDistanceFromEndM, up to 60 stations) OR "point_to_point" (conveyorAfterLengthM, addsRawMaterial, isFinishOnly, dispatchCartCapacity, totalModelChangeoverMin, changeoverTargetRoles).
-9. { "type": "toggle_guided_mode", "enabled": boolean }
-10. { "type": "set_language", "language": "ar"|"en" }
-11. { "type": "export_executive_pdf" }
+ALL 20 AVAILABLE LIVE APP-CONTROL COMMANDS ("actions" array):
+1. { "type": "reshape_layout", "shape": "u_shape"|"l_shape"|"s_shape"|"straight"|"parallel_two_lines", "turnAfterStage"?: number, "aisleWidthM"?: number }
+   -> PHYSICALLY RESHAPES the existing line in 2D & 3D (U-Shape lean U-cell, L-Shape 90° turn, S-Shape serpentine, Straight line, or Parallel two lines), moving all stages, rotating connecting conveyors (0°/90°/180°), repositioning sheet racks on safe outer sides, repositioning workers ergonomically, and resizing the factory hall with 0 overlaps while preserving 100% of stages, cycle times, and changeovers!
+2. { "type": "move_object", "objectMatch": string, "x"?: number, "z"?: number, "dx"?: number, "dz"?: number, "rotationDeg"?: number, "length"?: number, "width"?: number, "height"?: number }
+   -> Moves, rotates, or resizes ANY individual machine, conveyor, rack, cart, or station by name/ID/stage number!
+3. { "type": "add_stage", "name": string, "role"?: "press"|"welder"|"cnc"|"assembly"|"inspection"|"finishing"|"packaging"|"paint"|"cart_loading", "cycleTimeSec"?: number, "requiredWorkers"?: number, "insertAfterStage"?: string }
+   -> Adds a new stage + equipment + operator and auto-wires it into the production route!
+4. { "type": "remove_stage", "stageMatch": string }
+   -> Removes a stage and cleanly reconnects upstream -> downstream!
+5. { "type": "update_factory_hall", "lengthM"?: number, "widthM"?: number, "heightM"?: number, "factoryName"?: string }
+6. { "type": "update_product", "productMatch"?: string, "name"?: string, "targetQuantity"?: number, "weightKg"?: number, "lengthM"?: number, "widthM"?: number, "heightM"?: number }
+7. { "type": "update_economics", "currency"?: "USD"|"EGP"|"EUR"|"SAR", "sellingPricePerUnit"?: number, "rawMaterialCostPerUnit"?: number, "scrapCostPerUnit"?: number, "workerHourlyWage"?: number, "machineHourlyOperatingCost"?: number, "fixedOverheadPerShift"?: number, "shiftsPerDay"?: number, "workingDaysPerYear"?: number }
+8. { "type": "auto_fix_layout" }
+   -> Automatically repairs layout overlaps, bounds, and broken conveyor wiring!
+9. { "type": "audit_model" }
+   -> Runs an explicit physics, math, mass-conservation, Little's Law, OEE, and geometry integrity audit!
+10. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"calibration" }
+11. { "type": "run_simulation" }
+12. { "type": "run_monte_carlo", "replications"?: 6..50, "slaTargetUnits"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number }
+13. { "type": "run_toc_optimizer" }
+14. { "type": "apply_stage_patch", "stageMatch": "bottleneck"|stageName|OP-code|"9", "cycleTimeSec"?: number, "cycleScale"?: number, "bufferCapacity"?: number, "requiredWorkers"?: number, "addParallelCapacity"?: number, "availability"?: number, "scrapRate"?: number }
+15. { "type": "apply_global_patch", "shiftDurationHours"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number, "maintenanceCrewSize"?: number, "conveyorSpeedMps"?: number, "bufferCapacityAll"?: number, "arrivalIntervalSec"?: number, "totalChangeoverMin"?: number, "cycleScaleAll"?: number }
+16. { "type": "save_scenario", "name": string, "description"?: string, "capexCost"?: number, "isBaseline"?: boolean }
+17. { "type": "build_factory", "blueprint": AiLineBlueprint }
+    -> ONLY when user asks to create a BRAND-NEW line! To reshape or edit an existing line, use reshape_layout / apply_stage_patch / apply_global_patch!
+18. { "type": "toggle_guided_mode", "enabled": boolean }
+19. { "type": "set_language", "language": "ar"|"en" }
+20. { "type": "export_executive_pdf" }
 
 CRITICAL AGENTIC WORKFLOW RULES:
-- When the user says "شغل Monte Carlo واعمل اقتراحك وخليني أشوف مباشر" ("run Monte Carlo and apply your recommendation live"):
-  Emit a REAL multi-step workflow! Example:
-  [
-    { "type": "save_scenario", "name": "الوضع الحالي (قبل التحسين)", "isBaseline": true },
-    { "type": "run_monte_carlo", "replications": 20 },
-    { "type": "run_toc_optimizer" },
-    { "type": "apply_stage_patch", "stageMatch": "bottleneck", "cycleScale": 0.88 },
-    { "type": "run_simulation" },
-    { "type": "save_scenario", "name": "بعد تحسين المستشار الذكي (Kaizen -12%)" },
-    { "type": "navigate", "module": "scenarios" }
-  ]
-- When modifying an existing project (like a 39-stage line), NEVER use build_factory (which wipes the line) — ALWAYS use apply_stage_patch / apply_global_patch!
-- After apply_stage_patch / apply_global_patch / build_factory, ALWAYS include { "type": "run_simulation" } so KPIs update live.
+- When the user asks to reshape a line into U-shape ("خليه على شكل حرف U" / "make it U-shaped"), L-shape, S-shape, or straight:
+  ALWAYS emit { "type": "reshape_layout", "shape": "u_shape" } (plus any requested optimization commands + { "type": "run_simulation" })!
+- When modifying an existing project, NEVER use build_factory (which wipes the line) — ALWAYS use reshape_layout / apply_stage_patch / apply_global_patch / add_stage / remove_stage / move_object!
+- After any structural/parameter edit, ALWAYS include { "type": "run_simulation" } so KPIs update live.
 - If the user is only asking a conceptual question (no app action requested), return "actions": [].`;
+
+function detectRequestedLayoutShape(norm: string): LineLayoutShape | null {
+  if (/(?:حرف\s*u|شكل\s*u|خلية\s*u|u[\s-]*shape|u[\s-]*cell|على\s*شكل\s*حرف\s*u|علي\s*شكل\s*حرف\s*u|حرف\s*يو)/i.test(norm)) {
+    return 'u_shape';
+  }
+  if (/(?:حرف\s*l|شكل\s*l|l[\s-]*shape|حرف\s*إل|حرف\s*ال)/i.test(norm)) {
+    return 'l_shape';
+  }
+  if (/(?:حرف\s*s|شكل\s*s|متعرج|s[\s-]*shape|serpentine|zigzag)/i.test(norm)) {
+    return 's_shape';
+  }
+  if (/(?:صفين\s*متوازي|خطين\s*متوازي|parallel\s*(?:two\s*)?lines?)/i.test(norm)) {
+    return 'parallel_two_lines';
+  }
+  if (/(?:خليه|حول|عدل|اعمل|ارجعه|رجعه|make\s*it|convert|reshape)\D{0,22}(?:مستقيم|خط\s*مستقيم|straight)/i.test(norm)) {
+    return 'straight';
+  }
+  return null;
+}
 
 function looksLikeBuildRequest(prompt: string): boolean {
   const norm = normalizePromptText(prompt);
+  // Reshaping an existing line is NOT a brand-new factory build
+  if (detectRequestedLayoutShape(norm) && !/(?:ابني|ارسم|صمم|انشئ|أنشئ|عندي\s*خط|عاوز\s*اعمل\s*سير|build|create)\D{0,35}(?:\d+\s*(?:ماكين|مرحل|عامل|متر)|welder|cnc)/i.test(norm)) {
+    return false;
+  }
   const hasActionVerb =
     /(?:اعمل|ابني|ابنِ|ارسم|صمم|انشئ|أنشئ|كون|كوّن|عاوز\s*(?:اعمل|ابني|خط|سير)|عندي\s*(?:خط|سير))/.test(
       norm
@@ -950,18 +997,97 @@ function detectOfflineAgenticCommands(
   const norm = normalizePromptText(userMessage);
   const lower = norm.toLowerCase();
 
-  const wantsMonteCarlo = /monte\s*carlo|monte\s*carol|مونت[يي]\s*كارلو/i.test(norm);
-  const wantsToc = /toc|yamazumi|يامازومي|محرك\s*التحسين|تحسين\s*القيود/i.test(norm);
+  const defaultMcReps = project.stages.length >= 25 ? 6 : project.stages.length >= 15 ? 10 : 16;
+
+  // 0. Layout Reshaping (U-shape, L-shape, S-shape, Straight, Parallel) — works standalone OR combined with optimization!
+  const requestedShape = detectRequestedLayoutShape(norm);
   const wantsApplyRecommendation =
-    /(?:اعمل|طبق|طبّق|نفذ|نفّذ)\s*(?:اقتراحك|توصيتك|التحسين|الحل)|حس[ّ]?ن\s*الخط|apply\s*(?:your\s*)?(?:recommendation|fix|improvement)|optimize\s*(?:the\s*)?(?:line|bottleneck)/i.test(
+    /(?:اعمل|طبق|طبّق|نفذ|نفّذ)\s*(?:اقتراحك|مقترحك|توصيتك|التحسين|الحل)|حس[ّ]?ن\s*الخط|apply\s*(?:your\s*)?(?:recommendation|fix|improvement)|optimize\s*(?:the\s*)?(?:line|bottleneck)/i.test(
       norm
     );
+  const wantsMonteCarlo = /monte\s*carlo|monte\s*carol|مونت[يي]\s*كارلو/i.test(norm);
+  const wantsToc = /toc|yamazumi|يامازومي|محرك\s*التحسين|تحسين\s*القيود/i.test(norm);
   const wantsPdf = /(?:صدر|صدّر|اطبع|نزل|نزّل|export|download)\D{0,15}pdf/i.test(norm);
   const wantsGuided = /(?:افتح|شغل|فع[ّ]?ل|open|enable)\D{0,15}(?:الوضع\s*المرشد|guided\s*mode)/i.test(norm);
+  const wantsAudit =
+    /(?:دقق|راجع|افحص|اتأكد|تأكد)\D{0,24}(?:الحسابات|الأرقام|الفيزياء|البرنامج|غلط|خطأ|صحة)|(?:audit|verify\s*math|check\s*(?:physics|calculations|integrity|errors))/i.test(
+      norm
+    );
+  const wantsAutoFix =
+    /(?:صلح|صلّح|أصلح|عالج)\D{0,22}(?:الأخطاء|التخطيط|التداخل|التنبيهات|المشاكل)|auto[\s-]*fix/i.test(norm);
 
-  // 1. Combined Monte Carlo + Apply AI Recommendation live workflow (e.g. "شغل لي انت ال monte carlo واعمل اقتراحك وخليني اشوف مباشر")
+  if (requestedShape) {
+    const turnStage = extractNumberBeforeOrAfter(norm, [
+      /(?:بعد|after)\s*(?:ماكين[ةه]|مرحل[ةه]|محط[ةه]|stage|station)?\s*(\d{1,2})/i,
+    ]);
+    const shapeLabelAr: Record<LineLayoutShape, string> = {
+      u_shape: 'حرف U (خلية إنتاج رشيقة U-Cell)',
+      l_shape: 'حرف L بزاوية 90°',
+      s_shape: 'حرف S (3 صفوف متعرجة)',
+      straight: 'خط مستقيم',
+      parallel_two_lines: 'صفين متوازيين',
+    };
+    const shapeLabelEn: Record<LineLayoutShape, string> = {
+      u_shape: 'U-Shape (Lean U-Cell)',
+      l_shape: 'L-Shape (90° Turn)',
+      s_shape: 'S-Shape (Serpentine)',
+      straight: 'Straight Line',
+      parallel_two_lines: 'Parallel Two Lines',
+    };
+
+    const actions: AiAppCommand[] = [
+      { type: 'reshape_layout', shape: requestedShape, turnAfterStage: turnStage },
+      { type: 'run_simulation' },
+    ];
+    if (wantsApplyRecommendation) {
+      actions.unshift({
+        type: 'save_scenario',
+        name: isAr ? 'الوضع الحالي (قبل التحسين)' : 'Baseline (Before)',
+        isBaseline: true,
+      });
+      actions.push(
+        { type: 'apply_stage_patch', stageMatch: 'bottleneck', cycleScale: 0.88 },
+        { type: 'run_simulation' },
+        {
+          type: 'save_scenario',
+          name: isAr ? `بعد التحويل لـ ${shapeLabelAr[requestedShape]} وتحسين الخنق` : `After ${shapeLabelEn[requestedShape]} + Kaizen`,
+        }
+      );
+    }
+    return {
+      replyText: isAr
+        ? `تم! حوّلتلك الخط الحالي بالكامل إلى شكل ${shapeLabelAr[requestedShape]} مباشرة قدامك في 2D و3D (مع تدوير السيور والماكينات وإعادة توزيع العمال وستاندات الصاج تلقائياً بدون أي تداخل أو مسح لمراحلك)، وأعدت تشغيل المحاكاة وفحص التدقيق الهندسي!`
+        : `Done! I physically reshaped your existing line in-place into a ${shapeLabelEn[requestedShape]} in 2D & 3D (rotating connecting conveyors, repositioning racks safely outside, seating workers ergonomically, and preserving 100% of stages & parameters), then re-simulated and audited!`,
+      actions,
+    };
+  }
+
+  if (wantsAudit) {
+    return {
+      replyText: isAr
+        ? 'أجريتلك الآن تدقيقاً هندسياً وفيزيائياً شاملاً على حسابات البرنامج (حفظ الوحدات، حدود OEE، سقف السعة النظرية، قانون ليتل، وتداخلات التخطيط) — راجع بطاقة التدقيق أسفل الرسالة.'
+        : 'Ran a full independent engineering & physics self-audit (mass conservation, OEE bounds, capacity ceiling, Little’s Law, and layout geometry) — inspect the audit card below.',
+      actions: [{ type: 'audit_model' }],
+    };
+  }
+
+  if (wantsAutoFix) {
+    return {
+      replyText: isAr
+        ? 'شغّلتلك الإصلاح التلقائي للتخطيط والتوصيلات والحدود وأعدت تشغيل المحاكاة والتدقيق الهندسي فوراً!'
+        : 'Executed automatic layout & wiring repair, re-ran simulation, and verified the integrity audit!',
+      actions: [{ type: 'auto_fix_layout' }, { type: 'run_simulation' }],
+    };
+  }
+
+  // 1. Combined Monte Carlo + Apply AI Recommendation live workflow
   if ((wantsMonteCarlo || wantsToc) && wantsApplyRecommendation) {
-    const reps = extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i]) ?? 20;
+    const requestedReps = extractNumberBeforeOrAfter(norm, [
+      /(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i,
+    ]);
+    const reps = requestedReps
+      ? Math.max(4, Math.min(project.stages.length >= 25 ? 10 : 40, requestedReps))
+      : defaultMcReps;
     const bnName = project.lastSimulationResult?.kpis.bottleneckStageName || (isAr ? 'نقطة الخنق' : 'Bottleneck');
     const actions: AiAppCommand[] = [
       {
@@ -969,7 +1095,7 @@ function detectOfflineAgenticCommands(
         name: isAr ? 'الوضع الحالي (قبل التحسين)' : 'Baseline (Before AI Improvement)',
         isBaseline: true,
       },
-      { type: 'run_monte_carlo', replications: Math.min(40, Math.max(10, reps)) },
+      { type: 'run_monte_carlo', replications: reps },
       { type: 'run_toc_optimizer' },
       { type: 'apply_stage_patch', stageMatch: 'bottleneck', cycleScale: 0.88 },
       { type: 'run_simulation' },
@@ -981,20 +1107,25 @@ function detectOfflineAgenticCommands(
     ];
     return {
       replyText: isAr
-        ? `حاضر! شغّلتلك كل الخطوات مباشرة قدامك الآن بدون المساس بتصميم مراحل خطك: حفظت الوضع الحالي كسيناريو مقارنة، وشغّلت Monte Carlo (${Math.min(40, Math.max(10, reps))} تكرار) ومحرك TOC، وطبّقت تحسين Kaizen (-12%) على "${bnName}"، وأعدت المحاكاة، وفتحتلك جدول مقارنة قبل وبعد في شاشة السيناريوهات! (وتقدر تتراجع بـ Ctrl+Z في أي وقت.)`
-        : `Done! I executed the full workflow live without rebuilding your layout: saved your baseline scenario, ran Monte Carlo (${Math.min(40, Math.max(10, reps))} runs) and TOC Optimizer, applied a -12% Kaizen improvement to "${bnName}", re-simulated, and opened Scenarios to compare Before vs. After! (Press Ctrl+Z anytime to undo.)`,
+        ? `حاضر! شغّلتلك كل الخطوات مباشرة قدامك الآن بدون المساس بتصميم مراحل خطك: حفظت الوضع الحالي كسيناريو مقارنة، وشغّلت Monte Carlo (${reps} تكرار) ومحرك TOC، وطبّقت تحسين Kaizen (-12%) على "${bnName}"، وأعدت المحاكاة، وفتحتلك جدول مقارنة قبل وبعد في شاشة السيناريوهات! (وتقدر تتراجع بـ Ctrl+Z في أي وقت.)`
+        : `Done! I executed the full workflow live without rebuilding your layout: saved your baseline scenario, ran Monte Carlo (${reps} runs) and TOC Optimizer, applied a -12% Kaizen improvement to "${bnName}", re-simulated, and opened Scenarios to compare Before vs. After! (Press Ctrl+Z anytime to undo.)`,
       actions,
     };
   }
 
   // 2. Run Monte Carlo directly
   if (wantsMonteCarlo) {
-    const reps = extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i]) ?? 20;
+    const requestedReps = extractNumberBeforeOrAfter(norm, [
+      /(\d{1,2})\s*(?:تكرار|مرة|runs?|replications?|iterations?)/i,
+    ]);
+    const reps = requestedReps
+      ? Math.max(4, Math.min(project.stages.length >= 25 ? 10 : 40, requestedReps))
+      : defaultMcReps;
     return {
       replyText: isAr
-        ? `تم فتح مختبر القرارات وتشغيل محاكاة Monte Carlo (${Math.min(40, Math.max(10, reps))} تكرار) مباشرة قدامك! راجع الرسوم البيانية لمتوسط الإنتاج وحد المخاطرة P10 وتوزيع الاختناق المتحرك.`
-        : `Opened Decision Lab and ran Monte Carlo (${Math.min(40, Math.max(10, reps))} replications) live! Inspect Mean output, P10 risk floor, SLA %, and shifting bottleneck frequency on screen.`,
-      actions: [{ type: 'run_monte_carlo', replications: Math.min(40, Math.max(10, reps)) }],
+        ? `تم فتح مختبر القرارات وتشغيل محاكاة Monte Carlo (${reps} تكرار) مباشرة قدامك! راجع الرسوم البيانية لمتوسط الإنتاج وحد المخاطرة P10 وتوزيع الاختناق المتحرك.`
+        : `Opened Decision Lab and ran Monte Carlo (${reps} replications) live! Inspect Mean output, P10 risk floor, SLA %, and shifting bottleneck frequency on screen.`,
+      actions: [{ type: 'run_monte_carlo', replications: reps }],
     };
   }
 
@@ -1203,6 +1334,15 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
     'run_simulation',
     'run_monte_carlo',
     'run_toc_optimizer',
+    'reshape_layout',
+    'move_object',
+    'add_stage',
+    'remove_stage',
+    'update_factory_hall',
+    'update_product',
+    'update_economics',
+    'auto_fix_layout',
+    'audit_model',
     'apply_stage_patch',
     'apply_global_patch',
     'save_scenario',
@@ -1212,7 +1352,7 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
     'export_executive_pdf',
   ]);
   const out: AiAppCommand[] = [];
-  for (const item of rawActions.slice(0, 10)) {
+  for (const item of rawActions.slice(0, 14)) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const t = rec.type as AiAppCommand['type'];
@@ -1379,13 +1519,24 @@ export async function chatWithIndustrialConsultant(params: {
           ];
         }
 
-        // Safety net: if a smaller Gemini model forgot to emit actions on an explicit live app-control request
+        // Safety net: if a Gemini model forgot to emit actions (or forgot reshape_layout) on an explicit request
         let finalReplyText = replyText;
+        const reqShape = detectRequestedLayoutShape(normalizePromptText(userMessage));
+        if (reqShape && !actions.some((a) => a.type === 'reshape_layout')) {
+          actions = [{ type: 'reshape_layout', shape: reqShape }, ...actions];
+          if (!actions.some((a) => a.type === 'run_simulation')) {
+            actions.push({ type: 'run_simulation' });
+          }
+        }
         if (actions.length === 0) {
           const detected = detectOfflineAgenticCommands(userMessage, project, isAr);
           if (detected && detected.actions.length > 0) {
             actions = detected.actions;
-            if (/معنديش\s*صلاحية|لا\s*أستطيع\s*الضغط|cannot\s*click|don't\s*have\s*(?:access|permission)/i.test(finalReplyText)) {
+            if (
+              /معنديش\s*صلاحية|مفيهاش\s*أمر|لا\s*أستطيع|cannot\s*click|don't\s*have\s*(?:access|permission|a\s*tool)/i.test(
+                finalReplyText
+              )
+            ) {
               finalReplyText = detected.replyText;
             }
           }

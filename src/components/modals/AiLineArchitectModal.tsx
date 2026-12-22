@@ -14,10 +14,13 @@ import {
   RefreshCw,
   Send,
   Settings2,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Undo2,
   User,
+  Wrench,
   X,
   XCircle,
   Zap,
@@ -35,6 +38,7 @@ import {
   AiExecutorBridge,
   executeAiCommands,
 } from '../../engineering/aiAgentController';
+import { auditProjectAndSimulationIntegrity } from '../../engineering/aiAuditEngine';
 
 interface AiLineArchitectModalProps {
   open: boolean;
@@ -55,18 +59,26 @@ const QUICK_CHIPS = [
     promptEn: 'Run Monte Carlo and apply your recommendation live so I can watch every step.',
   },
   {
+    id: 'reshape_u',
+    highlight: true,
+    labelAr: '🔄 حوّل الخط لشكل حرف U',
+    labelEn: '🔄 Reshape Line to U-Shape',
+    promptAr: 'عدّل الخط الحالي وخلّيه على شكل حرف U مباشر قدامي',
+    promptEn: 'Reshape my current production line into a Lean U-Shape right now.',
+  },
+  {
+    id: 'audit_model',
+    labelAr: '🛡️ دقّق حسابات وفيزياء البرنامج',
+    labelEn: '🛡️ Audit Model Physics & Math',
+    promptAr: 'دقّق حسابات وفيزياء البرنامج وتأكد لو فيه أي رقم أو تخطيط غلط ونبّهني فوراً',
+    promptEn: 'Audit all physics, OEE math, mass conservation, and layout geometry for any errors.',
+  },
+  {
     id: 'explain_report',
     labelAr: 'اشرحلي التقرير والنتائج الحالية',
     labelEn: 'Explain current report & KPIs',
     promptAr: 'اشرحلي نتائج المحاكاة الحالية والتقارير اللي قدامي بأسلوب بسيط، وقولّي إيه أهم 3 أرقام أركز عليها؟',
     promptEn: 'Explain my current simulation results and reports in plain language — what are the top 3 numbers I should focus on?',
-  },
-  {
-    id: 'solve_bottleneck',
-    labelAr: 'إزاي أحل نقطة الخنق وأزود الإنتاج؟',
-    labelEn: 'How to fix bottleneck & boost output?',
-    promptAr: 'إيه سبب نقطة الخنق الحالية في الخط، وإيه أفضل خطوات هندسية عملية تزود الإنتاج بأقل تكلفة؟',
-    promptEn: 'Why is the current bottleneck happening, and what are the highest-ROI engineering improvements to boost throughput?',
   },
   {
     id: 'build_cooler_40m',
@@ -367,6 +379,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           importProjectJson: (raw) => useAppStore.getState().importProjectJson(raw),
           runFullShiftSimulation: () => useAppStore.getState().runFullShiftSimulation(),
           addScenario: (sc) => useAppStore.getState().addScenario(sc),
+          autoFixIssues: () => useAppStore.getState().autoFixIssues(),
         };
 
         const execRes = await executeAiCommands(actionsToRun, bridge, (liveLogs) => {
@@ -401,11 +414,20 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               ? {
                   ...m,
                   executedActions: execRes.logs,
+                  auditReport: execRes.auditReport,
                   builtProjectSummary: builtSummary,
                 }
               : m
           )
         );
+      } else {
+        // Even on pure Q&A turns, silently audit model integrity and alert user immediately if anything is wrong!
+        const liveAudit = auditProjectAndSimulationIntegrity(useAppStore.getState().project);
+        if (!liveAudit.passed) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === botMsgId ? { ...m, auditReport: liveAudit } : m))
+          );
+        }
       }
     } catch (err) {
       setMessages((prev) => [
@@ -776,6 +798,66 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                         </li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {msg.auditReport && (
+                  <div
+                    data-testid="ai-audit-banner"
+                    className={`rounded-lg border p-2 space-y-1.5 text-[10px] ${
+                      msg.auditReport.criticalCount > 0
+                        ? 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-900 dark:text-red-200'
+                        : msg.auditReport.warningCount > 0
+                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200'
+                        : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 font-bold">
+                      <span className="flex items-center gap-1">
+                        {msg.auditReport.passed ? (
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-red-600 dark:text-red-400" />
+                        )}
+                        <span>
+                          {msg.auditReport.passed
+                            ? isAr
+                              ? 'التدقيق الهندسي والفيزيائي سليم 100% ✓'
+                              : 'Engineering & Physics Audit Passed 100% ✓'
+                            : isAr
+                            ? 'تنبيه من المدقق الهندسي الذكي:'
+                            : 'AI Engineering Audit Alert:'}
+                        </span>
+                      </span>
+                      {!msg.auditReport.passed && (
+                        <button
+                          type="button"
+                          disabled={sending}
+                          onClick={() =>
+                            void handleSendMessage(
+                              isAr ? 'صلّح أخطاء التخطيط والتنبيهات تلقائياً' : 'Auto-fix layout and wiring issues'
+                            )
+                          }
+                          className="flex items-center gap-1 rounded bg-white dark:bg-neutral-900 border border-current/30 px-1.5 py-0.5 text-[9px] font-semibold hover:opacity-80 cursor-pointer shrink-0"
+                        >
+                          <Wrench className="w-2.5 h-2.5" />
+                          <span>{isAr ? 'إصلاح تلقائي' : 'Auto-Fix'}</span>
+                        </button>
+                      )}
+                    </div>
+                    {!msg.auditReport.passed && msg.auditReport.findings.length > 0 && (
+                      <ul className="space-y-1 pt-0.5">
+                        {msg.auditReport.findings.map((f) => (
+                          <li key={f.id} className="leading-snug">
+                            <span className="font-bold">
+                              {f.severity === 'critical' ? '⛔ ' : '⚠️ '}
+                              {isAr ? f.titleAr : f.titleEn}:
+                            </span>{' '}
+                            <span className="opacity-90">{isAr ? f.detailAr : f.detailEn}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 )}
 

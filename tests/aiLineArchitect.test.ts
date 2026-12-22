@@ -8,6 +8,8 @@ import {
   rankGeminiModels,
 } from '../src/engineering/aiLineArchitect';
 import { AiExecutorBridge, executeAiCommands } from '../src/engineering/aiAgentController';
+import { reshapeLayoutInPlace } from '../src/engineering/layoutReshaper';
+import { auditProjectAndSimulationIntegrity } from '../src/engineering/aiAuditEngine';
 import { compileBlueprintToProject } from '../src/engineering/aiBlueprintCompiler';
 import { validateProject } from '../src/simulation/validator';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
@@ -266,5 +268,101 @@ test('Agentic AI Controller executes live Monte Carlo, TOC Optimizer, safe in-pl
   assert.equal(liveProject.workers.length, 48, 'All 48 workers preserved after in-place patch');
   assert.ok(liveProject.stages[0].processingTimeSec < st0Before * 0.9);
 });
+
+test('Layout Reshaper transforms Straight Microwave Welding Line & 39-stage Cooler Line into 0-error U-Shape & L-Shape and simulates cleanly', async () => {
+  // 1. Microwave 10-stage line with 6x 3m sensor conveyors -> U-Shape via exact Arabic chat request
+  const mw = await generateFactoryFromPrompt({
+    prompt:
+      'عندي خط لحام لكابينة ميكروويف 28 لتر، 1 تناية صاج، 7 ماكينات لحام بينهم سير أوتوماتيك 3 متر، مرحلة فينش وصنفرة، عربيات 40 كابينة، وردية 12 ساعة، 1000 كابينة، دورة 39.5 ثانية، هالك 0.5%، تغيير موديل ساعة.',
+    mode: 'offline_smart',
+  });
+  let proj = mw.project;
+
+  const turn = await chatWithIndustrialConsultant({
+    userMessage: 'عدل الخط و خليه علي شكل حرف U',
+    history: [],
+    project: proj,
+    validationIssues: validateProject(proj),
+    mode: 'offline_smart',
+    isAr: true,
+  });
+
+  assert.ok(turn.actions && turn.actions.some((a) => a.type === 'reshape_layout' && a.shape === 'u_shape'));
+
+  const out = reshapeLayoutInPlace(proj, { shape: 'u_shape' });
+  assert.equal(out.stagesRepositioned, 10);
+  assert.equal(proj.stages.length, 10, 'All 10 stages preserved');
+
+  // Verify Leg 1 goes Left->Right (0 deg), U-turn conveyor is 90 deg, Leg 2 returns Right->Left (180 deg)
+  const st0Obj = proj.layoutObjects.find((o) => o.id === proj.stages[0].assignedObjectIds[0])!;
+  const stLastObj = proj.layoutObjects.find((o) => o.id === proj.stages[9].assignedObjectIds[0])!;
+  assert.equal(st0Obj.geometry.rotationDeg, 0);
+  assert.equal(stLastObj.geometry.rotationDeg, 180);
+  assert.ok(stLastObj.geometry.position.z > st0Obj.geometry.position.z + 4, 'Leg 2 must sit on separate lower row');
+  const turnConv = proj.layoutObjects.find((o) => o.kind === 'conveyor' && o.geometry.rotationDeg === 90);
+  assert.ok(turnConv, 'Expected 90° vertical U-turn connecting conveyor');
+
+  // 0 validation errors AND 0 overlap warnings!
+  const issuesU = validateProject(proj);
+  assert.equal(issuesU.filter((i) => i.severity === 'error').length, 0, `U-shape errors: ${JSON.stringify(issuesU)}`);
+  assert.equal(issuesU.filter((i) => i.severity === 'warning').length, 0, `U-shape warnings: ${JSON.stringify(issuesU)}`);
+
+  // DES simulation still produces real ~800+ output on U-shaped line!
+  const simU = new DiscreteEventSimulationEngine(proj).runToCompletion();
+  assert.ok(simU.kpis.goodUnits >= 780, `Expected >=780 good units on U-shaped welding line, got ${simU.kpis.goodUnits}`);
+
+  // Also test L-Shape with 0 validation errors & warnings
+  reshapeLayoutInPlace(proj, { shape: 'l_shape' });
+  const issuesL = validateProject(proj);
+  assert.equal(issuesL.filter((i) => i.severity === 'error').length, 0, `L-shape errors: ${JSON.stringify(issuesL)}`);
+  assert.equal(issuesL.filter((i) => i.severity === 'warning').length, 0, `L-shape warnings: ${JSON.stringify(issuesL)}`);
+
+  // 2. Also verify 39-stage shared-conveyor Desert Air Cooler -> U-Shape has 0 validation errors & warnings!
+  const cooler = await generateFactoryFromPrompt({
+    prompt:
+      'عاوز اعمل سير لمنتج المبرد الصحراوي طوله 40 متر و عليه 39 مرحلة بعدد 48 عامل متقسمين علي جانبين السير ، و فيه مرحلة اختبار قبل نهاية خط الانتاج علي السير ب 15 متر',
+    mode: 'offline_smart',
+  });
+  reshapeLayoutInPlace(cooler.project, { shape: 'u_shape' });
+  const issuesCoolerU = validateProject(cooler.project);
+  assert.equal(issuesCoolerU.filter((i) => i.severity === 'error').length, 0, `Cooler U errors: ${JSON.stringify(issuesCoolerU)}`);
+  assert.equal(issuesCoolerU.filter((i) => i.severity === 'warning').length, 0, `Cooler U warnings: ${JSON.stringify(issuesCoolerU)}`);
+});
+
+test('Engineering Self-Audit Engine passes clean models and immediately alerts on OEE math bugs, physics ceiling breaches, mass conservation mismatches, and unstaffed stages', () => {
+  const cncBp = parsePromptOfflineToBlueprint(
+    'CNC machining line with 4 CNC machines connected by 2m conveyors, 1 quality inspection station, and 20 units per pallet dispatch. 8h shift targeting 300 units/day, 80s cycle time, low breakdowns, 0.8% scrap.'
+  );
+  const cleanProj = compileBlueprintToProject(cncBp);
+  const cleanSim = new DiscreteEventSimulationEngine(cleanProj).runToCompletion();
+
+  const cleanAudit = auditProjectAndSimulationIntegrity(cleanProj, cleanSim);
+  assert.equal(cleanAudit.criticalCount, 0, `Clean model should have 0 critical audit issues: ${JSON.stringify(cleanAudit.findings)}`);
+
+  // Inject deliberate calculation & model errors to verify immediate detection!
+  const brokenProj = structuredClone(cleanProj);
+  brokenProj.stages[0].processingTimeSec = 0;
+  brokenProj.stages[0].loadingTimeSec = 0;
+  brokenProj.stages[0].unloadingTimeSec = 0;
+  brokenProj.workers = []; // unstaffed!
+
+  const brokenSim = structuredClone(cleanSim);
+  brokenSim.kpis.oeePct = 142.5; // impossible OEE!
+  brokenSim.kpis.hourlyOutput = 999; // impossible physics throughput!
+  brokenSim.kpis.actualProduction = 500;
+  brokenSim.kpis.goodUnits = 100;
+  brokenSim.kpis.defectiveUnits = 5;
+  brokenSim.kpis.currentWip = 10; // mass conservation violation!
+
+  const brokenAudit = auditProjectAndSimulationIntegrity(brokenProj, brokenSim);
+  assert.equal(brokenAudit.passed, false);
+  const codes = new Set(brokenAudit.findings.map((f) => f.code));
+  assert.ok(codes.has('ZERO_CYCLE_STAGE'), 'Must flag 0s cycle stage');
+  assert.ok(codes.has('INSUFFICIENT_ASSIGNED_WORKERS'), 'Must flag unstaffed stages');
+  assert.ok(codes.has('KPI_MATH_ANOMALY'), 'Must flag impossible OEE > 100%');
+  assert.ok(codes.has('EXCEEDS_THEORETICAL_CAPACITY'), 'Must flag throughput exceeding theoretical ceiling');
+  assert.ok(codes.has('MASS_CONSERVATION_MISMATCH'), 'Must flag mass conservation mismatch');
+});
+
 
 
