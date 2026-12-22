@@ -1,23 +1,32 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
+  Bot,
   Box,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   KeyRound,
   Layers,
   Loader2,
+  RefreshCw,
+  Send,
+  Settings2,
   Sparkles,
-  Wand2,
+  Trash2,
+  User,
   X,
-  BarChart3,
+  XCircle,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
   AiEngineMode,
-  AiGenerationOutcome,
-  buildExecutiveConsultingVerdict,
-  generateFactoryFromPrompt,
+  ConsultantChatMessage,
+  GeminiModelInfo,
+  chatWithIndustrialConsultant,
+  verifyGeminiKeyAndListModels,
 } from '../../engineering/aiLineArchitect';
 import { validateProject } from '../../simulation/validator';
 
@@ -28,39 +37,54 @@ interface AiLineArchitectModalProps {
 
 const GEMINI_KEY_STORAGE = 'mk_linesim_gemini_api_key';
 const GEMINI_MODEL_STORAGE = 'mk_linesim_gemini_model';
+const GEMINI_MODELS_CACHE_STORAGE = 'mk_linesim_gemini_models_cache';
 
-const EXAMPLE_PROMPTS = [
+const QUICK_CHIPS = [
   {
-    id: 'welding',
-    labelAr: 'خط لحام صاج (7 ماكينات + سيور 3م + تغيير موديل)',
-    labelEn: 'Sheet-Metal Welding Line (7 Welders + 3m Belts + Changeover)',
-    textAr:
-      'عندي خط لحام لكابينة ميكروويف 28 لتر، بيتكون من 1 تناية صاج، و 7 ماكينات لحام جنب بعض بينهم سير أوتوماتيك بحساس طوله 3 متر، وكل مرحلة فيها صاج جديد ماعدا ماكينة 5 و 7 تكميل لحام بدون صاج، وفي الآخر مرحلة فينش وصنفرة، والمنتج بيترص في عربيات بعجل 40 كابينة في العربية، الوردية 12 ساعة بالإضافي لهدف 1000 كابينة في اليوم، زمن الدورة 39.5 ثانية، الأعطال بسيطة، الهالك 0.5%، ولما بغير موديل بحتاج ساعة لتغيير البارات النحاس الأحمر في ماكينات اللحام.',
-    textEn:
-      '28L microwave cabinet welding line: 1 press brake, 7 spot welding machines connected by 3m automatic sensor conveyors, every stage adds a new sheet except machines 5 and 7 (finish weld only, no new sheet), followed by grinding & finishing, then stacked onto wheeled carts at 40 cabinets per cart. 12h shift targeting 1000 cabinets/day, 39.5s cycle time, low breakdowns, 0.5% scrap, and 60 min model changeover to swap red copper welding bars.',
+    id: 'explain_report',
+    labelAr: 'اشرحلي التقرير والنتائج الحالية',
+    labelEn: 'Explain current report & KPIs',
+    promptAr: 'اشرحلي نتائج المحاكاة الحالية والتقارير اللي قدامي بأسلوب بسيط، وقولّي إيه أهم 3 أرقام أركز عليها؟',
+    promptEn: 'Explain my current simulation results and reports in plain language — what are the top 3 numbers I should focus on?',
   },
   {
-    id: 'assembly',
-    labelAr: 'خط تجميع أجهزة منزلية (6 محطات + فحص + تغليف)',
-    labelEn: 'Home Appliance Assembly (6 Stations + QC + Packaging)',
-    textAr:
-      'خط تجميع مبرد هواء يتكون من 4 محطات تجميع متتالية بينهم سير طوله 2.5 متر، بعدها محطة فحص وجودة، وفي الآخر ماكينة تغليف نهائي. وردية 8 ساعات لهدف 450 وحدة في اليوم، زمن الدورة 55 ثانية، أعطال بسيطة، هالك 1%.',
-    textEn:
-      'Air cooler assembly line with 4 assembly workstations connected by 2.5m conveyors, 1 quality inspection station, and 1 final packaging machine. 8h shift targeting 450 units/day, 55s cycle time, low breakdowns, 1% scrap.',
+    id: 'solve_bottleneck',
+    labelAr: 'إزاي أحل نقطة الخنق وأزود الإنتاج؟',
+    labelEn: 'How to fix bottleneck & boost output?',
+    promptAr: 'إيه سبب نقطة الخنق الحالية في الخط، وإيه أفضل خطوات هندسية عملية تزود الإنتاج بأقل تكلفة؟',
+    promptEn: 'Why is the current bottleneck happening, and what are the highest-ROI engineering improvements to boost throughput?',
   },
   {
-    id: 'cnc',
-    labelAr: 'خط تشغيل معادن CNC (4 ماكينات + فحص + رصّ بالتات)',
-    labelEn: 'CNC Machining Line (4 CNCs + QC + 20/Pallet)',
-    textAr:
-      'خط تشغيل معادن يتكون من 4 ماكينات CNC بينهم سير 2 متر، بعدها مرحلة فحص وجودة، والمنتج النهائي بيترص على بالتات 20 قطعة في البالتة. وردية 8 ساعات لهدف 300 قطعة في اليوم، زمن الدورة 80 ثانية، أعطال متوسطة، هالك 0.8%.',
-    textEn:
-      'CNC machining line with 4 CNC machines connected by 2m conveyors, quality inspection, and palletizing 20 units per pallet. 8h shift targeting 300 units/day, 80s cycle time, medium breakdowns, 0.8% scrap.',
+    id: 'coach_usage',
+    labelAr: 'ساعدني أستخدم البرنامج صح',
+    labelEn: 'Guide me on using MK LineSim',
+    promptAr: 'ساعدني أستخدم MK LineSim بأفضل شكل خطوة بخطوة، وإزاي أتأكد إن أرقامه مطابقة لمصنعي الحقيقي؟',
+    promptEn: 'Guide me step-by-step on getting the most out of MK LineSim and verifying accuracy against real plant data.',
+  },
+  {
+    id: 'build_cooler_40m',
+    labelAr: 'ابني سير مبرد 40م (39 مرحلة، 48 عامل)',
+    labelEn: 'Build 40m Cooler Belt (39 stages, 48 ops)',
+    promptAr:
+      'عاوز اعمل سير لمنتج المبرد الصحراوي طوله 40 متر و عليه 39 مرحلة بعدد 48 عامل متقسمين علي جانبين السير ، و فيه مرحلة اختبار قبل نهاية خط الانتاج علي السير ب 15 متر',
+    promptEn:
+      'Build a 40m continuous conveyor line for Desert Air Cooler with 39 stages and 48 workers distributed on both sides of the conveyor, including a testing station 15m before the end of the line.',
+  },
+  {
+    id: 'build_microwave',
+    labelAr: 'ابني خط لحام ميكروويف (7 ماكينات + سيور 3م)',
+    labelEn: 'Build Microwave Welding Line (7 Welders)',
+    promptAr:
+      'عندي خط لحام لكابينة ميكروويف 28 لتر، بيتكون من 1 تناية صاج، و 7 ماكينات لحام جنب بعض بينهم سير أوتوماتيك بحساس طوله 3 متر، وكل مرحلة فيها صاج جديد ماعدا ماكينة 5 و 7 تكميل لحام بدون صاج، وفي الآخر مرحلة فينش وصنفرة، والمنتج بيترص في عربيات بعجل 40 كابينة في العربية، الوردية 12 ساعة لهدف 1000 كابينة، زمن الدورة 39.5 ثانية، الأعطال بسيطة، الهالك 0.5%، وتغيير الموديل بياخد ساعة للبارات النحاس الأحمر.',
+    promptEn:
+      'Build a 28L microwave cabinet welding line: 1 press brake, 7 spot welders with 3m sensor conveyors between them, every stage adds sheet except 5 and 7 (finish weld only), finishing station, 40/cart dispatch, 12h shift, 1000/day, 39.5s cycle, low breakdowns, 0.5% scrap, 60m copper-bar changeover.',
   },
 ];
 
 export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open, onClose }) => {
   const language = useAppStore((s) => s.language);
+  const project = useAppStore((s) => s.project);
+  const validationIssues = useAppStore((s) => s.validationIssues);
   const liveSimResult = useAppStore((s) => s.project.lastSimulationResult);
   const importProjectJson = useAppStore((s) => s.importProjectJson);
   const runFullShiftSimulation = useAppStore((s) => s.runFullShiftSimulation);
@@ -71,402 +95,648 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
   const [mode, setMode] = useState<AiEngineMode>('offline_smart');
   const [apiKey, setApiKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
-  const [prompt, setPrompt] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<AiGenerationOutcome | null>(null);
-  const [valErrors, setValErrors] = useState(0);
+  const [availableModels, setAvailableModels] = useState<GeminiModelInfo[]>([]);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [customModelId, setCustomModelId] = useState('');
+  const [useCustomModel, setUseCustomModel] = useState(false);
 
-  const simResult = outcome ? liveSimResult || null : null;
+  const [keyStatus, setKeyStatus] = useState<'idle' | 'verifying' | 'connected' | 'error'>('idle');
+  const [keyStatusMessage, setKeyStatusMessage] = useState<string>('');
+  const [settingsExpanded, setSettingsExpanded] = useState(true);
 
+  const [messages, setMessages] = useState<ConsultantChatMessage[]>([]);
+  const [inputText, setInputText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [lastBuiltMsgId, setLastBuiltMsgId] = useState<string | null>(null);
+
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Load saved Gemini key & cached model list on first mount
   useEffect(() => {
-    if (!open) return;
     try {
       const savedKey = window.localStorage.getItem(GEMINI_KEY_STORAGE) || '';
-      const savedModel = window.localStorage.getItem(GEMINI_MODEL_STORAGE) || 'gemini-2.5-flash';
-      setApiKey(savedKey);
-      setGeminiModel(savedModel);
-      if (savedKey) setMode('gemini_api');
+      const savedModel = window.localStorage.getItem(GEMINI_MODEL_STORAGE) || '';
+      const cachedModelsRaw = window.localStorage.getItem(GEMINI_MODELS_CACHE_STORAGE);
+      if (savedKey) {
+        setApiKey(savedKey);
+        setMode('gemini_api');
+      }
+      if (cachedModelsRaw) {
+        const parsed = JSON.parse(cachedModelsRaw) as GeminiModelInfo[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setAvailableModels(parsed);
+          setSelectedModel(savedModel || parsed[0].id);
+        }
+      } else if (savedModel) {
+        setSelectedModel(savedModel);
+      }
     } catch {
       // ignore storage errors
     }
-  }, [open]);
+  }, []);
 
-  if (!open) return null;
+  // Auto-scroll to latest message
+  useEffect(() => {
+    if (open) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, open, sending]);
 
-  const saveGeminiSettings = (nextKey: string, nextModel: string) => {
-    setApiKey(nextKey);
-    setGeminiModel(nextModel);
+  const persistSettings = (nextKey: string, nextModel: string, nextModels?: GeminiModelInfo[]) => {
     try {
       if (nextKey.trim()) window.localStorage.setItem(GEMINI_KEY_STORAGE, nextKey.trim());
       else window.localStorage.removeItem(GEMINI_KEY_STORAGE);
-      window.localStorage.setItem(GEMINI_MODEL_STORAGE, nextModel);
+      if (nextModel.trim()) window.localStorage.setItem(GEMINI_MODEL_STORAGE, nextModel.trim());
+      if (nextModels) {
+        window.localStorage.setItem(GEMINI_MODELS_CACHE_STORAGE, JSON.stringify(nextModels));
+      }
     } catch {
-      // ignore storage errors
+      // ignore
     }
   };
 
-  const handleGenerateAndBuild = async () => {
-    if (!prompt.trim()) {
-      setErrorMsg(
-        isAr
-          ? 'اكتب وصف خط الإنتاج الأول (أو اختار مثال جاهز من فوق).'
-          : 'Please describe your production line first (or pick an example above).'
-      );
+  const handleVerifyKey = async (overrideKey?: string) => {
+    const keyToTest = (overrideKey ?? apiKey).trim();
+    if (!keyToTest) {
+      setKeyStatus('error');
+      setKeyStatusMessage(isAr ? 'أدخل مفتاح Gemini API أولاً.' : 'Please enter your Gemini API key first.');
       return;
     }
-    setBusy(true);
-    setErrorMsg(null);
-    setOutcome(null);
+    setKeyStatus('verifying');
+    setKeyStatusMessage(isAr ? 'جاري التحقق من المفتاح وجلب أحدث الموديلات...' : 'Verifying key & loading models...');
+
+    const res = await verifyGeminiKeyAndListModels(keyToTest);
+    if (!res.ok) {
+      setKeyStatus('error');
+      setKeyStatusMessage(res.errorMessage || (isAr ? 'فشل التحقق من المفتاح.' : 'API key verification failed.'));
+      return;
+    }
+
+    setAvailableModels(res.models);
+    const keepExisting = res.models.some((m) => m.id === selectedModel);
+    const nextModel = keepExisting ? selectedModel : res.recommendedModelId || res.models[0].id;
+    setSelectedModel(nextModel);
+    setUseCustomModel(false);
+    setMode('gemini_api');
+    setKeyStatus('connected');
+    setKeyStatusMessage(
+      isAr
+        ? `تم الربط بنجاح! (${res.models.length} موديل متاح على اشتراكك)`
+        : `Connected! (${res.models.length} models available on your subscription)`
+    );
+    persistSettings(keyToTest, nextModel, res.models);
+  };
+
+  const activeModelId = useCustomModel ? customModelId.trim() : selectedModel;
+
+  const handleSendMessage = async (overrideText?: string) => {
+    const text = (overrideText ?? inputText).trim();
+    if (!text || sending) return;
+
+    const userMsg: ConsultantChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      text,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...messages, userMsg];
+    setMessages(nextHistory);
+    if (!overrideText) setInputText('');
+    setSending(true);
 
     try {
-      const gen = await generateFactoryFromPrompt({
-        prompt: prompt.trim(),
-        mode,
-        apiKey: mode === 'gemini_api' ? apiKey : undefined,
-        model: geminiModel,
-      });
-
-      const issues = validateProject(gen.project);
-      setValErrors(issues.filter((i) => i.severity === 'error').length);
-
-      const imported = await importProjectJson(JSON.stringify(gen.project));
-      if (!imported) {
-        throw new Error(isAr ? 'فشل تحميل المشروع المولّد في البرنامج.' : 'Failed to load generated project.');
+      // If user chose Gemini with a key but hasn't verified/picked a model yet, auto-discover live first!
+      let modelToUse = activeModelId;
+      if (mode === 'gemini_api' && apiKey.trim() && !modelToUse) {
+        const ver = await verifyGeminiKeyAndListModels(apiKey.trim());
+        if (ver.ok && ver.recommendedModelId) {
+          setAvailableModels(ver.models);
+          setSelectedModel(ver.recommendedModelId);
+          setKeyStatus('connected');
+          setKeyStatusMessage(
+            isAr
+              ? `تم الربط بنجاح! (${ver.models.length} موديل متاح على اشتراكك)`
+              : `Connected! (${ver.models.length} models available on your subscription)`
+          );
+          persistSettings(apiKey.trim(), ver.recommendedModelId, ver.models);
+          modelToUse = ver.recommendedModelId;
+        }
       }
 
-      // Immediately trigger async Web Worker full-shift simulation; liveSimResult updates reactively on completion
-      setOutcome(gen);
-      void runFullShiftSimulation();
+      const turn = await chatWithIndustrialConsultant({
+        userMessage: text,
+        history: messages,
+        project,
+        validationIssues,
+        mode,
+        apiKey: mode === 'gemini_api' ? apiKey : undefined,
+        model: modelToUse,
+        isAr,
+      });
+
+      let builtSummary: ConsultantChatMessage['builtProjectSummary'] | undefined;
+      if (turn.generated) {
+        const genProj = turn.generated.project;
+        const issues = validateProject(genProj);
+        const errCnt = issues.filter((i) => i.severity === 'error').length;
+        const ok = await importProjectJson(JSON.stringify(genProj));
+        if (ok) {
+          void runFullShiftSimulation();
+          builtSummary = {
+            projectName: genProj.name,
+            stageCount: genProj.stages.length,
+            workerCount: genProj.workers.length,
+            validationErrors: errCnt,
+            highlights: isAr ? turn.generated.parsedHighlightsAr : turn.generated.parsedHighlightsEn,
+            engineLabel:
+              turn.engineUsed === 'gemini_api'
+                ? `Gemini (${turn.modelUsed})`
+                : isAr
+                ? 'المحرك الذكي المدمج'
+                : 'Built-In Smart Engine',
+          };
+        }
+      }
+
+      const botMsgId = `a_${Date.now()}`;
+      const botMsg: ConsultantChatMessage = {
+        id: botMsgId,
+        role: 'assistant',
+        text: turn.replyText,
+        timestamp: new Date().toISOString(),
+        builtProjectSummary: builtSummary,
+        warningNote: turn.warningNote,
+      };
+      setMessages((prev) => [...prev, botMsg]);
+      if (builtSummary) {
+        setLastBuiltMsgId(botMsgId);
+        setSettingsExpanded(false);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Generation failed.');
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          role: 'assistant',
+          text: isAr
+            ? `حدث خطأ غير متوقع: ${err instanceof Error ? err.message : 'تعذّر المعالجة'}`
+            : `Unexpected error: ${err instanceof Error ? err.message : 'Request failed'}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   };
 
-  const openResultIn = (mod: 'layout' | 'decisionLab' | 'analytics', vp?: '2d' | '3d') => {
-    setActiveModule(mod);
-    if (vp) setViewportMode(vp);
-    onClose();
-  };
+  if (!open) return null;
 
   return (
-    <div
+    <aside
       data-testid="ai-architect-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-3 sm:p-4"
+      className="fixed inset-y-0 end-0 z-50 flex w-full max-w-[460px] flex-col border-s border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xl"
     >
-      <div className="w-full max-w-3xl max-h-[92vh] flex flex-col rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-neutral-200 dark:border-neutral-800 bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-3 text-white">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 shrink-0">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-sm font-bold truncate">
-                {isAr ? 'المهندس الذكي — AI Line Architect' : 'AI Line Architect — Prompt to 2D/3D Factory'}
-              </h2>
-              <p className="text-[11px] text-indigo-100 truncate">
-                {isAr
-                  ? 'اوصف خط إنتاجك بكلامك العادي والبرنامج هيرسمه 2D و 3D ويشغّل المحاكاة فوراً'
-                  : 'Describe your line in plain Arabic or English — auto-builds a validated 2D/3D DES model'}
-              </p>
+      {/* Top Header */}
+      <div className="flex items-center justify-between gap-2 bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-2.5 text-white shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 shrink-0">
+            <Sparkles className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-xs sm:text-sm font-bold truncate">
+              {isAr ? 'المستشار والمهندس الذكي AI' : 'AI Industrial Consultant & Architect'}
+            </h2>
+            <div className="flex items-center gap-1.5 text-[10px] text-indigo-100 truncate">
+              <span
+                data-testid="ai-connection-pill"
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  mode === 'gemini_api' && keyStatus === 'connected'
+                    ? 'bg-emerald-300'
+                    : mode === 'gemini_api' && keyStatus === 'error'
+                    ? 'bg-red-300'
+                    : 'bg-sky-200'
+                }`}
+              />
+              <span className="truncate">
+                {mode === 'gemini_api'
+                  ? keyStatus === 'connected'
+                    ? isAr
+                      ? `متصل · ${activeModelId || 'Gemini'}`
+                      : `Connected · ${activeModelId || 'Gemini'}`
+                    : keyStatus === 'error'
+                    ? isAr
+                      ? 'المفتاح غير متصل — راجع الإعدادات'
+                      : 'Key error — check settings'
+                    : isAr
+                    ? 'اضغط تحقق لربط مفتاح Gemini'
+                    : 'Verify Gemini key to connect'
+                  : isAr
+                  ? 'المحرك الذكي المدمج (أوفلاين مجاني)'
+                  : 'Built-In Smart Engine (Free Offline)'}
+              </span>
             </div>
           </div>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSettingsExpanded((v) => !v)}
+            title={isAr ? 'إعدادات مفتاح Gemini والموديل' : 'Gemini Key & Model Settings'}
+            className="flex items-center gap-1 rounded-md bg-white/15 hover:bg-white/25 px-2 py-1 text-[11px] font-medium transition-colors"
+          >
+            <Settings2 className="w-3.5 h-3.5" />
+            {settingsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMessages([]);
+                setLastBuiltMsgId(null);
+              }}
+              title={isAr ? 'محادثة جديدة' : 'Clear Chat'}
+              className="rounded-md p-1.5 hover:bg-white/15 transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 hover:bg-white/15 transition-colors"
-            title={isAr ? 'إغلاق' : 'Close'}
+            title={isAr ? 'إغلاق اللوحة' : 'Close Drawer'}
+            className="rounded-md p-1.5 hover:bg-white/15 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
 
-        {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Engine Mode Selector */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {/* Collapsible Connection & Dynamic Model Panel */}
+      {settingsExpanded && (
+        <div className="shrink-0 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950/60 p-3 space-y-2.5">
+          {/* Mode Switch */}
+          <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
               data-testid="ai-mode-offline"
               onClick={() => setMode('offline_smart')}
-              className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-start transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                 mode === 'offline_smart'
-                  ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40'
-                  : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+                  ? 'border-indigo-500 bg-indigo-600 text-white'
+                  : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300'
               }`}
             >
-              <Cpu className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-neutral-900 dark:text-white">
-                  {isAr ? 'المحرك الذكي الفوري (مجاني بدون مفتاح)' : 'Built-In Smart Engine (Free, No Key)'}
-                </div>
-                <div className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                  {isAr
-                    ? 'يفهم العربي المصري والإنجليزي فوراً وأوفلاين بدون API Key'
-                    : 'Instant offline Arabic & English factory parser with zero API key needed'}
-                </div>
-              </div>
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{isAr ? 'المدمج (بدون مفتاح)' : 'Built-In (No Key)'}</span>
             </button>
-
             <button
               type="button"
               data-testid="ai-mode-gemini"
               onClick={() => setMode('gemini_api')}
-              className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-start transition-colors ${
+              className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
                 mode === 'gemini_api'
-                  ? 'border-violet-500 bg-violet-50/70 dark:bg-violet-950/40'
-                  : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+                  ? 'border-violet-500 bg-violet-600 text-white'
+                  : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-300'
               }`}
             >
-              <KeyRound className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-neutral-900 dark:text-white">
-                  {isAr ? 'Google Gemini AI (بمفتاح AI Studio)' : 'Google Gemini AI (Bring Your Own Key)'}
-                </div>
-                <div className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                  {isAr
-                    ? 'فهم متقدم لأي وصف معقّد — مفتاحك يتحفظ في متصفحك فقط'
-                    : 'Deep understanding of complex free-form prompts (key stored locally only)'}
-                </div>
-              </div>
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{isAr ? 'Google Gemini AI' : 'Google Gemini AI'}</span>
             </button>
           </div>
 
-          {/* Gemini Key Settings (only when gemini_api selected) */}
           {mode === 'gemini_api' && (
-            <div className="rounded-lg border border-violet-200 dark:border-violet-900/60 bg-violet-50/50 dark:bg-violet-950/25 p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-violet-950 dark:text-violet-200">
-                  {isAr ? 'مفتاح Gemini API (من Google AI Studio):' : 'Gemini API Key (from Google AI Studio):'}
-                </label>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                  {isAr ? 'مفتاح Gemini API (يُحفظ في متصفحك فقط):' : 'Gemini API Key (saved locally only):'}
+                </span>
                 <a
                   href="https://aistudio.google.com/apikey"
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[11px] font-medium text-violet-700 dark:text-violet-300 underline hover:opacity-80"
+                  className="text-[10px] font-semibold text-violet-700 dark:text-violet-400 underline"
                 >
-                  {isAr ? 'احصل على مفتاح مجاني من AI Studio ↗' : 'Get a free key from AI Studio ↗'}
+                  {isAr ? 'مفتاح مجاني من AI Studio ↗' : 'Get AI Studio Key ↗'}
                 </a>
               </div>
-              <div className="flex flex-wrap gap-2">
+
+              <div className="flex gap-1.5">
                 <input
                   type="password"
+                  data-testid="ai-gemini-key-input"
                   value={apiKey}
-                  onChange={(e) => saveGeminiSettings(e.target.value, geminiModel)}
+                  onChange={(e) => {
+                    setApiKey(e.target.value);
+                    setKeyStatus('idle');
+                    persistSettings(e.target.value, activeModelId);
+                  }}
                   placeholder="AIzaSy..."
                   dir="ltr"
-                  className="flex-1 min-w-[200px] rounded border border-violet-300 dark:border-violet-800 bg-white dark:bg-neutral-900 px-2.5 py-1.5 text-xs font-mono text-neutral-900 dark:text-neutral-100"
+                  className="flex-1 min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-xs font-mono text-neutral-900 dark:text-neutral-100"
                 />
-                <select
-                  value={geminiModel}
-                  onChange={(e) => saveGeminiSettings(apiKey, e.target.value)}
-                  className="rounded border border-violet-300 dark:border-violet-800 bg-white dark:bg-neutral-900 px-2 py-1.5 text-xs text-neutral-900 dark:text-neutral-100"
-                >
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (Fast)</option>
-                  <option value="gemini-2.5-pro">gemini-2.5-pro (Deep)</option>
-                </select>
-              </div>
-              <p className="text-[11px] text-neutral-600 dark:text-neutral-400">
-                {isAr
-                  ? 'خصوصية: المفتاح يُحفظ محلياً داخل متصفحك فقط ولا يُرسل إلا مباشرة إلى خادم Google Gemini. لو لم تضع مفتاحاً سيعمل المحرك الذكي الفوري تلقائياً.'
-                  : 'Privacy: your key stays in your browser localStorage and is sent only to Google Gemini. Leave blank to auto-fallback to the built-in smart engine.'}
-              </p>
-            </div>
-          )}
-
-          {/* Quick Example Pills */}
-          <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              {isAr ? 'أمثلة جاهزة للتجربة السريعة (اضغط لملء الوصف):' : 'Quick examples (click to fill):'}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {EXAMPLE_PROMPTS.map((ex) => (
                 <button
-                  key={ex.id}
                   type="button"
-                  data-testid={`ai-example-${ex.id}`}
-                  onClick={() => setPrompt(isAr ? ex.textAr : ex.textEn)}
-                  className="rounded-full border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-2.5 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
+                  data-testid="ai-verify-key-btn"
+                  disabled={keyStatus === 'verifying'}
+                  onClick={() => void handleVerifyKey()}
+                  className="flex items-center gap-1 rounded bg-violet-600 hover:bg-violet-700 disabled:opacity-50 px-2.5 py-1.5 text-[11px] font-bold text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {isAr ? ex.labelAr : ex.labelEn}
+                  {keyStatus === 'verifying' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isAr ? 'تحقق وجلب الموديلات' : 'Verify & Load Models'}</span>
                 </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Prompt Textarea */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-neutral-800 dark:text-neutral-200">
-              {isAr
-                ? 'اوصف خط الإنتاج (الماكينات، السيور وطولها، زمن الدورة، ساعات الوردية، الهدف اليومي، الهالك، تغيير الموديل...):'
-                : 'Describe your production line (machines, conveyors & length, cycle time, shift hours, daily target, scrap, changeover...):'}
-            </label>
-            <textarea
-              data-testid="ai-prompt-input"
-              rows={4}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              placeholder={
-                isAr
-                  ? 'مثال: خط لحام فيه 1 تناية صاج + 7 ماكينات لحام بينهم سير 3 متر، ماعدا 5 و 7 بدون صاج، ثم فينش ورصّ 40 كابينة/عربية، وردية 12 ساعة لهدف 1000 كابينة، زمن الدورة 39.5 ثانية، هالك 0.5%...'
-                  : 'Example: Welding line with 1 press brake, 7 spot welders connected by 3m conveyors, finishing, 40/cart dispatch, 12h shift, 1000 units/day, 39.5s cycle, 0.5% scrap...'
-              }
-              className="w-full rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-950 p-3 text-xs leading-relaxed text-neutral-900 dark:text-neutral-100 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          {/* Action Button */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button
-              type="button"
-              data-testid="ai-build-button"
-              disabled={busy}
-              onClick={handleGenerateAndBuild}
-              className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors cursor-pointer"
-            >
-              {busy ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Wand2 className="w-4 h-4" />
-              )}
-              <span>
-                {busy
-                  ? isAr
-                    ? 'جاري تصميم الخط وتشغيل المحاكاة...'
-                    : 'Compiling 2D/3D Factory & Simulating...'
-                  : isAr
-                  ? 'ابنِ الخط 2D و 3D وشغّل المحاكاة فوراً'
-                  : 'Build 2D/3D Line & Simulate Now'}
-              </span>
-            </button>
-
-            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              {isAr
-                ? '✓ رصّ هندسي أوتوماتيك بدون تداخل (0 أخطاء تحقق)'
-                : '✓ Collision-free parametric compiler (0 layout errors)'}
-            </span>
-          </div>
-
-          {/* Error Display */}
-          {errorMsg && (
-            <div className="flex items-start gap-2 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3 text-xs text-red-800 dark:text-red-200">
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {/* Live Compiled Output + Simulation KPIs + Consulting Verdict */}
-          {outcome && (
-            <div
-              data-testid="ai-build-result"
-              className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-3.5 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="text-xs font-bold text-emerald-950 dark:text-emerald-200">
-                    {isAr ? `تم بناء المشروع بنجاح: ${outcome.project.name}` : `Built Successfully: ${outcome.project.name}`}
-                  </span>
-                </div>
-                <span className="rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
-                  {outcome.engineUsed === 'gemini_api'
-                    ? `Gemini (${outcome.modelUsed})`
-                    : isAr
-                    ? 'المحرك الذكي المدمج'
-                    : 'Built-In Smart Engine'}{' '}
-                  · {valErrors === 0 ? (isAr ? '0 أخطاء ✓' : '0 errors ✓') : `${valErrors} errors`}
-                </span>
               </div>
 
-              {outcome.warningNote && (
-                <div className="rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
-                  {isAr
-                    ? `ملاحظة: تعذّر الاتصال بـ Gemini (${outcome.warningNote})، وتم البناء بنجاح بالمحرك الذكي المدمج.`
-                    : `Note: Gemini fallback triggered (${outcome.warningNote}); compiled cleanly with Built-In Smart Engine.`}
+              {/* Live Connection Status Banner */}
+              {keyStatus !== 'idle' && (
+                <div
+                  data-testid="ai-key-status"
+                  className={`flex items-start gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ${
+                    keyStatus === 'connected'
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                      : keyStatus === 'error'
+                      ? 'border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-800 dark:text-red-200'
+                      : 'border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/40 text-violet-900 dark:text-violet-200'
+                  }`}
+                >
+                  {keyStatus === 'connected' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-600" />
+                  ) : keyStatus === 'error' ? (
+                    <XCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-600" />
+                  ) : (
+                    <Loader2 className="w-3.5 h-3.5 shrink-0 mt-0.5 animate-spin" />
+                  )}
+                  <span className="break-words">{keyStatusMessage}</span>
                 </div>
               )}
 
-              {/* Highlights */}
-              <ul className="space-y-1 text-[11px] text-neutral-800 dark:text-neutral-200 list-disc ps-4">
-                {(isAr ? outcome.parsedHighlightsAr : outcome.parsedHighlightsEn).map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-
-              {/* Instant Simulation KPIs */}
-              {simResult && (
-                <div className="space-y-2 pt-1 border-t border-emerald-200/80 dark:border-emerald-900/60">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div className="rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-2">
-                      <div className="text-[10px] text-neutral-500">{isAr ? 'الإنتاج السليم' : 'Good Units'}</div>
-                      <div className="text-sm font-bold text-neutral-900 dark:text-white font-mono-tabular">
-                        {simResult.kpis.goodUnits.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-2">
-                      <div className="text-[10px] text-neutral-500">{isAr ? 'كفاءة الخط OEE' : 'Plant OEE'}</div>
-                      <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400 font-mono-tabular">
-                        {(simResult.kpis.oeePct ?? 0).toFixed(1)}%
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-2">
-                      <div className="text-[10px] text-neutral-500">{isAr ? 'الإنتاج / ساعة' : 'Hourly Rate'}</div>
-                      <div className="text-sm font-bold text-neutral-900 dark:text-white font-mono-tabular">
-                        {simResult.kpis.hourlyOutput.toFixed(1)}
-                      </div>
-                    </div>
-                    <div className="rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-2">
-                      <div className="text-[10px] text-neutral-500">{isAr ? 'نقطة الخنق' : 'Bottleneck'}</div>
-                      <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400 truncate">
-                        {simResult.kpis.bottleneckStageName || '-'}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-white/90 dark:bg-neutral-900/90 border border-indigo-200 dark:border-indigo-900/60 p-2.5 text-[11px] leading-relaxed text-neutral-800 dark:text-neutral-200">
-                    <span className="font-bold text-indigo-700 dark:text-indigo-400">
-                      {isAr ? 'الملخص الاستشاري الفوري: ' : 'Instant Consulting Summary: '}
-                    </span>
-                    {buildExecutiveConsultingVerdict(outcome.blueprint, simResult, isAr)}
-                  </div>
+              {/* Dynamic Discovered Models Dropdown + Custom Model ID */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                    {isAr ? 'الموديل المتاح على اشتراكك:' : 'Model on your subscription:'}
+                  </label>
+                  <label className="flex items-center gap-1 text-[10px] text-neutral-600 dark:text-neutral-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={useCustomModel}
+                      onChange={(e) => setUseCustomModel(e.target.checked)}
+                      className="accent-violet-600"
+                    />
+                    <span>{isAr ? 'كتابة اسم موديل يدوي' : 'Custom model ID'}</span>
+                  </label>
                 </div>
-              )}
 
-              {/* Quick Jump Buttons */}
-              <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => openResultIn('layout', '2d')}
-                  className="flex items-center gap-1.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white px-3 py-1.5 text-xs font-semibold transition-colors"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'عرض الرسم 2D' : 'Open 2D Layout'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openResultIn('layout', '3d')}
-                  className="flex items-center gap-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 text-xs font-semibold transition-colors"
-                >
-                  <Box className="w-3.5 h-3.5" />
-                  <span>{isAr ? 'عرض المجسم 3D' : 'Open 3D Factory'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openResultIn('decisionLab')}
-                  className="flex items-center gap-1.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800 px-3 py-1.5 text-xs font-semibold transition-colors"
-                >
-                  <BarChart3 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>{isAr ? 'افتح مختبر القرارات' : 'Open Decision Lab'}</span>
-                </button>
+                {useCustomModel ? (
+                  <input
+                    type="text"
+                    value={customModelId}
+                    onChange={(e) => {
+                      setCustomModelId(e.target.value);
+                      persistSettings(apiKey, e.target.value);
+                    }}
+                    placeholder="e.g. gemini-3.5-flash-lite / gemini-3.5-pro / helium..."
+                    dir="ltr"
+                    className="w-full rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-xs font-mono text-neutral-900 dark:text-neutral-100"
+                  />
+                ) : (
+                  <select
+                    data-testid="ai-model-select"
+                    value={selectedModel}
+                    onChange={(e) => {
+                      setSelectedModel(e.target.value);
+                      persistSettings(apiKey, e.target.value);
+                    }}
+                    dir="ltr"
+                    className="w-full rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-xs font-mono text-neutral-900 dark:text-neutral-100"
+                  >
+                    {availableModels.length > 0 ? (
+                      availableModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id} — {m.displayName}
+                        </option>
+                      ))
+                    ) : (
+                      <option value="">
+                        {isAr
+                          ? 'اضغط "تحقق وجلب الموديلات" لعرض أحدث نسخ Gemini المتاحة لمفتاحك'
+                          : 'Click "Verify & Load Models" to discover latest models on your key'}
+                      </option>
+                    )}
+                  </select>
+                )}
               </div>
             </div>
           )}
         </div>
+      )}
+
+      {/* Continuous Conversation Thread */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-neutral-50/40 dark:bg-neutral-950/30">
+        {messages.length === 0 && (
+          <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/25 p-3 space-y-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-indigo-950 dark:text-indigo-200">
+              <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>
+                {isAr
+                  ? 'أهلاً بك! أنا مستشارك الصناعي داخل MK LineSim'
+                  : 'Welcome! I am your live Industrial Consultant inside MK LineSim'}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+              {isAr
+                ? 'أقدر أساعدك في 3 حاجات داخل محادثة مستمرة معاك وانت فاتح المصنع:\n1) تبني أي خط إنتاج 2D و 3D بالوصف (زي سير 40م وعليه 39 مرحلة و48 عامل، أو خط لحام بسيور منفصلة).\n2) أشرحلك أي تقرير أو رقم مش واضح (OEE، نقطة الخنق، Monte Carlo، Factory Physics).\n3) أقترحلك تعديلات هندسية وأساعدك تستخدم البرنامج خطوة بخطوة.'
+                : 'I work alongside your open workspace in a continuous conversation to:\n1) Build any 2D/3D production line from plain text (shared long belts or point-to-point machines).\n2) Explain every KPI, bottleneck, OEE, Monte Carlo, and Factory Physics chart using your live numbers.\n3) Suggest ROI-backed improvements and guide you through MK LineSim.'}
+            </p>
+          </div>
+        )}
+
+        {messages.map((msg) => {
+          const isUser = msg.role === 'user';
+          const showLiveKpis = msg.id === lastBuiltMsgId && Boolean(liveSimResult);
+          return (
+            <div
+              key={msg.id}
+              className={`flex items-start gap-2 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+            >
+              <div
+                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
+                  isUser
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-neutral-200 dark:bg-neutral-800 text-indigo-700 dark:text-indigo-300'
+                }`}
+              >
+                {isUser ? <User className="w-3.5 h-3.5" /> : <Bot className="w-3.5 h-3.5" />}
+              </div>
+
+              <div
+                className={`max-w-[86%] rounded-xl px-3 py-2 text-xs leading-relaxed space-y-2 ${
+                  isUser
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-800 dark:text-neutral-100'
+                }`}
+              >
+                <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+
+                {msg.warningNote && (
+                  <div className="flex items-start gap-1.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-[10px] text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {isAr
+                        ? `ملاحظة Gemini: ${msg.warningNote} — تم التنفيذ بالمحرك المدمج.`
+                        : `Gemini notice: ${msg.warningNote} — handled via Built-In Engine.`}
+                    </span>
+                  </div>
+                )}
+
+                {msg.builtProjectSummary && (
+                  <div
+                    data-testid="ai-build-result"
+                    className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-2.5 space-y-2 text-neutral-900 dark:text-neutral-100"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+                        ✓ {msg.builtProjectSummary.projectName}
+                      </span>
+                      <span className="rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                        {msg.builtProjectSummary.engineLabel} ·{' '}
+                        {msg.builtProjectSummary.validationErrors === 0
+                          ? isAr
+                            ? '0 أخطاء ✓'
+                            : '0 errors ✓'
+                          : `${msg.builtProjectSummary.validationErrors} errors`}
+                      </span>
+                    </div>
+
+                    <ul className="list-disc ps-4 space-y-0.5 text-[10px] text-neutral-700 dark:text-neutral-300">
+                      {msg.builtProjectSummary.highlights.map((h, i) => (
+                        <li key={i}>{h}</li>
+                      ))}
+                    </ul>
+
+                    {showLiveKpis && liveSimResult && (
+                      <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-emerald-200 dark:border-emerald-900/60">
+                        <div className="rounded bg-white dark:bg-neutral-900 px-2 py-1 border border-neutral-200 dark:border-neutral-800">
+                          <div className="text-[9px] text-neutral-500">{isAr ? 'سليم' : 'Good'}</div>
+                          <div className="text-xs font-bold font-mono-tabular">
+                            {liveSimResult.kpis.goodUnits.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="rounded bg-white dark:bg-neutral-900 px-2 py-1 border border-neutral-200 dark:border-neutral-800">
+                          <div className="text-[9px] text-neutral-500">OEE</div>
+                          <div className="text-xs font-bold font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                            {(liveSimResult.kpis.oeePct ?? 0).toFixed(1)}%
+                          </div>
+                        </div>
+                        <div className="rounded bg-white dark:bg-neutral-900 px-2 py-1 border border-neutral-200 dark:border-neutral-800">
+                          <div className="text-[9px] text-neutral-500">{isAr ? 'وحدة/س' : 'u/hr'}</div>
+                          <div className="text-xs font-bold font-mono-tabular">
+                            {liveSimResult.kpis.hourlyOutput.toFixed(1)}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveModule('layout');
+                          setViewportMode('2d');
+                        }}
+                        className="flex items-center gap-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white px-2 py-1 text-[10px] font-semibold"
+                      >
+                        <Layers className="w-3 h-3" />
+                        <span>{isAr ? 'عرض 2D' : '2D View'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveModule('layout');
+                          setViewportMode('3d');
+                        }}
+                        className="flex items-center gap-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-1 text-[10px] font-semibold"
+                      >
+                        <Box className="w-3 h-3" />
+                        <span>{isAr ? 'عرض 3D' : '3D View'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveModule('decisionLab')}
+                        className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-100 px-2 py-1 text-[10px] font-semibold"
+                      >
+                        <BarChart3 className="w-3 h-3 text-indigo-600" />
+                        <span>{isAr ? 'مختبر القرارات' : 'Decision Lab'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        {sending && (
+          <div className="flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+            <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+            <span>{isAr ? 'المستشار الذكي يحلل طلبك...' : 'AI Consultant is thinking...'}</span>
+          </div>
+        )}
+        <div ref={messagesEndRef} />
       </div>
-    </div>
+
+      {/* Quick Action Chips + Continuous Composer */}
+      <div className="shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 space-y-2">
+        <div className="flex gap-1.5 overflow-x-auto pb-1">
+          {QUICK_CHIPS.map((chip) => (
+            <button
+              key={chip.id}
+              type="button"
+              data-testid={`ai-chip-${chip.id}`}
+              disabled={sending}
+              onClick={() => void handleSendMessage(isAr ? chip.promptAr : chip.promptEn)}
+              className="shrink-0 rounded-full border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 px-2.5 py-1 text-[10px] font-medium text-neutral-700 dark:text-neutral-200 hover:border-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors cursor-pointer"
+            >
+              {isAr ? chip.labelAr : chip.labelEn}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-end gap-1.5">
+          <textarea
+            data-testid="ai-prompt-input"
+            rows={2}
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                void handleSendMessage();
+              }
+            }}
+            placeholder={
+              isAr
+                ? 'اوصف خط إنتاج لبنائه، أو اسأل عن أي تقرير أو رقم في البرنامج...'
+                : 'Describe a production line to build, or ask about any report or KPI...'
+            }
+            className="flex-1 resize-none rounded-lg border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 px-2.5 py-2 text-xs leading-relaxed text-neutral-900 dark:text-neutral-100 focus:border-indigo-500 focus:bg-white dark:focus:bg-neutral-900 focus:outline-none"
+          />
+          <button
+            type="button"
+            data-testid="ai-build-button"
+            disabled={sending || !inputText.trim()}
+            onClick={() => void handleSendMessage()}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white shadow-xs transition-colors cursor-pointer"
+            title={isAr ? 'إرسال' : 'Send'}
+          >
+            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+    </aside>
   );
 };
