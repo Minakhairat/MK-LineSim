@@ -1,12 +1,14 @@
 import {
   AppLanguage,
   FactoryEconomicsConfig,
+  FactoryZone,
   LayoutObject,
   ProjectData,
   ScenarioRecord,
   SimulationResult,
   ViewportMode,
   WorkspaceModuleId,
+  ZoneType,
 } from '../types/project';
 import { DecisionLabTabId } from '../store/useAppStore';
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
@@ -14,12 +16,20 @@ import { validateProject } from '../simulation/validator';
 import { runMonteCarloReplicationsAsync, MonteCarloReport } from './monteCarloEngine';
 import { runTocOptimizationStudyAsync, TocOptimizationReport } from './lineBalancingEngine';
 import { AiLineBlueprint, AiStationRole, compileBlueprintToProject } from './aiBlueprintCompiler';
-import { LineLayoutShape, reshapeLayoutInPlace } from './layoutReshaper';
+import {
+  LineLayoutShape,
+  SupermarketLayoutSpec,
+  reshapeLayoutInPlace,
+  rotateEntireLayoutInPlace,
+} from './layoutReshaper';
 import {
   EngineeringAuditReport,
   auditProjectAndSimulationIntegrity,
 } from './aiAuditEngine';
-import { computeStationSidePlacement } from './conveyorWorkerAssignment';
+import {
+  CardinalPlacementSide,
+  computeStationSidePlacement,
+} from './conveyorWorkerAssignment';
 import { exportExecutiveDecisionPdf } from '../utils/reportExporter';
 
 export type AiAppCommand =
@@ -45,8 +55,16 @@ export type AiAppCommand =
   | {
       type: 'reshape_layout';
       shape: LineLayoutShape;
+      orientationDeg?: 0 | 90 | 180 | 270;
+      legCounts?: [number, number, number];
       turnAfterStage?: number;
       aisleWidthM?: number;
+      supermarket?: SupermarketLayoutSpec;
+      finishedGoodsLocation?: 'center' | 'end' | 'left' | 'right';
+    }
+  | {
+      type: 'rotate_layout';
+      angleDeg: 90 | 180 | 270;
     }
   | {
       type: 'move_object';
@@ -59,6 +77,78 @@ export type AiAppCommand =
       length?: number;
       width?: number;
       height?: number;
+      name?: string;
+      color?: string;
+    }
+  | {
+      type: 'batch_transform_objects';
+      transforms: Array<{
+        objectMatch: string;
+        x?: number;
+        z?: number;
+        dx?: number;
+        dz?: number;
+        rotationDeg?: number;
+        length?: number;
+        width?: number;
+        height?: number;
+        name?: string;
+        color?: string;
+      }>;
+    }
+  | {
+      type: 'add_object';
+      name: string;
+      kind: LayoutObject['kind'];
+      category?: LayoutObject['category'];
+      x: number;
+      z: number;
+      length?: number;
+      width?: number;
+      height?: number;
+      rotationDeg?: number;
+      color?: string;
+      stageMatch?: string;
+      speedMps?: number;
+      capacity?: number;
+    }
+  | {
+      type: 'delete_object';
+      objectMatch: string;
+    }
+  | {
+      type: 'add_zone';
+      name: string;
+      zoneType?: ZoneType;
+      x: number;
+      z: number;
+      length: number;
+      width: number;
+      color?: string;
+    }
+  | {
+      type: 'update_zone';
+      zoneMatch: string;
+      name?: string;
+      x?: number;
+      z?: number;
+      length?: number;
+      width?: number;
+      color?: string;
+    }
+  | {
+      type: 'delete_zone';
+      zoneMatch: string;
+    }
+  | {
+      type: 'add_worker';
+      name?: string;
+      stageMatch: string;
+      side?: CardinalPlacementSide;
+    }
+  | {
+      type: 'remove_worker';
+      workerMatch: string;
     }
   | {
       type: 'add_stage';
@@ -202,7 +292,8 @@ function yieldFrame(ms = 60): Promise<void> {
 
 function findMatchingStageIndex(project: ProjectData, matchRaw: string): number {
   const q = (matchRaw || '').trim().toLowerCase();
-  if (!q || q === 'bottleneck' || q === 'الخنق' || q === 'نقطة الخنق') {
+  if (!q) return -1;
+  if (q === 'bottleneck' || q === 'الخنق' || q === 'نقطة الخنق') {
     const bnId = project.lastSimulationResult?.kpis.bottleneckStageId;
     if (bnId) {
       const idx = project.stages.findIndex((s) => s.id === bnId);
@@ -213,7 +304,6 @@ function findMatchingStageIndex(project: ProjectData, matchRaw: string): number 
       const idx = project.stages.findIndex((s) => s.id === bnStage.stageId);
       if (idx >= 0) return idx;
     }
-    // Fallback to slowest theoretical stage
     let maxIdx = 0;
     let maxCycle = -1;
     project.stages.forEach((s, i) => {
@@ -223,7 +313,7 @@ function findMatchingStageIndex(project: ProjectData, matchRaw: string): number 
         maxIdx = i;
       }
     });
-    return maxIdx;
+    return project.stages.length > 0 ? maxIdx : -1;
   }
 
   // Exact ID or OP code
@@ -232,16 +322,18 @@ function findMatchingStageIndex(project: ProjectData, matchRaw: string): number 
   );
   if (idx >= 0) return idx;
 
-  // 1-based numeric index (e.g. "9" or "stage 9" or "مرحلة 9")
-  const numMatch = q.match(/^\D*(\d{1,2})\D*$/);
+  // Substring name match (check BEFORE bare digits so "welder 5" matches Welder 5, not stage index 5!)
+  idx = project.stages.findIndex((s) => s.name.toLowerCase().includes(q));
+  if (idx >= 0) return idx;
+
+  // Pure 1-based stage index (e.g. "9", "stage 9", "مرحلة 9")
+  const numMatch = q.match(/^(?:stage|op|مرحلة|مرحل[ةه]|محطة)?\s*#?(\d{1,2})$/i);
   if (numMatch) {
     const oneBased = Number(numMatch[1]);
     if (oneBased >= 1 && oneBased <= project.stages.length) return oneBased - 1;
   }
 
-  // Substring name match
-  idx = project.stages.findIndex((s) => s.name.toLowerCase().includes(q));
-  return idx >= 0 ? idx : 0;
+  return -1;
 }
 
 /**
@@ -734,6 +826,7 @@ export async function executeAiCommands(
       } else if (cmd.type === 'reshape_layout') {
         const shapeNamesAr: Record<LineLayoutShape, string> = {
           u_shape: 'حرف U (خلية إنتاج رشيقة U-Cell)',
+          u_shape_90: 'حرف U ملفوف 90° (جناح شمال ← وسط ← جناح يمين)',
           l_shape: 'حرف L (بزاوية 90°)',
           s_shape: 'حرف S (متعرج 3 صفوف)',
           straight: 'خط مستقيم',
@@ -741,6 +834,7 @@ export async function executeAiCommands(
         };
         const shapeNamesEn: Record<LineLayoutShape, string> = {
           u_shape: 'U-Shape (Lean U-Cell)',
+          u_shape_90: '90°-Rotated 3-Wing U-Cell (Left → Middle → Right)',
           l_shape: 'L-Shape (90° Turn)',
           s_shape: 'S-Shape (Serpentine)',
           straight: 'Straight Line',
@@ -759,14 +853,19 @@ export async function executeAiCommands(
           conveyorsUpdated: 0,
           workersRepositioned: 0,
           racksRepositioned: 0,
+          supermarketRacksCreated: 0,
           factoryLengthM: 0,
           factoryWidthM: 0,
         };
         bridge.commitProjectEdit((draft) => {
           outcome = reshapeLayoutInPlace(draft, {
             shape,
+            orientationDeg: cmd.orientationDeg,
+            legCounts: cmd.legCounts,
             turnAfterStage: cmd.turnAfterStage,
             aisleWidthM: cmd.aisleWidthM,
+            supermarket: cmd.supermarket,
+            finishedGoodsLocation: cmd.finishedGoodsLocation,
           });
         });
         bridge.setActiveModule('layout');
@@ -777,8 +876,28 @@ export async function executeAiCommands(
         const warnCnt = postIssues.filter((x) => x.severity === 'warning').length;
         updateLog(entry, {
           status: 'done',
-          detailAr: `تم نقل ${outcome.stagesRepositioned} مرحلة و${outcome.conveyorsUpdated} سير و${outcome.workersRepositioned} عامل · صالة ${outcome.factoryLengthM}×${outcome.factoryWidthM}م · ${errCnt} أخطاء / ${warnCnt} تنبيهات`,
-          detailEn: `Moved ${outcome.stagesRepositioned} stages, ${outcome.conveyorsUpdated} conveyors, ${outcome.workersRepositioned} workers · Hall ${outcome.factoryLengthM}×${outcome.factoryWidthM}m · ${errCnt} err / ${warnCnt} warn`,
+          detailAr: `نقل ${outcome.stagesRepositioned} مرحلة و${outcome.conveyorsUpdated} سير و${outcome.workersRepositioned} عامل${outcome.supermarketRacksCreated > 0 ? ` · سوبرماركت ${outcome.supermarketRacksCreated} رف مُعرّف` : ''}${cmd.finishedGoodsLocation === 'center' ? ' · المنتج التام بالمنتصف' : ''} · صالة ${outcome.factoryLengthM}×${outcome.factoryWidthM}م · ${errCnt} أخطاء / ${warnCnt} تنبيهات`,
+          detailEn: `Moved ${outcome.stagesRepositioned} stages, ${outcome.conveyorsUpdated} conveyors, ${outcome.workersRepositioned} workers${outcome.supermarketRacksCreated > 0 ? ` · ${outcome.supermarketRacksCreated} Supermarket racks` : ''}${cmd.finishedGoodsLocation === 'center' ? ' · Center FG' : ''} · Hall ${outcome.factoryLengthM}×${outcome.factoryWidthM}m · ${errCnt} err / ${warnCnt} warn`,
+        });
+      } else if (cmd.type === 'rotate_layout') {
+        const angle = (cmd.angleDeg === 180 || cmd.angleDeg === 270 ? cmd.angleDeg : 90) as 90 | 180 | 270;
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `لف تخطيط المصنع بالكامل ${angle}°`,
+          labelEn: `Rotate entire factory layout ${angle}°`,
+        });
+        let rotOut = { objectsRotated: 0, workersRotated: 0, factoryLengthM: 0, factoryWidthM: 0 };
+        bridge.commitProjectEdit((draft) => {
+          rotOut = rotateEntireLayoutInPlace(draft, angle);
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(80);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم لف ${rotOut.objectsRotated} عنصر و${rotOut.workersRotated} عامل · صالة ${rotOut.factoryLengthM}×${rotOut.factoryWidthM}م`,
+          detailEn: `Rotated ${rotOut.objectsRotated} objects & ${rotOut.workersRotated} workers · Hall ${rotOut.factoryLengthM}×${rotOut.factoryWidthM}m`,
         });
       } else if (cmd.type === 'move_object') {
         const entry = pushLog({
@@ -786,7 +905,7 @@ export async function executeAiCommands(
           type: cmd.type,
           status: 'running',
           labelAr: `تحريك/تعديل العنصر "${cmd.objectMatch}"`,
-          labelEn: `Move/resize "${cmd.objectMatch}"`,
+          labelEn: `Move/edit "${cmd.objectMatch}"`,
         });
         let matchedName = '';
         bridge.commitProjectEdit((draft) => {
@@ -796,8 +915,8 @@ export async function executeAiCommands(
           );
           if (!obj) {
             const stIdx = findMatchingStageIndex(draft, cmd.objectMatch);
-            const st = draft.stages[stIdx];
-            if (st) {
+            if (stIdx >= 0) {
+              const st = draft.stages[stIdx];
               obj = draft.layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
             }
           }
@@ -811,7 +930,11 @@ export async function executeAiCommands(
           if (cmd.length && cmd.length > 0.2) obj.geometry.dimensions.length = Number(cmd.length);
           if (cmd.width && cmd.width > 0.2) obj.geometry.dimensions.width = Number(cmd.width);
           if (cmd.height && cmd.height > 0.2) obj.geometry.dimensions.height = Number(cmd.height);
-          // Re-seat workers assigned to this object
+          if (cmd.name) obj.name = cmd.name;
+          if (cmd.color) obj.rendering.color = cmd.color;
+          // Auto-expand hall if object moved near edge
+          draft.factory.lengthM = Math.max(draft.factory.lengthM, Math.ceil(obj.geometry.position.x + obj.geometry.dimensions.length + 2));
+          draft.factory.widthM = Math.max(draft.factory.widthM, Math.ceil(obj.geometry.position.z + obj.geometry.dimensions.width + 2));
           const assignedWorkers = draft.workers.filter((w) => w.assignedStationId === obj!.id);
           assignedWorkers.forEach((w, wi) => {
             const pl = computeStationSidePlacement(
@@ -830,8 +953,326 @@ export async function executeAiCommands(
         await yieldFrame(70);
         updateLog(entry, {
           status: 'done',
-          detailAr: `تم تحديث موضع/أبعاد "${matchedName}"`,
-          detailEn: `Updated "${matchedName}" transform`,
+          detailAr: `تم تحديث "${matchedName}"`,
+          detailEn: `Updated "${matchedName}"`,
+        });
+      } else if (cmd.type === 'batch_transform_objects') {
+        const list = Array.isArray(cmd.transforms) ? cmd.transforms : [];
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `تعديل وتحريك ${list.length} عنصر دفعة واحدة في المخطط`,
+          labelEn: `Batch-transform ${list.length} layout objects`,
+        });
+        let movedCount = 0;
+        bridge.commitProjectEdit((draft) => {
+          for (const tr of list) {
+            const q = (tr.objectMatch || '').trim().toLowerCase();
+            if (!q) continue;
+            let obj = draft.layoutObjects.find(
+              (o) => o.id.toLowerCase() === q || o.name.toLowerCase().includes(q)
+            );
+            if (!obj) {
+              const stIdx = findMatchingStageIndex(draft, tr.objectMatch);
+              if (stIdx >= 0) {
+                const st = draft.stages[stIdx];
+                obj = draft.layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
+              }
+            }
+            if (!obj) continue;
+            if (tr.x !== undefined) obj.geometry.position.x = Number(tr.x);
+            if (tr.z !== undefined) obj.geometry.position.z = Number(tr.z);
+            if (tr.dx !== undefined) obj.geometry.position.x = Number((obj.geometry.position.x + tr.dx).toFixed(2));
+            if (tr.dz !== undefined) obj.geometry.position.z = Number((obj.geometry.position.z + tr.dz).toFixed(2));
+            if (tr.rotationDeg !== undefined) obj.geometry.rotationDeg = Number(tr.rotationDeg);
+            if (tr.length && tr.length > 0.2) obj.geometry.dimensions.length = Number(tr.length);
+            if (tr.width && tr.width > 0.2) obj.geometry.dimensions.width = Number(tr.width);
+            if (tr.height && tr.height > 0.2) obj.geometry.dimensions.height = Number(tr.height);
+            if (tr.name) obj.name = tr.name;
+            if (tr.color) obj.rendering.color = tr.color;
+            draft.factory.lengthM = Math.max(draft.factory.lengthM, Math.ceil(obj.geometry.position.x + obj.geometry.dimensions.length + 2));
+            draft.factory.widthM = Math.max(draft.factory.widthM, Math.ceil(obj.geometry.position.z + obj.geometry.dimensions.width + 2));
+            const assignedWorkers = draft.workers.filter((w) => w.assignedStationId === obj!.id);
+            assignedWorkers.forEach((w, wi) => {
+              const pl = computeStationSidePlacement(
+                obj!,
+                w.placementSide === 'custom' ? 'south' : w.placementSide || 'south',
+                { lengthM: draft.factory.lengthM, widthM: draft.factory.widthM },
+                wi,
+                assignedWorkers.length
+              );
+              w.position = pl.position;
+              w.rotation = pl.rotationDeg;
+              w.rotationDeg = pl.rotationDeg;
+            });
+            movedCount++;
+          }
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(70);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم تعديل ${movedCount} عنصر بنجاح`,
+          detailEn: `Transformed ${movedCount} object(s)`,
+        });
+      } else if (cmd.type === 'add_object') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إضافة عنصر جديد "${cmd.name}" (${cmd.kind})`,
+          labelEn: `Add new ${cmd.kind} "${cmd.name}"`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const ts = Date.now();
+          const stIdx = cmd.stageMatch ? findMatchingStageIndex(draft, cmd.stageMatch) : -1;
+          const linkedStageId = stIdx >= 0 ? draft.stages[stIdx].id : undefined;
+          const newObj: LayoutObject = {
+            id: `obj_ai_${cmd.kind}_${ts}_${i}`,
+            name: cmd.name,
+            kind: cmd.kind || 'storage',
+            category:
+              cmd.category ||
+              (cmd.kind === 'storage'
+                ? 'storage_rack'
+                : cmd.kind === 'conveyor'
+                ? 'conveyor_belt'
+                : cmd.kind === 'vehicle'
+                ? 'agv_cart'
+                : 'workstation'),
+            templateId:
+              cmd.kind === 'storage'
+                ? 'tpl_storage_rack'
+                : cmd.kind === 'conveyor'
+                ? 'tpl_conveyor_belt'
+                : cmd.kind === 'vehicle'
+                ? 'tpl_agv_cart'
+                : 'tpl_workstation',
+            productionLineId: 'line_ai_main',
+            stageId: linkedStageId,
+            connectedToIds: [],
+            geometry: {
+              position: { x: Number(cmd.x) || 4, y: 0, z: Number(cmd.z) || 4 },
+              dimensions: {
+                length: Math.max(0.4, Number(cmd.length) || (cmd.kind === 'storage' ? 1.6 : 2.0)),
+                width: Math.max(0.4, Number(cmd.width) || (cmd.kind === 'storage' ? 1.0 : 1.2)),
+                height: Math.max(0.4, Number(cmd.height) || (cmd.kind === 'storage' ? 1.8 : 1.2)),
+              },
+              rotationDeg: Number(cmd.rotationDeg) || 0,
+              clearanceM: 0.35,
+            },
+            operations: {
+              processingTimeSec: 0,
+              setupTimeSec: 0,
+              loadingTimeSec: 0,
+              unloadingTimeSec: 0,
+              capacity: Math.max(1, Math.round(Number(cmd.capacity) || (cmd.kind === 'storage' ? 50 : 1))),
+              speedMps: cmd.kind === 'conveyor' ? Math.max(0.05, Number(cmd.speedMps) || 0.25) : undefined,
+              availability: 1,
+              mtbfSec: 0,
+              mttrSec: 0,
+              requiredOperators: 0,
+            },
+            rendering: {
+              color: cmd.color || (cmd.kind === 'storage' ? '#059669' : '#3B82F6'),
+              visible: true,
+              locked: false,
+              layer: cmd.kind === 'conveyor' ? 'conveyors' : cmd.kind === 'storage' ? 'storage' : 'equipment',
+            },
+          };
+          draft.layoutObjects.push(newObj);
+          draft.factory.lengthM = Math.max(draft.factory.lengthM, Math.ceil(newObj.geometry.position.x + newObj.geometry.dimensions.length + 2));
+          draft.factory.widthM = Math.max(draft.factory.widthM, Math.ceil(newObj.geometry.position.z + newObj.geometry.dimensions.width + 2));
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(60);
+        updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'delete_object') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `حذف العنصر "${cmd.objectMatch}"`,
+          labelEn: `Delete object "${cmd.objectMatch}"`,
+        });
+        let deletedNames: string[] = [];
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.objectMatch || '').trim().toLowerCase();
+          if (!q) throw new Error('Empty objectMatch.');
+          const matches = draft.layoutObjects.filter(
+            (o) => o.id.toLowerCase() === q || o.name.toLowerCase().includes(q)
+          );
+          if (matches.length === 0) throw new Error(`No object matching "${cmd.objectMatch}".`);
+          const ids = new Set(matches.map((m) => m.id));
+          deletedNames = matches.map((m) => m.name);
+          draft.layoutObjects = draft.layoutObjects.filter((o) => !ids.has(o.id));
+          for (const o of draft.layoutObjects) {
+            o.connectedToIds = (o.connectedToIds || []).filter((cid) => !ids.has(cid));
+          }
+          for (const st of draft.stages) {
+            st.assignedObjectIds = st.assignedObjectIds.filter((oid) => !ids.has(oid));
+            if (st.conveyorObjectId && ids.has(st.conveyorObjectId)) st.conveyorObjectId = undefined;
+          }
+        });
+        await yieldFrame(60);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم حذف: ${deletedNames.join('، ')}`,
+          detailEn: `Deleted: ${deletedNames.join(', ')}`,
+        });
+      } else if (cmd.type === 'add_zone') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إنشاء منطقة "${cmd.name}" في المصنع`,
+          labelEn: `Create factory zone "${cmd.name}"`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const z: FactoryZone = {
+            id: `zone_ai_${Date.now()}_${i}`,
+            name: cmd.name,
+            type: cmd.zoneType || 'raw_storage',
+            position: { x: Number(cmd.x) || 6, y: 0, z: Number(cmd.z) || 6 },
+            dimensions: {
+              length: Math.max(1.5, Number(cmd.length) || 5),
+              width: Math.max(1.5, Number(cmd.width) || 4),
+            },
+            rotationDeg: 0,
+            color: cmd.color || '#10B981',
+            locked: false,
+            visible: true,
+          };
+          draft.factory.zones.push(z);
+          draft.factory.lengthM = Math.max(draft.factory.lengthM, Math.ceil(z.position.x + z.dimensions.length / 2 + 2));
+          draft.factory.widthM = Math.max(draft.factory.widthM, Math.ceil(z.position.z + z.dimensions.width / 2 + 2));
+        });
+        bridge.setActiveModule('layout');
+        await yieldFrame(60);
+        updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'update_zone') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `تعديل المنطقة "${cmd.zoneMatch}"`,
+          labelEn: `Update zone "${cmd.zoneMatch}"`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.zoneMatch || '').trim().toLowerCase();
+          const z = draft.factory.zones.find(
+            (x) => x.id.toLowerCase() === q || x.name.toLowerCase().includes(q)
+          );
+          if (!z) throw new Error(`Zone "${cmd.zoneMatch}" not found.`);
+          if (cmd.name) z.name = cmd.name;
+          if (cmd.x !== undefined) z.position.x = Number(cmd.x);
+          if (cmd.z !== undefined) z.position.z = Number(cmd.z);
+          if (cmd.length && cmd.length >= 1) z.dimensions.length = Number(cmd.length);
+          if (cmd.width && cmd.width >= 1) z.dimensions.width = Number(cmd.width);
+          if (cmd.color) z.color = cmd.color;
+        });
+        await yieldFrame(50);
+        updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'delete_zone') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `حذف المنطقة "${cmd.zoneMatch}"`,
+          labelEn: `Delete zone "${cmd.zoneMatch}"`,
+        });
+        let removedZones: string[] = [];
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.zoneMatch || '').trim().toLowerCase();
+          const matched = draft.factory.zones.filter(
+            (z) => z.id.toLowerCase() === q || z.name.toLowerCase().includes(q) || z.type.toLowerCase().includes(q)
+          );
+          if (matched.length === 0) throw new Error(`No zone matching "${cmd.zoneMatch}".`);
+          removedZones = matched.map((z) => z.name);
+          const ids = new Set(matched.map((z) => z.id));
+          draft.factory.zones = draft.factory.zones.filter((z) => !ids.has(z.id));
+        });
+        await yieldFrame(50);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `تم حذف المنطقة: ${removedZones.join('، ')}`,
+          detailEn: `Removed zone: ${removedZones.join(', ')}`,
+        });
+      } else if (cmd.type === 'add_worker') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إضافة عامل جديد للمرحلة "${cmd.stageMatch}"`,
+          labelEn: `Add worker to stage "${cmd.stageMatch}"`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const stIdx = findMatchingStageIndex(draft, cmd.stageMatch);
+          if (stIdx < 0) throw new Error(`Stage "${cmd.stageMatch}" not found.`);
+          const st = draft.stages[stIdx];
+          const obj = draft.layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
+          const nIdx = draft.workers.length + 1;
+          const pl = obj
+            ? computeStationSidePlacement(obj, cmd.side || 'south', {
+                lengthM: draft.factory.lengthM,
+                widthM: draft.factory.widthM,
+              })
+            : { position: { x: 4, y: 0, z: 4 }, rotationDeg: 0, side: 'south' as const };
+          const tpl = draft.workers[0];
+          draft.workers.push({
+            ...(tpl
+              ? structuredClone(tpl)
+              : {
+                  skillCategory: 'Assembly',
+                  skillLevel: 4,
+                  efficiencyFactor: 1.0,
+                  walkingSpeedMps: 1.25,
+                  shiftId: draft.simulationConfig.shifts[0]?.id || 'shift_day',
+                  color: '#1D4ED8',
+                }),
+            id: `wrk_ai_${Date.now()}_${nIdx}`,
+            label: `W-${String(nIdx).padStart(2, '0')}`,
+            name: cmd.name || `Op ${st.name}`,
+            position: pl.position,
+            rotation: pl.rotationDeg,
+            rotationDeg: pl.rotationDeg,
+            placementSide: pl.side,
+            assignedStageIds: [st.id],
+            assignedStationId: obj?.id,
+            assignedTo: obj?.id,
+          });
+        });
+        await yieldFrame(50);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `إجمالي العمال الآن: ${bridge.getProject().workers.length}`,
+          detailEn: `Total workers now: ${bridge.getProject().workers.length}`,
+        });
+      } else if (cmd.type === 'remove_worker') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `إزالة العامل "${cmd.workerMatch}"`,
+          labelEn: `Remove worker "${cmd.workerMatch}"`,
+        });
+        bridge.commitProjectEdit((draft) => {
+          const q = (cmd.workerMatch || '').trim().toLowerCase();
+          const idx = draft.workers.findIndex(
+            (w) =>
+              w.id.toLowerCase() === q ||
+              w.label.toLowerCase() === q ||
+              w.name.toLowerCase().includes(q)
+          );
+          if (idx < 0) throw new Error(`Worker "${cmd.workerMatch}" not found.`);
+          draft.workers.splice(idx, 1);
+        });
+        await yieldFrame(50);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `إجمالي العمال المتبقي: ${bridge.getProject().workers.length}`,
+          detailEn: `Remaining workers: ${bridge.getProject().workers.length}`,
         });
       } else if (cmd.type === 'add_stage') {
         const entry = pushLog({
@@ -977,33 +1418,101 @@ export async function executeAiCommands(
           id: logId,
           type: cmd.type,
           status: 'running',
-          labelAr: `حذف المرحلة "${cmd.stageMatch}" وإعادة توصيل الخط`,
-          labelEn: `Remove stage "${cmd.stageMatch}" & reconnect flow`,
+          labelAr: `حذف "${cmd.stageMatch}" وتنظيف التوصيلات`,
+          labelEn: `Remove "${cmd.stageMatch}" & clean references`,
         });
-        let removedName = '';
+        let removedLabelAr = '';
+        let removedLabelEn = '';
         bridge.commitProjectEdit((draft) => {
-          if (draft.stages.length <= 1) throw new Error('Cannot remove the only remaining stage.');
+          const q = (cmd.stageMatch || '').trim().toLowerCase();
           const idx = findMatchingStageIndex(draft, cmd.stageMatch);
-          const target = draft.stages[idx];
-          if (!target) throw new Error(`Stage "${cmd.stageMatch}" not found.`);
-          removedName = target.name;
-          const prevSt = idx > 0 ? draft.stages[idx - 1] : undefined;
-          const nextSt = idx < draft.stages.length - 1 ? draft.stages[idx + 1] : undefined;
-          if (prevSt) prevSt.successorIds = nextSt ? [nextSt.id] : [];
-          if (nextSt) nextSt.predecessorIds = prevSt ? [prevSt.id] : [];
-          draft.stages.splice(idx, 1);
-          const objSet = new Set(target.assignedObjectIds);
-          draft.layoutObjects = draft.layoutObjects.filter((o) => !objSet.has(o.id));
-          draft.workers = draft.workers.filter((w) => !w.assignedStageIds.includes(target.id));
-          for (const p of draft.products) {
-            p.routeStageIds = p.routeStageIds.filter((sid) => sid !== target.id);
+
+          if (idx >= 0) {
+            if (draft.stages.length <= 1) throw new Error('Cannot remove the only remaining stage.');
+            const target = draft.stages[idx];
+            const prevSt = idx > 0 ? draft.stages[idx - 1] : undefined;
+            const nextSt = idx < draft.stages.length - 1 ? draft.stages[idx + 1] : undefined;
+            if (prevSt) prevSt.successorIds = nextSt ? [nextSt.id] : [];
+            if (nextSt) nextSt.predecessorIds = prevSt ? [prevSt.id] : [];
+            draft.stages.splice(idx, 1);
+
+            const objSet = new Set(target.assignedObjectIds);
+            // Also remove any dedicated racks or orphaned conveyor tied exclusively to removed stage
+            for (const o of draft.layoutObjects) {
+              if (o.kind === 'storage' && o.stageId === target.id) objSet.add(o.id);
+            }
+            draft.layoutObjects = draft.layoutObjects.filter((o) => !objSet.has(o.id));
+            // Reconnect upstream object -> downstream object cleanly
+            const prevObjId = prevSt?.assignedObjectIds[0];
+            const nextObjId = nextSt?.assignedObjectIds[0];
+            for (const o of draft.layoutObjects) {
+              const hadDeleted = (o.connectedToIds || []).some((cid) => objSet.has(cid));
+              o.connectedToIds = (o.connectedToIds || []).filter((cid) => !objSet.has(cid));
+              if (hadDeleted && nextObjId && o.id !== nextObjId && !o.connectedToIds.includes(nextObjId)) {
+                o.connectedToIds.push(nextObjId);
+              }
+            }
+            if (prevObjId && nextObjId) {
+              const prevObj = draft.layoutObjects.find((o) => o.id === prevObjId);
+              if (prevObj && (prevObj.connectedToIds || []).length === 0) {
+                prevObj.connectedToIds = [nextObjId];
+              }
+            }
+
+            draft.workers = draft.workers.filter((w) => !w.assignedStageIds.includes(target.id));
+            for (const p of draft.products) {
+              p.routeStageIds = p.routeStageIds.filter((sid) => sid !== target.id);
+              if (p.entryStageIds) {
+                p.entryStageIds = p.entryStageIds.filter((sid) => sid !== target.id);
+                if (p.entryStageIds.length === 0 && draft.stages[0]) {
+                  p.entryStageIds = [draft.stages[0].id];
+                }
+              }
+            }
+            if (draft.simulationConfig.changeoverMatrix) {
+              draft.simulationConfig.changeoverMatrix = draft.simulationConfig.changeoverMatrix.filter(
+                (co) => co.stageId !== target.id
+              );
+            }
+            removedLabelAr = `تم حذف المرحلة "${target.name}" — المتبقي ${draft.stages.length} مرحلة`;
+            removedLabelEn = `Removed stage "${target.name}" — ${draft.stages.length} stages remain`;
+            return;
           }
+
+          // No stage matched -> check if user asked to remove a Zone (e.g. "Paint" / "دهان" zone!) or non-stage Object!
+          const paintAlias = /paint|دهان|طلاء/i.test(q);
+          const matchedZones = draft.factory.zones.filter((z) => {
+            const zn = `${z.name} ${z.type}`.toLowerCase();
+            return zn.includes(q) || (paintAlias && /paint|دهان|طلاء|dispatch|staging/i.test(zn));
+          });
+          const matchedObjs = draft.layoutObjects.filter((o) => {
+            const on = `${o.name} ${o.category}`.toLowerCase();
+            return (
+              !draft.stages.some((s) => s.assignedObjectIds.includes(o.id)) &&
+              (on.includes(q) || (paintAlias && /paint|دهان|طلاء/i.test(on)))
+            );
+          });
+
+          if (matchedZones.length > 0 || matchedObjs.length > 0) {
+            const zIds = new Set(matchedZones.map((z) => z.id));
+            const oIds = new Set(matchedObjs.map((o) => o.id));
+            draft.factory.zones = draft.factory.zones.filter((z) => !zIds.has(z.id));
+            draft.layoutObjects = draft.layoutObjects.filter((o) => !oIds.has(o.id));
+            const names = [...matchedZones.map((z) => z.name), ...matchedObjs.map((o) => o.name)].join('، ');
+            removedLabelAr = `تم حذف المنطقة/العنصر: ${names} (بدون المساس بأي مرحلة إنتاج)`;
+            removedLabelEn = `Removed zone/object: ${names} (all production stages untouched)`;
+            return;
+          }
+
+          throw new Error(
+            `No stage, zone, or object matched "${cmd.stageMatch}" — nothing was deleted.`
+          );
         });
         await yieldFrame(60);
         updateLog(entry, {
           status: 'done',
-          detailAr: `تم حذف "${removedName}" — المتبقي ${bridge.getProject().stages.length} مرحلة`,
-          detailEn: `Removed "${removedName}" — ${bridge.getProject().stages.length} stages remain`,
+          detailAr: removedLabelAr,
+          detailEn: removedLabelEn,
         });
       } else if (cmd.type === 'update_factory_hall') {
         const entry = pushLog({

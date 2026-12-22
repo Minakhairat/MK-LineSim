@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildExecutiveConsultingVerdict,
+  buildLiveProjectTelemetryContext,
   chatWithIndustrialConsultant,
   generateFactoryFromPrompt,
   parsePromptOfflineToBlueprint,
@@ -363,6 +364,124 @@ test('Engineering Self-Audit Engine passes clean models and immediately alerts o
   assert.ok(codes.has('EXCEEDS_THEORETICAL_CAPACITY'), 'Must flag throughput exceeding theoretical ceiling');
   assert.ok(codes.has('MASS_CONSERVATION_MISMATCH'), 'Must flag mass conservation mismatch');
 });
+
+test('AI executes exact 90°-rotated 2-4-2 U-cell + Left Supermarket (excluding Welder 5 & 7) + Center Finished Goods + safe Paint zone removal with 0 errors and exposes full CAD coordinates', async () => {
+  const mw = await generateFactoryFromPrompt({
+    prompt:
+      'عندي خط لحام لكابينة ميكروويف 28 لتر، 1 تناية صاج، 7 ماكينات لحام بينهم سير أوتوماتيك 3 متر، مرحلة فينش وصنفرة، عربيات 40 كابينة، وردية 12 ساعة، 1000 كابينة، دورة 39.5 ثانية، هالك 0.5%، تغيير موديل ساعة.',
+    mode: 'offline_smart',
+  });
+  let liveProject: ProjectData = mw.project;
+  // Add a Paint Staging Zone to verify safe zone deletion without touching Sheet Bending!
+  liveProject.factory.zones.push({
+    id: 'zone_paint_test',
+    name: 'Paint Dispatch Zone (قسم الدهان)',
+    type: 'dispatch',
+    position: { x: 40, y: 0, z: 8 },
+    dimensions: { length: 4, width: 4 },
+    rotationDeg: 0,
+    color: '#F59E0B',
+    locked: false,
+    visible: true,
+  });
+
+  // Verify full live CAD telemetry includes exact coordinates of zones, stages, and objects
+  const telemetry = JSON.parse(buildLiveProjectTelemetryContext(liveProject, validateProject(liveProject)));
+  assert.ok(Array.isArray(telemetry.objects) && telemetry.objects.length >= 20);
+  assert.ok(typeof telemetry.objects[0].x === 'number' && typeof telemetry.objects[0].z === 'number');
+  assert.ok(Array.isArray(telemetry.zones) && telemetry.zones.some((z: { id: string }) => z.id === 'zone_paint_test'));
+
+  const exactPrompt =
+    'لف الخط بالكامل 90 درجة ، بحيث يكون 2 ماكينات في الجناح اليمين و 2 ماكينات في الجناح الشمال و 4 ماكينات في الضلع اللي في النص ، و شيل جزء الدهان دة . و بداية الخط من الناحية الشمال و اخرها الناحية اليمين. و الخطة بتكون في بداية الخط الناحية الشمال و المنتج التام بيكون في النص. و عاوز الخطة تكون منظمة في سوبرماركت و متعرف كل جزء خاص بانهي ماكينة ، كل الماكينات ليهم اجزاء صاج ماعدا ماكينة 5 و ماكينة 7';
+
+  const turn = await chatWithIndustrialConsultant({
+    userMessage: exactPrompt,
+    history: [],
+    project: liveProject,
+    validationIssues: validateProject(liveProject),
+    mode: 'offline_smart',
+    isAr: true,
+  });
+
+  assert.ok(turn.actions && turn.actions.length >= 3);
+  const mockBridge: AiExecutorBridge = {
+    getProject: () => liveProject,
+    getLanguage: () => 'ar',
+    setActiveModule: () => {},
+    setViewportMode: () => {},
+    setDecisionLabTab: () => {},
+    setLatestMonteCarloReport: () => {},
+    setLatestTocReport: () => {},
+    setGuidedModeOpen: () => {},
+    setLanguage: () => {},
+    commitProjectEdit: (updater) => {
+      const next = structuredClone(liveProject);
+      updater(next);
+      liveProject = next;
+    },
+    importProjectJson: async (raw) => {
+      liveProject = JSON.parse(raw) as ProjectData;
+      return true;
+    },
+    runFullShiftSimulation: async () => {
+      const sim = new DiscreteEventSimulationEngine(liveProject).runToCompletion();
+      liveProject = { ...liveProject, lastSimulationResult: sim };
+      return sim;
+    },
+    addScenario: () => {},
+  };
+
+  const exec = await executeAiCommands(turn.actions, mockBridge);
+  assert.equal(exec.logs.filter((l) => l.status === 'error').length, 0, `Errors: ${JSON.stringify(exec.logs)}`);
+
+  // 1. Paint zone was removed, and Sheet Bending + all 10 production stages stayed 100% intact!
+  assert.equal(liveProject.factory.zones.some((z) => z.id === 'zone_paint_test'), false, 'Paint zone must be removed');
+  assert.equal(liveProject.stages.length, 10, 'Sheet Bending must NEVER be accidentally deleted when deleting Paint');
+  assert.ok(/Bending|تناية/i.test(liveProject.stages[0].name));
+
+  // 2. Verify 90°-rotated 3-wing geometry: Left Wing (90°), Middle Span (0°), Right Wing (270°)
+  const obj0 = liveProject.layoutObjects.find((o) => o.id === liveProject.stages[0].assignedObjectIds[0])!;
+  const obj2 = liveProject.layoutObjects.find((o) => o.id === liveProject.stages[2].assignedObjectIds[0])!;
+  const obj6 = liveProject.layoutObjects.find((o) => o.id === liveProject.stages[6].assignedObjectIds[0])!;
+  assert.equal(obj0.geometry.rotationDeg, 90, 'Left Wing must flow vertically down (90°)');
+  assert.equal(obj2.geometry.rotationDeg, 0, 'Middle Span must flow Left -> Right (0°)');
+  assert.equal(obj6.geometry.rotationDeg, 270, 'Right Wing must flow vertically up (270°)');
+  assert.ok(obj6.geometry.position.x > obj0.geometry.position.x + 12, 'Right Wing sits well to the right of Left Wing');
+
+  // 3. Organized Left Supermarket with labeled racks excluding Welder 5 & Welder 7
+  const smRacks = liveProject.layoutObjects.filter((o) => o.kind === 'storage');
+  assert.equal(smRacks.length, 6, `Expected 6 labeled supermarket racks (Press + Welders 1,2,3,4,6), got ${smRacks.length}: ${smRacks.map((r) => r.name).join(', ')}`);
+  assert.equal(smRacks.some((r) => /Welder 5|لحام 5/i.test(r.name)), false, 'Welder 5 must be excluded from Supermarket');
+  assert.equal(smRacks.some((r) => /Welder 7|لحام 7/i.test(r.name)), false, 'Welder 7 must be excluded from Supermarket');
+  assert.ok(smRacks.every((r) => r.geometry.position.x < obj0.geometry.position.x - 1.5), 'Supermarket must be on the Left side');
+
+  // 4. Finished Goods Zone & Transfer Carts sit in the CENTER courtyard
+  const fgZone = liveProject.factory.zones.find((z) => z.id === 'zone_ai_fg_center');
+  assert.ok(fgZone, 'Center Finished Goods zone must exist');
+  assert.ok(fgZone.position.x > obj0.geometry.position.x && fgZone.position.x < obj6.geometry.position.x, 'FG zone must be in horizontal center');
+
+  // 5. ZERO validation errors, ZERO overlap warnings, and real simulation output >= 780!
+  const valIssues = validateProject(liveProject);
+  assert.equal(valIssues.filter((i) => i.severity === 'error').length, 0, `Errors: ${JSON.stringify(valIssues)}`);
+  assert.equal(valIssues.filter((i) => i.severity === 'warning').length, 0, `Warnings: ${JSON.stringify(valIssues)}`);
+  assert.ok((liveProject.lastSimulationResult?.kpis.goodUnits ?? 0) >= 780);
+  assert.equal(exec.auditReport.criticalCount, 0);
+
+  // 6. Test low-level CAD CRUD commands (add_zone, add_object, batch_transform_objects, delete_object, delete_zone)
+  const crudExec = await executeAiCommands(
+    [
+      { type: 'add_zone', name: 'QC Corner', zoneType: 'safety', x: 10, z: 5, length: 4, width: 3 },
+      { type: 'add_object', name: 'Tool Cabinet #1', kind: 'storage', x: 10, z: 5, length: 1.2, width: 0.8 },
+      { type: 'batch_transform_objects', transforms: [{ objectMatch: 'Tool Cabinet #1', dx: 1.5, rotationDeg: 90 }] },
+      { type: 'delete_object', objectMatch: 'Tool Cabinet #1' },
+      { type: 'delete_zone', zoneMatch: 'QC Corner' },
+    ],
+    mockBridge
+  );
+  assert.equal(crudExec.logs.filter((l) => l.status === 'error').length, 0, `CRUD errors: ${JSON.stringify(crudExec.logs)}`);
+  assert.equal(liveProject.factory.zones.some((z) => z.name === 'QC Corner'), false);
+});
+
 
 
 
