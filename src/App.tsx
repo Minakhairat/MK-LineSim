@@ -85,6 +85,7 @@ export default function App() {
   const cameraPreset = useAppStore((s) => s.cameraPreset);
   const visualVariant = useAppStore((s) => s.visualVariant);
   const isFullscreen = useAppStore((s) => s.isFullscreen);
+  const walkMode3D = useAppStore((s) => s.walkMode3D);
   const selection = useAppStore((s) => s.selection);
   const theme = useAppStore((s) => s.theme);
   const language = useAppStore((s) => s.language);
@@ -103,6 +104,21 @@ export default function App() {
   const setVisualVariant = useAppStore((s) => s.setVisualVariant);
   const toggleFullscreen = useAppStore((s) => s.toggleFullscreen);
   const setFullscreen = useAppStore((s) => s.setFullscreen);
+  const handleToggleFullscreen = React.useCallback(() => {
+    const next = !useAppStore.getState().isFullscreen;
+    toggleFullscreen();
+    try {
+      if (next) {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          void document.documentElement.requestFullscreen().catch(() => {});
+        }
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore environments that block native Fullscreen API
+    }
+  }, [toggleFullscreen]);
   const setTheme = useAppStore((s) => s.setTheme);
   const setLanguage = useAppStore((s) => s.setLanguage);
   const saveCurrentProject = useAppStore((s) => s.saveCurrentProject);
@@ -181,6 +197,13 @@ export default function App() {
       if (e.key === 'Escape' && useAppStore.getState().isFullscreen) {
         e.preventDefault();
         setFullscreen(false);
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
         return;
       }
 
@@ -788,7 +811,8 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* Workspace Viewport Mode Switcher, 3D Camera, Live Capture & Fullscreen */}
+              {/* Workspace Viewport Mode Switcher, 3D Camera, Live Capture & Fullscreen (hidden in 100% Fullscreen) */}
+              {!isFullscreen && (
               <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-2 sm:px-3 py-1.5">
                 <div className="flex items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 p-0.5 overflow-x-auto max-w-full">
                   {[
@@ -888,43 +912,56 @@ export default function App() {
                   )}
 
                   {/* Mobile/Tablet Properties Drawer Button */}
-                  {!isFullscreen && (
-                    <button
-                      type="button"
-                      onClick={() => setMobilePropsOpen((v) => !v)}
-                      title={t.labels.properties}
-                      className={`lg:hidden flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
-                        selection.ids.length > 0
-                          ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
-                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
-                      }`}
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">{t.labels.properties}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setMobilePropsOpen((v) => !v)}
+                    title={t.labels.properties}
+                    className={`lg:hidden flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                      selection.ids.length > 0
+                        ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
+                        : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.labels.properties}</span>
+                  </button>
 
                   {/* Fullscreen Toggle */}
                   <button
                     type="button"
-                    onClick={toggleFullscreen}
-                    title={isFullscreen ? t.actions.exitFullscreen : t.actions.fullscreen}
-                    className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      isFullscreen
-                        ? 'border-red-600 bg-red-600 text-white'
-                        : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
-                    }`}
+                    data-testid="app-btn-fullscreen"
+                    onClick={handleToggleFullscreen}
+                    title={t.actions.fullscreen}
+                    className="flex items-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0 transition-colors"
                   >
-                    {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                    <span className="hidden sm:inline">
-                      {isFullscreen ? t.actions.exitFullscreen : t.actions.fullscreen}
-                    </span>
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{t.actions.fullscreen}</span>
                   </button>
                 </div>
               </div>
+              )}
 
-              {/* Synchronized 2D / 3D / Flowchart Canvas Area */}
-              <div className="flex flex-1 min-h-0 overflow-hidden flex-col md:flex-row">
+              {/* Synchronized 2D / 3D / Flowchart Canvas Area (100% edge-to-edge in Fullscreen) */}
+              <div
+                data-app-fullscreen={isFullscreen ? 'true' : undefined}
+                className={
+                  isFullscreen
+                    ? 'fixed inset-0 z-[110] w-screen h-[100dvh] flex overflow-hidden flex-col md:flex-row bg-neutral-100 dark:bg-neutral-950'
+                    : 'flex flex-1 min-h-0 overflow-hidden flex-col md:flex-row'
+                }
+              >
+                {isFullscreen && !walkMode3D && (
+                  <button
+                    type="button"
+                    data-testid="floating-exit-fullscreen"
+                    onClick={handleToggleFullscreen}
+                    title={t.actions.exitFullscreen}
+                    className="fixed top-2.5 right-2.5 z-[115] flex items-center gap-1.5 rounded-full border border-white/25 bg-neutral-950/70 backdrop-blur-md px-3 py-1.5 text-[11px] font-semibold text-white shadow-lg hover:bg-red-600/90 transition-colors"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>{t.actions.exitFullscreen}</span>
+                  </button>
+                )}
                 {viewportMode === 'flowchart' ? (
                   <div className="w-full h-full min-w-0">
                     <FlowchartRoutingCanvas />
@@ -959,8 +996,8 @@ export default function App() {
             </>
           )}
 
-          {/* Persistent Bottom Simulation Bar (hidden only when viewing Analytics/Scenarios/Reports in fullscreen) */}
-          {!(isFullscreen && isFullPageModule) && <BottomSimPanel />}
+          {/* Persistent Bottom Simulation Bar (hidden in 100% Fullscreen) */}
+          {!isFullscreen && <BottomSimPanel />}
         </main>
 
         {/* Right Contextual Properties Panel (Docked on lg+, Slide-over Drawer on Mobile/Tablet) */}
