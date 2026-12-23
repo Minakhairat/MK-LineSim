@@ -18,6 +18,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Square,
+  Sun,
   Timer,
   Volume2,
   VolumeX,
@@ -25,12 +26,14 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
+  AdminBuildingSpec,
   buildEquipmentGroup,
   buildFactoryEnvironmentGroup,
   buildFirstPersonHandsGroup,
   buildProductGroup,
   buildWorkerGroup,
   disposeThreeObject,
+  getAdminBuildingsForFactory,
 } from '../../three/proceduralModels';
 import { FactoryAudioEngine } from '../../three/factoryAudioEngine';
 import {
@@ -86,6 +89,8 @@ const isSoftwareGl = (() => {
 interface WalkHudStats {
   x: number;
   z: number;
+  floor: number;
+  isOutside: boolean;
   distanceM: number;
   steps: number;
   headingDeg: number;
@@ -126,6 +131,8 @@ export const Workspace3D: React.FC = () => {
   const [walkStats, setWalkStats] = useState<WalkHudStats>({
     x: 2,
     z: 2,
+    floor: 1,
+    isOutside: false,
     distanceM: 0,
     steps: 0,
     headingDeg: 0,
@@ -164,7 +171,9 @@ export const Workspace3D: React.FC = () => {
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const audioRef = useRef<FactoryAudioEngine | null>(null);
+  const adminSpecsRef = useRef<AdminBuildingSpec[]>([]);
 
   const factoryGroupRef = useRef<THREE.Group | null>(null);
   const objectsGroupRef = useRef<THREE.Group | null>(null);
@@ -235,6 +244,9 @@ export const Workspace3D: React.FC = () => {
   // First-person walkthrough live state (mutated inside animation loop for zero React overhead)
   const walkRef = useRef({
     x: 2,
+    y: 0,
+    targetY: 0,
+    currentFloor: 1,
     z: 2,
     yaw: 0,
     pitch: -0.05,
@@ -267,15 +279,17 @@ export const Workspace3D: React.FC = () => {
     const width = Math.max(200, container.clientWidth);
     const height = Math.max(200, container.clientHeight);
 
-    const scene = new THREE.Scene();
-    const bgHex = storeRef.current.theme === 'dark' ? 0x0b0f17 : 0xe2e8f0;
-    scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, 0.0045);
-
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, 400);
     const fL = storeRef.current.project.factory.lengthM;
     const fW = storeRef.current.project.factory.widthM;
-    camera.position.set(fL * 0.5, Math.max(16, fW * 0.95), fW * 1.45);
+    const initSpan = Math.max(fL, fW);
+
+    const scene = new THREE.Scene();
+    const bgHex = storeRef.current.theme === 'dark' ? 0x0b0f17 : 0x93c5fd;
+    scene.background = new THREE.Color(bgHex);
+    scene.fog = new THREE.FogExp2(bgHex, Math.min(0.0024, 0.25 / Math.max(40, initSpan)));
+
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.2, Math.max(1200, initSpan * 6));
+    camera.position.set(fL * 0.5, Math.max(16, initSpan * 0.65), fW + initSpan * 0.45);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -302,25 +316,30 @@ export const Workspace3D: React.FC = () => {
     scene.environment = envTex;
     pmrem.dispose();
 
-    // 3-point lighting rig
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.65);
+    // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.72);
     scene.add(hemi);
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
-    keyLight.position.set(22, 28, 18);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.5);
+    const initShadowHalf = Math.min(200, Math.max(35, initSpan * 0.75));
+    keyLight.position.set(fL * 0.8 + initSpan * 0.35, Math.max(40, initSpan * 0.55), fW * 0.15 - initSpan * 0.3);
+    keyLight.target.position.set(fL / 2, 0, fW / 2);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = 2048;
     keyLight.shadow.mapSize.height = 2048;
-    keyLight.shadow.camera.left = -30;
-    keyLight.shadow.camera.right = 30;
-    keyLight.shadow.camera.top = 30;
-    keyLight.shadow.camera.bottom = -30;
+    keyLight.shadow.camera.left = -initShadowHalf;
+    keyLight.shadow.camera.right = initShadowHalf;
+    keyLight.shadow.camera.top = initShadowHalf;
+    keyLight.shadow.camera.bottom = -initShadowHalf;
+    keyLight.shadow.camera.far = Math.max(300, initSpan * 3.2);
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
+    scene.add(keyLight.target);
+    keyLightRef.current = keyLight;
 
     const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.55);
-    rimLight.position.set(-18, 14, -15);
+    rimLight.position.set(-18, 18, -15);
     scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -328,7 +347,7 @@ export const Workspace3D: React.FC = () => {
     controls.dampingFactor = 0.07;
     controls.maxPolarAngle = Math.PI / 2 - 0.03;
     controls.minDistance = 3;
-    controls.maxDistance = 120;
+    controls.maxDistance = Math.max(200, initSpan * 2.6);
     controls.target.set(fL / 2, 0.6, fW / 2);
     controls.update();
 
@@ -636,6 +655,14 @@ export const Workspace3D: React.FC = () => {
             ev.preventDefault();
           }
           break;
+        case 'PageUp':
+          window.dispatchEvent(new CustomEvent('mk-walk-floor-delta', { detail: 1 }));
+          ev.preventDefault();
+          break;
+        case 'PageDown':
+          window.dispatchEvent(new CustomEvent('mk-walk-floor-delta', { detail: -1 }));
+          ev.preventDefault();
+          break;
         case 'ShiftLeft':
         case 'ShiftRight':
           k.sprint = true;
@@ -742,8 +769,11 @@ export const Workspace3D: React.FC = () => {
         if (k.turnLeft) w.yaw += turnSpeed * delta;
         if (k.turnRight) w.yaw -= turnSpeed * delta;
 
+        const fL = st.project.factory.lengthM;
+        const fW = st.project.factory.widthM;
+        const isMega = Math.max(fL, fW) >= 90;
         const joySprint = joy.active && Math.hypot(joy.x, joy.y) > 0.85;
-        const moveSpeed = k.sprint || joySprint ? 2.85 : 1.55;
+        const moveSpeed = k.sprint || joySprint ? (isMega ? 9.5 : 3.2) : isMega ? 3.6 : 1.65;
         const fwdKey = (k.forward ? 1 : 0) - (k.backward ? 1 : 0);
         const strafeKey = (k.right ? 1 : 0) - (k.left ? 1 : 0);
         const fwd = fwdKey + (joy.active ? -joy.y : 0);
@@ -758,10 +788,10 @@ export const Workspace3D: React.FC = () => {
           const cosY = Math.cos(w.yaw);
           const vx = (-sinY * nf + cosY * ns) * moveSpeed * delta;
           const vz = (-cosY * nf - sinY * ns) * moveSpeed * delta;
-          const maxL = Math.max(2, st.project.factory.lengthM - 0.65);
-          const maxW = Math.max(2, st.project.factory.widthM - 0.65);
-          const nx = Math.max(0.65, Math.min(maxL, w.x + vx));
-          const nz = Math.max(0.65, Math.min(maxW, w.z + vz));
+          // Allow walking right through open hangar gates into the sunny outdoor yard & utility compound!
+          const padOut = isMega ? 46 : 26;
+          const nx = Math.max(-padOut, Math.min(fL + padOut, w.x + vx));
+          const nz = Math.max(-padOut, Math.min(fW + padOut, w.z + vz));
           movedDist = Math.hypot(nx - w.x, nz - w.z);
           w.x = nx;
           w.z = nz;
@@ -778,8 +808,56 @@ export const Workspace3D: React.FC = () => {
           w.bobPhase *= Math.max(0, 1 - 6 * delta);
         }
 
+        // Multi-Story Administrative Building Staircase & Floor Elevation Physics
+        const activeAdmin = adminSpecsRef.current.find(
+          (adm) =>
+            w.x >= adm.minX - 0.35 &&
+            w.x <= adm.maxX + 0.35 &&
+            w.z >= adm.minZ - 0.35 &&
+            w.z <= adm.maxZ + 0.35
+        );
+        if (activeAdmin) {
+          const inStair =
+            w.x >= activeAdmin.stairMinX - 0.45 &&
+            w.x <= activeAdmin.stairMaxX + 0.45 &&
+            w.z >= activeAdmin.stairMinZ - 0.45 &&
+            w.z <= activeAdmin.stairMaxZ + 0.45;
+          if (inStair) {
+            const stairSpan = Math.max(0.5, activeAdmin.stairMaxX - activeAdmin.stairMinX);
+            const frac = Math.max(0, Math.min(1, (w.x - activeAdmin.stairMinX) / stairSpan));
+            const fh = activeAdmin.floorHeightM;
+            if (w.currentFloor === 1) {
+              w.targetY = frac * fh;
+              if (frac > 0.9 && activeAdmin.floors >= 2) {
+                w.currentFloor = 2;
+                w.targetY = fh;
+              }
+            } else if (w.currentFloor === 2) {
+              if (activeAdmin.floors >= 3 && frac < 0.85) {
+                w.targetY = fh + (1 - frac) * fh;
+                if (frac < 0.1) {
+                  w.currentFloor = 3;
+                  w.targetY = 2 * fh;
+                }
+              } else {
+                w.targetY = fh;
+              }
+            } else {
+              w.targetY = (w.currentFloor - 1) * fh;
+            }
+          } else {
+            const clampedFloor = Math.max(1, Math.min(activeAdmin.floors, w.currentFloor));
+            w.currentFloor = clampedFloor;
+            w.targetY = (clampedFloor - 1) * activeAdmin.floorHeightM;
+          }
+        } else {
+          w.currentFloor = 1;
+          w.targetY = 0;
+        }
+        w.y += (w.targetY - w.y) * Math.min(1, 10 * delta);
+
         const bobY = movedDist > 0.0001 ? Math.sin(w.bobPhase) * 0.032 : 0;
-        camera.position.set(w.x, EYE_HEIGHT_M + bobY, w.z);
+        camera.position.set(w.x, w.y + EYE_HEIGHT_M + bobY, w.z);
         walkEuler.set(w.pitch, w.yaw, 0, 'YXZ');
         camera.quaternion.setFromEuler(walkEuler);
 
@@ -808,7 +886,7 @@ export const Workspace3D: React.FC = () => {
           raycaster.setFromCamera(centerNdc, camera);
           const laserTargets = [...objectsGroup.children, ...factoryGroup.children];
           const lHits = raycaster.intersectObjects(laserTargets, true);
-          if (lHits.length > 0 && lHits[0].distance < 80) {
+          if (lHits.length > 0 && lHits[0].distance < 150) {
             const pt = lHits[0].point;
             laserDot.position.copy(pt);
             laserDot.visible = true;
@@ -831,9 +909,9 @@ export const Workspace3D: React.FC = () => {
           let nearestStatus: MachineRuntimeStatus | null = null;
           let nearestStageId: string | null = null;
           let nearestStageName: string | null = null;
-          let bestDist = 6.5;
+          let bestDist = isMega ? 14 : 6.5;
           for (const obj of st.project.layoutObjects) {
-            if (obj.kind === 'conveyor') continue;
+            if (obj.kind === 'conveyor' && !isMega) continue;
             const d = Math.hypot(obj.geometry.position.x - w.x, obj.geometry.position.z - w.z);
             if (d < bestDist) {
               bestDist = d;
@@ -848,9 +926,12 @@ export const Workspace3D: React.FC = () => {
             }
           }
           const headingDeg = ((Math.round((-w.yaw * 180) / Math.PI) % 360) + 360) % 360;
+          const isOutside = w.x < -0.2 || w.x > fL + 0.2 || w.z < -0.2 || w.z > fW + 0.2;
           setWalkStats({
             x: Math.round(w.x * 10) / 10,
             z: Math.round(w.z * 10) / 10,
+            floor: w.currentFloor,
+            isOutside,
             distanceM: Math.round(w.distanceM * 10) / 10,
             steps: Math.round(w.distanceM / STEP_LENGTH_M),
             headingDeg,
@@ -912,25 +993,58 @@ export const Workspace3D: React.FC = () => {
     };
   }, []);
 
-  // Theme & Factory Environment sky/fog sync
+  // Theme, Factory Environment sky/fog, and Mega-Factory camera/shadow scaling sync
   useEffect(() => {
     const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    const keyLight = keyLightRef.current;
     if (!scene) return;
+
+    const L = project.factory.lengthM;
+    const W = project.factory.widthM;
+    const span = Math.max(L, W);
+
+    // Bright daylight blue sky in daytime themes so walking outside the hangar reveals the sun & blue sky!
     const bgHex =
       factoryEnvironment === 'night_shift'
         ? 0x050914
         : factoryEnvironment === 'open_daylight'
-        ? 0x93c5fd
+        ? 0x7dd3fc
         : factoryEnvironment === 'modern_cleanroom'
-        ? theme === 'dark'
+        ? theme === 'dark' && !walkMode3D
           ? 0x111827
-          : 0xf1f5f9
-        : theme === 'dark'
+          : 0xbae6fd
+        : theme === 'dark' && !walkMode3D
         ? 0x0b0f17
-        : 0xdbe4ee;
+        : 0x93c5fd;
     scene.background = new THREE.Color(bgHex);
-    scene.fog = new THREE.FogExp2(bgHex, factoryEnvironment === 'night_shift' ? 0.008 : 0.004);
-  }, [theme, factoryEnvironment]);
+    const fogDensity =
+      factoryEnvironment === 'night_shift'
+        ? Math.min(0.0055, 0.42 / Math.max(45, span))
+        : Math.min(0.0022, 0.24 / Math.max(45, span));
+    scene.fog = new THREE.FogExp2(bgHex, fogDensity);
+
+    if (camera) {
+      camera.far = Math.max(1200, span * 6);
+      camera.updateProjectionMatrix();
+    }
+    if (controls) {
+      controls.maxDistance = Math.max(200, span * 2.6);
+    }
+    if (keyLight) {
+      const half = Math.min(220, Math.max(35, span * 0.75));
+      keyLight.position.set(L * 0.8 + span * 0.35, Math.max(42, span * 0.55), W * 0.15 - span * 0.3);
+      keyLight.target.position.set(L / 2, 0, W / 2);
+      keyLight.target.updateMatrixWorld();
+      keyLight.shadow.camera.left = -half;
+      keyLight.shadow.camera.right = half;
+      keyLight.shadow.camera.top = half;
+      keyLight.shadow.camera.bottom = -half;
+      keyLight.shadow.camera.far = Math.max(320, span * 3.5);
+      keyLight.shadow.camera.updateProjectionMatrix();
+    }
+  }, [theme, factoryEnvironment, walkMode3D, project.factory.lengthM, project.factory.widthM]);
 
   // Factory Ambient Audio lifecycle
   useEffect(() => {
@@ -1179,49 +1293,92 @@ export const Workspace3D: React.FC = () => {
     );
   };
 
-  // Wire keyboard custom events from window to fresh React callbacks
-  const walkActionsRef = useRef({ handleGrabToggle, handleLaserMark, handleStopwatchLap });
-  walkActionsRef.current = { handleGrabToggle, handleLaserMark, handleStopwatchLap };
-
-  useEffect(() => {
-    const onGrab = () => walkActionsRef.current.handleGrabToggle();
-    const onLaser = () => walkActionsRef.current.handleLaserMark();
-    const onLap = () => walkActionsRef.current.handleStopwatchLap();
-    window.addEventListener('mk-walk-grab', onGrab);
-    window.addEventListener('mk-walk-laser-mark', onLaser);
-    window.addEventListener('mk-walk-stopwatch-lap', onLap);
-    return () => {
-      window.removeEventListener('mk-walk-grab', onGrab);
-      window.removeEventListener('mk-walk-laser-mark', onLaser);
-      window.removeEventListener('mk-walk-stopwatch-lap', onLap);
-    };
-  }, []);
-
-  // First-Person Walk Mode entry & exit camera setup
-  const placeEngineerAt = (x: number, z: number, lookAtX: number, lookAtZ: number, resetCounter = false) => {
+  // First-Person Walk Mode entry, outdoor placement & multi-floor Admin Building helpers
+  const placeEngineerAt = (
+    x: number,
+    z: number,
+    lookAtX: number,
+    lookAtZ: number,
+    resetCounter = false,
+    floorNum = 1
+  ) => {
     const fL = project.factory.lengthM;
     const fW = project.factory.widthM;
-    const cx = Math.max(0.8, Math.min(fL - 0.8, x));
-    const cz = Math.max(0.8, Math.min(fW - 0.8, z));
+    const padOut = Math.max(fL, fW) >= 90 ? 44 : 24;
+    const cx = Math.max(-padOut, Math.min(fL + padOut, x));
+    const cz = Math.max(-padOut, Math.min(fW + padOut, z));
     const dx = lookAtX - cx;
     const dz = lookAtZ - cz;
     const yaw = Math.atan2(-dx, -dz);
     const w = walkRef.current;
+    const safeFloor = Math.max(1, Math.min(3, Math.round(floorNum)));
     w.x = cx;
     w.z = cz;
+    w.currentFloor = safeFloor;
+    w.y = (safeFloor - 1) * 3.6;
+    w.targetY = w.y;
     w.yaw = yaw;
-    w.pitch = -0.05;
+    w.pitch = safeFloor > 1 ? -0.14 : -0.05;
     if (resetCounter) w.distanceM = 0;
     w.lastHudSyncMs = 0;
+    const isOutside = cx < -0.2 || cx > fL + 0.2 || cz < -0.2 || cz > fW + 0.2;
     setWalkStats((prev) => ({
       ...prev,
       x: Math.round(cx * 10) / 10,
       z: Math.round(cz * 10) / 10,
+      floor: safeFloor,
+      isOutside,
       distanceM: resetCounter ? 0 : prev.distanceM,
       steps: resetCounter ? 0 : prev.steps,
       headingDeg: ((Math.round((-yaw * 180) / Math.PI) % 360) + 360) % 360,
     }));
   };
+
+  const handleGoToFloor = (targetFloor: number) => {
+    const specs = adminSpecsRef.current;
+    if (specs.length === 0) return;
+    const w = walkRef.current;
+    const curAdm = specs.find(
+      (a) => w.x >= a.minX - 1 && w.x <= a.maxX + 1 && w.z >= a.minZ - 1 && w.z <= a.maxZ + 1
+    );
+    const adm = curAdm || specs[0];
+    const clampedFloor = Math.max(1, Math.min(adm.floors, targetFloor));
+    if (curAdm) {
+      w.currentFloor = clampedFloor;
+      w.targetY = (clampedFloor - 1) * adm.floorHeightM;
+      w.lastHudSyncMs = 0;
+      setWalkStats((prev) => ({ ...prev, floor: clampedFloor }));
+    } else {
+      const bx = (adm.minX + adm.maxX) / 2;
+      const bz = Math.max(adm.minZ + 1.5, adm.maxZ - 2.2);
+      placeEngineerAt(bx, bz, bx, Math.min(project.factory.widthM, adm.maxZ + 32), false, clampedFloor);
+    }
+  };
+
+  // Wire keyboard custom events from window to fresh React callbacks
+  const walkActionsRef = useRef({ handleGrabToggle, handleLaserMark, handleStopwatchLap, handleGoToFloor });
+  walkActionsRef.current = { handleGrabToggle, handleLaserMark, handleStopwatchLap, handleGoToFloor };
+
+  useEffect(() => {
+    const onGrab = () => walkActionsRef.current.handleGrabToggle();
+    const onLaser = () => walkActionsRef.current.handleLaserMark();
+    const onLap = () => walkActionsRef.current.handleStopwatchLap();
+    const onFloorDelta = (ev: Event) => {
+      const delta = (ev as CustomEvent<number>).detail || 0;
+      const cur = walkRef.current.currentFloor || 1;
+      walkActionsRef.current.handleGoToFloor(cur + delta);
+    };
+    window.addEventListener('mk-walk-grab', onGrab);
+    window.addEventListener('mk-walk-laser-mark', onLaser);
+    window.addEventListener('mk-walk-stopwatch-lap', onLap);
+    window.addEventListener('mk-walk-floor-delta', onFloorDelta);
+    return () => {
+      window.removeEventListener('mk-walk-grab', onGrab);
+      window.removeEventListener('mk-walk-laser-mark', onLaser);
+      window.removeEventListener('mk-walk-stopwatch-lap', onLap);
+      window.removeEventListener('mk-walk-floor-delta', onFloorDelta);
+    };
+  }, []);
 
   const nudgeWalkStep = (fwdDir: number, strafeDir = 0, turnDir = 0) => {
     const w = walkRef.current;
@@ -1234,8 +1391,9 @@ export const Workspace3D: React.FC = () => {
       const stepDist = 1.1;
       const vx = (-sinY * fwdDir + cosY * strafeDir) * stepDist;
       const vz = (-cosY * fwdDir - sinY * strafeDir) * stepDist;
-      const nx = Math.max(0.65, Math.min(project.factory.lengthM - 0.65, w.x + vx));
-      const nz = Math.max(0.65, Math.min(project.factory.widthM - 0.65, w.z + vz));
+      const padOut = Math.max(project.factory.lengthM, project.factory.widthM) >= 90 ? 44 : 24;
+      const nx = Math.max(-padOut, Math.min(project.factory.lengthM + padOut, w.x + vx));
+      const nz = Math.max(-padOut, Math.min(project.factory.widthM + padOut, w.z + vz));
       w.distanceM += Math.hypot(nx - w.x, nz - w.z);
       w.x = nx;
       w.z = nz;
@@ -1368,8 +1526,9 @@ export const Workspace3D: React.FC = () => {
       fg.add(gridHelper);
     }
 
-    // Full Factory Building Shell (Industrial Hangar with Steel Trusses & Skylights, Modern Cleanroom, Open Daylight, or Night Shift)
-    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D));
+    // Full Factory Building Shell (Industrial Hangar with Steel Trusses, Open Gates, Sun, Outdoor Yard & Multi-Story Admin Buildings)
+    adminSpecsRef.current = getAdminBuildingsForFactory(L, W, H, zones);
+    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D, zones));
 
     // Openings markers (doors / loading bays)
     const bayMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.3 });
@@ -1811,14 +1970,82 @@ export const Workspace3D: React.FC = () => {
     layersVisible,
   ]);
 
-  const handleTeleport = (target: 'start' | 'bottleneck' | 'supermarket' | 'center') => {
+  const handleTeleport = (
+    target:
+      | 'start'
+      | 'bottleneck'
+      | 'supermarket'
+      | 'center'
+      | 'outdoor'
+      | 'admin'
+      | 'epoxy'
+      | 'injection'
+      | 'welding'
+      | 'lines'
+  ) => {
     const fL = project.factory.lengthM;
     const fW = project.factory.widthM;
     const cx = fL / 2;
     const cz = fW / 2;
     if (target === 'center') {
-      placeEngineerAt(cx, cz, cx + 3, cz);
+      placeEngineerAt(cx, cz, cx + 8, cz);
       return;
+    }
+    if (target === 'outdoor') {
+      // Step right outside the main South open hangar gate into sunlight looking back at hangar, utilities & sun!
+      const gateX = fL >= 100 ? fL * 0.32 : fL * 0.5;
+      placeEngineerAt(gateX, fW + 18, fL * 0.65, fW * 0.35, false, 1);
+      walkRef.current.pitch = 0.08;
+      return;
+    }
+    if (target === 'admin') {
+      handleGoToFloor(2);
+      return;
+    }
+    if (target === 'epoxy') {
+      const obj = project.layoutObjects.find(
+        (o) => o.category === 'painting_equipment' || /epoxy|ايبوكسي|إيبوكسي|فرن|oven/i.test(o.name)
+      );
+      if (obj) {
+        placeEngineerAt(obj.geometry.position.x, obj.geometry.position.z + 7, obj.geometry.position.x, obj.geometry.position.z);
+        return;
+      }
+    }
+    if (target === 'injection') {
+      const obj = project.layoutObjects.find(
+        (o) => o.category === 'injection_molding' || /injection|حقن|mc\s*\d+t/i.test(o.name)
+      );
+      if (obj) {
+        placeEngineerAt(obj.geometry.position.x + 3, obj.geometry.position.z - 6, obj.geometry.position.x, obj.geometry.position.z);
+        return;
+      }
+    }
+    if (target === 'welding') {
+      const obj = project.layoutObjects.find(
+        (o) =>
+          o.category === 'hydraulic_press' ||
+          o.category === 'welding_machine' ||
+          /weld|press|مكبس|بنط|تناية|لحام/i.test(o.name)
+      );
+      if (obj) {
+        placeEngineerAt(obj.geometry.position.x, obj.geometry.position.z + 6, obj.geometry.position.x, obj.geometry.position.z);
+        return;
+      }
+    }
+    if (target === 'lines') {
+      const obj =
+        project.layoutObjects.find(
+          (o) => o.kind === 'conveyor' && o.geometry.dimensions.length >= 12
+        ) || project.layoutObjects.find((o) => o.kind === 'conveyor');
+      if (obj) {
+        placeEngineerAt(
+          Math.max(2, obj.geometry.position.x - obj.geometry.dimensions.length * 0.35),
+          obj.geometry.position.z + 5,
+          obj.geometry.position.x,
+          obj.geometry.position.z
+        );
+        return;
+      }
     }
     if (target === 'supermarket') {
       const smZone = project.factory.zones.find(
@@ -1840,7 +2067,7 @@ export const Workspace3D: React.FC = () => {
       if (bnObj) {
         placeEngineerAt(
           bnObj.geometry.position.x,
-          bnObj.geometry.position.z + 2.8,
+          bnObj.geometry.position.z + 3.5,
           bnObj.geometry.position.x,
           bnObj.geometry.position.z
         );
@@ -1976,6 +2203,23 @@ export const Workspace3D: React.FC = () => {
       ? stopwatch.laps.reduce((a, b) => a + b, 0) / stopwatch.laps.length
       : null;
 
+  const adminBuildingSpecs = getAdminBuildingsForFactory(
+    project.factory.lengthM,
+    project.factory.widthM,
+    project.factory.heightM,
+    project.factory.zones
+  );
+  const maxAdminFloors = adminBuildingSpecs[0]?.floors || 0;
+  const hasEpoxy = project.layoutObjects.some(
+    (o) => o.category === 'painting_equipment' || /epoxy|ايبوكسي|إيبوكسي|فرن/i.test(o.name)
+  );
+  const hasInjection = project.layoutObjects.some(
+    (o) => o.category === 'injection_molding' || /injection|حقن|mc\s*\d+t/i.test(o.name)
+  );
+  const hasWeldingPress = project.layoutObjects.some(
+    (o) => o.category === 'hydraulic_press' || o.category === 'welding_machine' || /weld|press|مكبس|بنط/i.test(o.name)
+  );
+
   return (
     <div
       ref={rootContainerRef}
@@ -2042,16 +2286,56 @@ export const Workspace3D: React.FC = () => {
         <div data-testid="walk-hud-3d" dir="ltr" className="pointer-events-none absolute inset-0 z-20">
           {/* Ultra-Slim Top Floating Bar */}
           <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
-            {/* Top-Left: Minimal 1-line steps pill */}
-            <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-black/45 border border-white/15 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm">
-              <span data-testid="walk-steps-counter" className="font-semibold text-amber-300">
-                {walkStats.distanceM.toFixed(1)}m · {walkStats.steps} {isAr ? 'خطوة' : 'st'}
-              </span>
-              {walkStats.nearestName && (
-                <span className="hidden sm:inline-flex items-center gap-1 text-neutral-200 border-l border-white/20 pl-2 max-w-[180px] truncate">
-                  <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
-                  <span className="truncate">{walkStats.nearestName}</span>
+            {/* Top-Left: Minimal 1-line steps pill + Indoor/Outdoor badge + Admin Floors */}
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-2 rounded-full bg-black/50 border border-white/15 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm">
+                <span data-testid="walk-steps-counter" className="font-semibold text-amber-300">
+                  {walkStats.distanceM.toFixed(1)}m · {walkStats.steps} {isAr ? 'خطوة' : 'st'}
                 </span>
+                <span className="inline-flex items-center gap-1 text-[10px] border-l border-white/20 pl-2 text-sky-200">
+                  {walkStats.isOutside ? (
+                    <>
+                      <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+                      <span>{isAr ? 'خارج الهنجر' : 'Outdoor'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Building2 className="w-3 h-3 text-emerald-300 shrink-0" />
+                      <span>{isAr ? 'داخل الهنجر' : 'Hangar'}</span>
+                    </>
+                  )}
+                </span>
+                {walkStats.nearestName && (
+                  <span className="hidden md:inline-flex items-center gap-1 text-neutral-200 border-l border-white/20 pl-2 max-w-[180px] truncate">
+                    <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+                    <span className="truncate">{walkStats.nearestName}</span>
+                  </span>
+                )}
+              </div>
+
+              {maxAdminFloors >= 2 && (
+                <div
+                  data-testid="walk-admin-floors"
+                  className="flex items-center gap-1 rounded-full bg-black/50 border border-white/15 px-2 py-0.5 text-[10px] text-white backdrop-blur-sm"
+                >
+                  <span className="text-neutral-300 hidden sm:inline px-0.5">
+                    {isAr ? 'الإداري:' : 'Admin:'}
+                  </span>
+                  {Array.from({ length: maxAdminFloors }, (_, idx) => idx + 1).map((fl) => (
+                    <button
+                      key={fl}
+                      type="button"
+                      onClick={() => handleGoToFloor(fl)}
+                      className={`rounded-full px-2 py-0.5 font-bold transition-colors ${
+                        walkStats.floor === fl
+                          ? 'bg-sky-500 text-white'
+                          : 'bg-white/10 text-neutral-200 hover:bg-white/25'
+                      }`}
+                    >
+                      {fl}F
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -2099,7 +2383,7 @@ export const Workspace3D: React.FC = () => {
             <div
               data-testid="walk-options-popover"
               dir={isAr ? 'rtl' : 'ltr'}
-              className="pointer-events-auto absolute top-14 right-3 z-30 w-64 max-w-[82vw] flex flex-col gap-2.5 rounded-xl bg-neutral-950/92 border border-white/15 p-3 text-[11px] text-neutral-100 shadow-2xl backdrop-blur-md"
+              className="pointer-events-auto absolute top-14 right-3 z-30 w-72 max-w-[85vw] flex flex-col gap-2.5 rounded-xl bg-neutral-950/92 border border-white/15 p-3 text-[11px] text-neutral-100 shadow-2xl backdrop-blur-md"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-amber-300 flex items-center gap-1">
@@ -2120,7 +2404,77 @@ export const Workspace3D: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-neutral-400 w-full">{isAr ? 'انتقال سريع:' : 'Teleport:'}</span>
+                <span className="text-[10px] text-neutral-400 w-full">
+                  {isAr ? 'انتقال سريع للأقسام والخارج:' : 'Quick Teleport:'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('outdoor');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-amber-600/85 hover:bg-amber-500 px-2 py-1 text-[10px] font-semibold text-white"
+                >
+                  {isAr ? 'الساحة الخارجية والشمس ☀️' : 'Outdoor Yard & Sun'}
+                </button>
+                {maxAdminFloors >= 2 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTeleport('admin');
+                      setWalkMenuOpen(false);
+                    }}
+                    className="rounded bg-sky-600/85 hover:bg-sky-500 px-2 py-1 text-[10px] font-semibold text-white"
+                  >
+                    {isAr ? 'المبنى الإداري (دور 2)' : 'Admin Building 2F'}
+                  </button>
+                )}
+                {hasEpoxy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTeleport('epoxy');
+                      setWalkMenuOpen(false);
+                    }}
+                    className="rounded bg-neutral-800 hover:bg-orange-700 px-2 py-1 text-[10px]"
+                  >
+                    {isAr ? 'فرن الإيبوكسي' : 'Epoxy Oven'}
+                  </button>
+                )}
+                {hasWeldingPress && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTeleport('welding');
+                      setWalkMenuOpen(false);
+                    }}
+                    className="rounded bg-neutral-800 hover:bg-rose-700 px-2 py-1 text-[10px]"
+                  >
+                    {isAr ? 'المكابس والبناطات' : 'Presses & Welders'}
+                  </button>
+                )}
+                {hasInjection && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleTeleport('injection');
+                      setWalkMenuOpen(false);
+                    }}
+                    className="rounded bg-neutral-800 hover:bg-indigo-700 px-2 py-1 text-[10px]"
+                  >
+                    {isAr ? 'ماكينات الحقن' : 'Injection Hall'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('lines');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-emerald-700 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'خطوط الإنتاج' : 'Assembly Lines'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

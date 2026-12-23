@@ -24,6 +24,7 @@ import {
   WorkspaceModuleId,
 } from '../types/project';
 import { createDesertAirCoolerProject } from '../data/sampleProject';
+import { createMegaFactoryReferenceProject } from '../data/megaFactoryReferenceProject';
 import { BUILTIN_EQUIPMENT_TEMPLATES } from '../data/equipmentCatalog';
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
@@ -341,6 +342,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         list = [activeProj];
       } else {
         activeProj = list.find((p) => p.id === lastId) || list[0];
+      }
+
+      // Seed the Reference Mega-Factory project once so it is ready in Saved Projects and stays deleted if user removes it later
+      try {
+        const seedFlagKey = 'mk_linesim_mega_ref_seeded_v1';
+        if (
+          typeof window !== 'undefined' &&
+          !window.localStorage.getItem(seedFlagKey) &&
+          !list.some((p) => p.id === 'proj_mega_factory_ref')
+        ) {
+          const megaRef = createMegaFactoryReferenceProject();
+          await saveProjectToDb(megaRef);
+          list = [...list, megaRef];
+          window.localStorage.setItem(seedFlagKey, '1');
+        }
+      } catch {
+        // Ignore storage quota or private-mode localStorage errors
       }
 
       const engine = new DiscreteEventSimulationEngine(activeProj);

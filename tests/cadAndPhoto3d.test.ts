@@ -27,6 +27,8 @@ import {
 } from '../src/engineering/photoTo3dMachine';
 import { validateProject } from '../src/simulation/validator';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
+import { createMegaFactoryReferenceProject } from '../src/data/megaFactoryReferenceProject';
+import { getAdminBuildingsForFactory } from '../src/three/proceduralModels';
 
 function makeRectLwpolyline(layer: string, x1: number, y1: number, x2: number, y2: number): string {
   return [
@@ -561,6 +563,75 @@ test('Dense AutoCAD master-plan pipeline repairs SHX Arabic, detects true meter 
   );
   assert.equal(validateProject(summary.project).filter((i) => i.severity === 'error').length, 0);
 });
+
+test('Reference Mega-Factory project (247m x 151m) includes Epoxy Oven, Presses, Spot Welders, Injection Hall, Assembly Lines, 3-story walkable Admin Buildings & runs DES cleanly', () => {
+  const mega = createMegaFactoryReferenceProject();
+  assert.equal(mega.factory.lengthM, 247);
+  assert.equal(mega.factory.widthM, 151);
+  assert.equal(mega.factory.heightM, 11);
+
+  const errors = validateProject(mega).filter((i) => i.severity === 'error');
+  assert.equal(errors.length, 0, `Expected 0 validation errors, got: ${errors.map((e) => e.message).join('; ')}`);
+
+  assert.ok(
+    mega.layoutObjects.some((o) => o.category === 'painting_equipment' && /الإيبوكسي|Epoxy/i.test(o.name)),
+    'Must include Epoxy Curing Oven (painting_equipment)'
+  );
+  assert.ok(
+    mega.layoutObjects.filter((o) => o.category === 'injection_molding').length >= 20,
+    'Must include full Injection Molding Hall (>=20 machines)'
+  );
+  assert.ok(
+    mega.layoutObjects.filter((o) => o.category === 'hydraulic_press').length >= 5,
+    'Must include Press Brakes & Hydraulic Presses'
+  );
+  assert.ok(
+    mega.layoutObjects.filter((o) => o.category === 'welding_machine').length >= 6,
+    'Must include Spot Welders'
+  );
+  assert.ok(
+    mega.layoutObjects.filter((o) => o.kind === 'conveyor').length >= 10,
+    'Must include Epoxy, Microwave, SDA, and 6 Air Cooler assembly conveyor lines'
+  );
+
+  // Verify 3-story walkable Administrative Buildings are generated from employee office zones
+  const admins = getAdminBuildingsForFactory(
+    mega.factory.lengthM,
+    mega.factory.widthM,
+    mega.factory.heightM,
+    mega.factory.zones
+  );
+  assert.ok(admins.length >= 2, `Expected >=2 walkable Admin Buildings, got ${admins.length}`);
+  for (const adm of admins) {
+    assert.equal(adm.floors, 3, '11m hangar must support 3 walkable admin floors');
+    assert.ok(adm.stairMinX >= adm.minX && adm.stairMaxX <= adm.maxX, 'Staircase X must stay inside Admin Building');
+    assert.ok(adm.stairMinZ >= adm.minZ && adm.stairMaxZ <= adm.maxZ, 'Staircase Z must stay inside Admin Building');
+  }
+
+  // Verify DES simulation runs smoothly with high good unit throughput
+  const engine = new DiscreteEventSimulationEngine(mega);
+  const res = engine.runToCompletion();
+  assert.ok(res.kpis.goodUnits >= 200, `Expected >= 200 good units on 8h shift, got ${res.kpis.goodUnits}`);
+});
+
+test('CAD semantic importer classifies Epoxy line as 3D painting_equipment (Epoxy Curing Oven)', () => {
+  const merged = mergeNearbyCadTexts([{ x: 100, y: 120, text: 'Epoxy line', layer: 'PDF_TEXT' }], 16, 12);
+  const boxes = buildSemanticBoxesFromCadTexts(merged, 0.35);
+  const summary = buildProjectFromCadGeometry({
+    name: 'EpoxyTest',
+    rawBoxes: boxes,
+    rawTexts: [],
+    unitScaleToMeters: 0.35,
+    detectedUnit: 'm',
+    format: 'pdf',
+    invertY: false,
+  });
+  assert.ok(
+    summary.project.layoutObjects.some((o) => o.category === 'painting_equipment'),
+    'Epoxy line must classify as painting_equipment so 3D Epoxy Curing Oven renders'
+  );
+});
+
 
 
 

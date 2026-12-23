@@ -577,22 +577,152 @@ export function buildEquipmentGroup(
     group.add(createBoxPart(L, 0.06, 0.06, accentMat, 0, H, -W / 2 + 0.04));
     group.add(createBoxPart(L, 0.06, 0.06, accentMat, 0, H, W / 2 - 0.04));
 
-  // ─── 10. Specialized Industrial Machines & Default Fallback ─────────────
+  // ─── 10. Detailed Hero Industrial Machines & Default Fallback ───────────
+  } else if (cat === 'injection_molding') {
+    const hopperMat = stainlessMat;
+    const clampMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.32, metalness: 0.85 });
+    const moldMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.78 });
+    const heaterBandMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.35, metalness: 0.65 });
+    const hmiMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.55 });
+
+    // Heavy cast-steel machine bed base
+    group.add(createBoxPart(L, H * 0.24, W * 0.92, darkSteelMat, 0, H * 0.12, 0));
+    // Left side: hydraulic clamping unit & fixed/moving platens
+    group.add(createBoxPart(L * 0.48, H * 0.56, W * 0.86, frameMat, -L * 0.22, H * 0.24 + H * 0.28, 0));
+    // Transparent polycarbonate safety gate on clamping bay showing internal mold & 4 chrome tie-bars
+    group.add(createBoxPart(L * 0.26, H * 0.38, 0.04, glassMat, -L * 0.22, H * 0.56, W * 0.44));
+    group.add(createBoxPart(L * 0.26, H * 0.38, 0.04, glassMat, -L * 0.22, H * 0.56, -W * 0.44));
+    group.add(createBoxPart(L * 0.14, H * 0.32, W * 0.46, moldMat, -L * 0.22, H * 0.54, 0));
+    for (const ty of [H * 0.42, H * 0.68]) {
+      for (const tz of [-W * 0.26, W * 0.26]) {
+        group.add(createCylinderPart(0.035, 0.035, L * 0.42, stainlessMat, -L * 0.22, ty, tz, 0, Math.PI / 2, 10));
+      }
+    }
+    // Right side: heated plasticizing barrel with ceramic heater bands & hydraulic drive cylinder
+    group.add(createBoxPart(L * 0.4, H * 0.22, W * 0.62, clampMat, L * 0.24, H * 0.35, 0));
+    group.add(createCylinderPart(Math.min(0.18, W * 0.14), Math.min(0.18, W * 0.14), L * 0.42, darkSteelMat, L * 0.2, H * 0.58, 0, 0, Math.PI / 2, 16));
+    for (const hx of [L * 0.06, L * 0.16, L * 0.26]) {
+      group.add(createCylinderPart(Math.min(0.21, W * 0.16), Math.min(0.21, W * 0.16), L * 0.055, heaterBandMat, hx, H * 0.58, 0, 0, Math.PI / 2, 14));
+    }
+    // Top stainless conical resin hopper + auto-loader pipe
+    group.add(createCylinderPart(Math.min(0.32, W * 0.24), Math.min(0.11, W * 0.09), H * 0.34, hopperMat, L * 0.26, H * 0.86, 0, 0, 0, 16));
+    group.add(createCylinderPart(Math.min(0.34, W * 0.26), Math.min(0.34, W * 0.26), 0.08, safetyYellowMat, L * 0.26, H * 1.04, 0, 0, 0, 16));
+    // Front HMI control cabinet & touchscreen
+    group.add(createBoxPart(L * 0.14, H * 0.58, W * 0.24, stainlessMat, L * 0.02, H * 0.52, W * 0.42));
+    group.add(createBoxPart(L * 0.11, H * 0.22, 0.04, hmiMat, L * 0.02, H * 0.66, W * 0.55));
+    // Overhead mold-change safety top beam
+    group.add(createBoxPart(L * 0.5, 0.08, W * 0.88, accentMat, -L * 0.22, H * 0.84, 0));
+
+    statusBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    statusBeacon.position.set(L * 0.02, H * 0.88 + 0.12, W * 0.42);
+    group.add(statusBeacon);
+
+  } else if (cat === 'painting_equipment') {
+    // Epoxy Powder Coating Booth & Thermal Curing Oven Tunnel (فرن الإيبوكسي)
+    const ovenWallMat = new THREE.MeshStandardMaterial({ color: isEng ? 0xdbeafe : 0xe2e8f0, roughness: 0.45, metalness: 0.52 });
+    const thermalGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0xea580c,
+      emissiveIntensity: 0.75,
+      roughness: 0.3,
+    });
+    const ductMat = stainlessMat;
+    // Heavy steel skid base
+    group.add(createBoxPart(L, H * 0.12, W, darkSteelMat, 0, H * 0.06, 0));
+    // Main insulated thermal oven chamber
+    group.add(createBoxPart(L * 0.88, H * 0.78, W * 0.9, ovenWallMat, 0, H * 0.12 + H * 0.39, 0));
+    // Structural exterior reinforcement ribs along the oven length
+    const ribCount = Math.max(3, Math.min(10, Math.round(L / 2.2)));
+    for (let i = 0; i < ribCount; i++) {
+      const rx = -L * 0.4 + (i / Math.max(1, ribCount - 1)) * (L * 0.8);
+      group.add(createBoxPart(0.12, H * 0.8, W * 0.94, frameMat, rx, H * 0.52, 0));
+    }
+    // Warm glowing thermal oven entry & exit tunnel portals + overhead hanging monorail track
+    group.add(createBoxPart(0.14, H * 0.56, W * 0.52, thermalGlowMat, -L * 0.445, H * 0.44, 0));
+    group.add(createBoxPart(0.14, H * 0.56, W * 0.52, thermalGlowMat, L * 0.445, H * 0.44, 0));
+    group.add(createBoxPart(L * 1.06, 0.12, 0.16, safetyYellowMat, 0, H * 0.74, 0));
+    // Side powder-spray booth panoramic glass inspection window
+    group.add(createBoxPart(L * 0.34, H * 0.36, 0.05, glassMat, -L * 0.2, H * 0.54, W * 0.46));
+    // Twin stainless thermal exhaust stacks & cyclone filter collector on roof
+    const stackCount = L > 10 ? 3 : 2;
+    for (let i = 0; i < stackCount; i++) {
+      const sx = -L * 0.28 + (i / Math.max(1, stackCount - 1)) * (L * 0.56);
+      group.add(createCylinderPart(0.24, 0.28, H * 0.42, ductMat, sx, H * 0.92 + H * 0.21, 0, 0, 0, 16));
+      group.add(createCylinderPart(0.36, 0.24, 0.16, accentMat, sx, H * 1.15 + H * 0.18, 0, 0, 0, 16));
+    }
+    // Side gas burner & temperature control cabinet
+    group.add(createBoxPart(L * 0.14, H * 0.55, W * 0.25, accentMat, L * 0.32, H * 0.4, W * 0.52));
+
+    statusBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    statusBeacon.position.set(L * 0.32, H * 0.96, W * 0.44);
+    group.add(statusBeacon);
+
+  } else if (cat === 'hydraulic_press') {
+    // Heavy Industrial Hydraulic Press / Press Brake (مكبس / تناية صاج)
+    const pressRedMat = new THREE.MeshStandardMaterial({
+      color: isEng ? 0x94a3b8 : new THREE.Color(obj.rendering.color || '#B91C1C'),
+      roughness: 0.38,
+      metalness: 0.55,
+    });
+    // Heavy base bed & lower bolster die table
+    group.add(createBoxPart(L, H * 0.24, W * 0.92, darkSteelMat, 0, H * 0.12, 0));
+    group.add(createBoxPart(L * 0.74, H * 0.14, W * 0.68, stainlessMat, 0, H * 0.31, 0));
+    // Twin massive side H-frame uprights
+    group.add(createBoxPart(L * 0.18, H * 0.74, W * 0.86, pressRedMat, -L * 0.41, H * 0.24 + H * 0.37, 0));
+    group.add(createBoxPart(L * 0.18, H * 0.74, W * 0.86, pressRedMat, L * 0.41, H * 0.24 + H * 0.37, 0));
+    // Heavy top hydraulic crown head
+    group.add(createBoxPart(L * 1.02, H * 0.22, W * 0.94, pressRedMat, 0, H * 0.9, 0));
+    // Dual chrome hydraulic ram cylinders + upper moving punch beam
+    group.add(createCylinderPart(Math.min(0.2, L * 0.09), Math.min(0.2, L * 0.09), H * 0.32, stainlessMat, -L * 0.18, H * 0.68, 0, 0, 0, 16));
+    group.add(createCylinderPart(Math.min(0.2, L * 0.09), Math.min(0.2, L * 0.09), H * 0.32, stainlessMat, L * 0.18, H * 0.68, 0, 0, 0, 16));
+    group.add(createBoxPart(L * 0.66, H * 0.14, W * 0.56, darkSteelMat, 0, H * 0.52, 0));
+    // Bright yellow optical safety light-curtains flanking the front die opening
+    group.add(createBoxPart(0.08, H * 0.46, 0.08, safetyYellowMat, -L * 0.3, H * 0.54, W * 0.48));
+    group.add(createBoxPart(0.08, H * 0.46, 0.08, safetyYellowMat, L * 0.3, H * 0.54, W * 0.48));
+    // Front two-hand safety palm-button operator pedestal
+    group.add(createBoxPart(0.12, H * 0.38, 0.12, darkSteelMat, 0, H * 0.19, W * 0.62));
+    group.add(createBoxPart(0.46, 0.12, 0.22, safetyYellowMat, 0, H * 0.4, W * 0.62));
+
+    statusBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    statusBeacon.position.set(L * 0.42, H * 1.06, W * 0.36);
+    group.add(statusBeacon);
+
+  } else if (cat === 'welding_machine') {
+    // Industrial Spot Welder / Welding Cell (بنطة لحام / ماكينة لحام)
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.25, metalness: 0.88 });
+    const weldCurtainMat = new THREE.MeshStandardMaterial({
+      color: 0xea580c,
+      transparent: true,
+      opacity: 0.38,
+      roughness: 0.25,
+      side: THREE.DoubleSide,
+    });
+    // Heavy bolted base & main transformer cabinet body
+    group.add(createBoxPart(L * 0.86, H * 0.14, W * 0.86, darkSteelMat, 0, H * 0.07, 0));
+    group.add(createBoxPart(L * 0.54, H * 0.72, W * 0.72, frameMat, -L * 0.16, H * 0.14 + H * 0.36, 0));
+    // Pneumatic welding head cylinder on top-front
+    group.add(createCylinderPart(Math.min(0.16, W * 0.12), Math.min(0.16, W * 0.12), H * 0.3, stainlessMat, L * 0.22, H * 0.82, 0, 0, 0, 14));
+    // Projecting Copper Upper & Lower Spot-Welding Electrode Arms + Tips (ذراع النحاس الأحمر للبناطة)
+    group.add(createBoxPart(L * 0.42, 0.1, 0.12, copperMat, L * 0.16, H * 0.66, 0));
+    group.add(createCylinderPart(0.04, 0.025, H * 0.16, copperMat, L * 0.32, H * 0.56, 0, 0, 0, 12));
+    group.add(createBoxPart(L * 0.42, 0.12, 0.14, copperMat, L * 0.16, H * 0.42, 0));
+    group.add(createCylinderPart(0.025, 0.04, H * 0.1, copperMat, L * 0.32, H * 0.49, 0, 0, 0, 12));
+    // Protective orange translucent welding safety screen on side
+    group.add(createBoxPart(L * 0.85, H * 0.78, 0.04, weldCurtainMat, 0, H * 0.46, -W * 0.48, false));
+    // Foot pedal actuator in front
+    group.add(createBoxPart(0.26, 0.08, 0.2, safetyYellowMat, L * 0.36, 0.04, 0));
+
+    statusBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    statusBeacon.position.set(-L * 0.16, H * 0.94, W * 0.32);
+    group.add(statusBeacon);
+
   } else {
     group.add(createBoxPart(L, H * 0.16, W, darkSteelMat, 0, H * 0.08, 0));
     group.add(createBoxPart(L * 0.82, H * 0.68, W * 0.88, frameMat, -L * 0.05, H * 0.16 + H * 0.34, 0));
     group.add(createBoxPart(L * 0.22, H * 0.62, W * 0.35, deckMat, L * 0.36, H * 0.16 + H * 0.31, W * 0.26));
     group.add(createBoxPart(L * 0.84, 0.08, W * 0.9, accentMat, -L * 0.05, H * 0.86, 0));
 
-    if (cat === 'injection_molding') {
-      group.add(createCylinderPart(0.22, 0.08, 0.45, deckMat, L * 0.25, H + 0.15, 0));
-      group.add(createCylinderPart(0.11, 0.11, L * 0.45, darkSteelMat, L * 0.22, H * 0.58, 0, 0, Math.PI / 2));
-    } else if (cat === 'hydraulic_press') {
-      group.add(createBoxPart(L * 0.9, H * 0.22, W * 0.92, darkSteelMat, 0, H * 0.92, 0));
-      group.add(createCylinderPart(0.18, 0.18, H * 0.35, accentMat, 0, H * 0.62, 0));
-    } else if (cat === 'painting_equipment') {
-      group.add(createCylinderPart(0.22, 0.22, 0.7, darkSteelMat, 0, H + 0.32, 0));
-    } else if (cat === 'testing_machine' || cat === 'checkweigher') {
+    if (cat === 'testing_machine' || cat === 'checkweigher') {
       const screenMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.4 });
       group.add(createBoxPart(0.08, 0.42, 0.62, screenMat, L * 0.38, H * 0.72, 0));
     } else if (cat === 'laser_cutter') {
@@ -890,9 +1020,155 @@ export function buildFirstPersonHandsGroup(): {
   return { group, leftHand, rightHand, laserDevice, stopwatchDevice, grabAnchor };
 }
 
+export interface AdminBuildingSpec {
+  id: string;
+  label: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floors: number;
+  floorHeightM: number;
+  /** Walkable stair flight running along +X inside the south corridor of the admin block */
+  stairMinX: number;
+  stairMaxX: number;
+  stairMinZ: number;
+  stairMaxZ: number;
+}
+
 /**
- * Builds realistic 3D factory building architecture & environment shell
- * (Industrial Hangar with steel trusses & skylights, Modern Cleanroom, Open Daylight Yard, or Night Shift).
+ * Computes walkable multi-story Administrative Building footprints for a factory.
+ * Automatically places a 3-story glass-fronted Administrative & Labs block whenever the factory
+ * has an `employee`/office zone OR is a large industrial plant (L >= 80m).
+ */
+export function getAdminBuildingsForFactory(
+  L: number,
+  W: number,
+  H: number,
+  zones?: Array<{ name: string; type: string; position: { x: number; z: number }; dimensions: { length: number; width: number } }>
+): AdminBuildingSpec[] {
+  const floorHeightM = 3.6;
+  const maxFloors = H >= 9.5 ? 3 : H >= 6.8 ? 2 : 1;
+  if (maxFloors < 2) return [];
+
+  const officeZones = (zones || []).filter(
+    (z) =>
+      z.type === 'employee' ||
+      /مكاتب|إدار|ادار|admin|office/i.test(z.name)
+  );
+
+  // Pick up to 2 main admin blocks (prioritize largest/North-edge office zones, or synthesize one for mega-factories)
+  const specs: AdminBuildingSpec[] = [];
+  if (officeZones.length > 0) {
+    const sorted = [...officeZones].sort(
+      (a, b) => b.dimensions.length * b.dimensions.width - a.dimensions.length * a.dimensions.width
+    );
+    for (const z of sorted.slice(0, 2)) {
+      const len = Math.max(12, Math.min(36, z.dimensions.length));
+      const wid = Math.max(7, Math.min(14, z.dimensions.width));
+      const minX = Math.max(1, Math.min(L - len - 1, z.position.x - len / 2));
+      const minZ = Math.max(0.5, Math.min(W - wid - 0.5, z.position.z - wid / 2));
+      specs.push({
+        id: `admin_${specs.length + 1}`,
+        label: z.name,
+        minX,
+        maxX: minX + len,
+        minZ,
+        maxZ: minZ + wid,
+        floors: maxFloors,
+        floorHeightM,
+        stairMinX: minX + 1.2,
+        stairMaxX: minX + Math.min(len - 1.5, 9.2),
+        stairMinZ: minZ + wid - 2.6,
+        stairMaxZ: minZ + wid - 0.4,
+      });
+    }
+  } else if (L >= 80) {
+    const len = Math.min(28, L * 0.18);
+    const wid = 10;
+    const minX = Math.max(4, L * 0.62);
+    const minZ = 0.6;
+    specs.push({
+      id: 'admin_main',
+      label: 'المبنى الإداري',
+      minX,
+      maxX: minX + len,
+      minZ,
+      maxZ: minZ + wid,
+      floors: maxFloors,
+      floorHeightM,
+      stairMinX: minX + 1.2,
+      stairMaxX: minX + 9.2,
+      stairMinZ: minZ + wid - 2.6,
+      stairMaxZ: minZ + wid - 0.4,
+    });
+  }
+
+  return specs;
+}
+
+/**
+ * Helper to build a segmented wall with one or more real open drive-through / walkable hangar gates.
+ */
+function addWallWithOpenGates(
+  parent: THREE.Group,
+  wallLen: number,
+  wallH: number,
+  wallThick: number,
+  wallMat: THREE.Material,
+  dadoMat: THREE.Material,
+  frameMat: THREE.Material,
+  drumMat: THREE.Material,
+  gates: Array<{ center: number; width: number; height: number }>,
+  axis: 'x' | 'z',
+  fixedCoord: number,
+  dadoOffset: number
+) {
+  const sorted = [...gates]
+    .filter((g) => g.center - g.width / 2 > 0.5 && g.center + g.width / 2 < wallLen - 0.5)
+    .sort((a, b) => a.center - b.center);
+
+  let cursor = 0;
+  const addSegment = (s0: number, s1: number, y0: number, y1: number, mat: THREE.Material, offset = 0, thick = wallThick) => {
+    const segLen = s1 - s0;
+    const segH = y1 - y0;
+    if (segLen <= 0.05 || segH <= 0.05) return;
+    const mid = (s0 + s1) / 2;
+    const midY = (y0 + y1) / 2;
+    if (axis === 'x') {
+      parent.add(createBoxPart(segLen, segH, thick, mat, mid, midY, fixedCoord + offset, false));
+    } else {
+      parent.add(createBoxPart(thick, segH, segLen, mat, fixedCoord + offset, midY, mid, false));
+    }
+  };
+
+  for (const g of sorted) {
+    const g0 = g.center - g.width / 2;
+    const g1 = g.center + g.width / 2;
+    const gh = Math.min(wallH - 0.6, g.height);
+    // Solid wall before gate
+    addSegment(cursor, g0, 0, wallH, wallMat);
+    addSegment(cursor, g0, 0, 1.35, dadoMat, dadoOffset, 0.06);
+    // Header wall above open gate
+    addSegment(g0, g1, gh, wallH, wallMat);
+    // Yellow safety hazard frame + rolled-up overhead shutter drum
+    addSegment(g0 - 0.18, g0 + 0.04, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
+    addSegment(g1 - 0.04, g1 + 0.18, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
+    addSegment(g0 - 0.18, g1 + 0.18, gh, gh + 0.28, frameMat, 0, wallThick + 0.14);
+    addSegment(g0, g1, gh + 0.28, gh + 0.72, drumMat, 0, wallThick + 0.24);
+    cursor = g1;
+  }
+  addSegment(cursor, wallLen, 0, wallH, wallMat);
+  addSegment(cursor, wallLen, 0, 1.35, dadoMat, dadoOffset, 0.06);
+}
+
+/**
+ * Builds realistic 3D factory building architecture & environment shell:
+ * - Industrial Hangar with steel trusses, skylights, high-bay LEDs, AND real open walkable loading gates
+ * - Bright 3D Sun, glowing corona halo & clouds in the sky (visible from outside & through skylights!)
+ * - Outdoor industrial compound: asphalt ring road, loading apron, security fence, trees, cargo trucks,
+ *   and outdoor utility yard (Cooling Towers, Chillers, Compressors, Water Tanks) for large plants
+ * - Multi-story walkable Administrative Building (Ground, 2F, 3F) with glass curtain walls, desks & stairs!
  */
 export function buildFactoryEnvironmentGroup(
   L: number,
@@ -900,26 +1176,163 @@ export function buildFactoryEnvironmentGroup(
   H: number,
   envTheme: FactoryEnvironmentTheme,
   isDark: boolean,
-  isWalkMode: boolean
+  isWalkMode: boolean,
+  zones?: Array<{ name: string; type: string; position: { x: number; z: number }; dimensions: { length: number; width: number } }>
 ): THREE.Group {
   const envGroup = new THREE.Group();
-  const roofH = Math.max(6.2, H + 0.8);
-  const ridgeH = roofH + Math.min(3.4, W * 0.14);
+  const roofH = Math.max(6.8, H + 0.8);
+  const ridgeH = roofH + Math.min(4.8, Math.max(2.2, W * 0.06));
+  const isNight = envTheme === 'night_shift';
+  const isClean = envTheme === 'modern_cleanroom';
+  const isMega = L >= 100 || W >= 70;
+  const yardMargin = isMega ? 75 : 42;
 
-  // Outer industrial concrete yard apron surrounding the factory slab
-  const yardMat = new THREE.MeshStandardMaterial({
-    color: envTheme === 'night_shift' ? 0x0f172a : envTheme === 'open_daylight' ? 0x94a3b8 : 0x64748b,
-    roughness: 0.92,
-    metalness: 0.04,
+  // ─── 1. Sky Sun, Corona Halo & Soft Clouds (visible outside & in daylight) ───
+  if (!isNight) {
+    const sunDist = Math.max(160, Math.max(L, W) * 1.35);
+    const sunX = L * 0.85 + sunDist * 0.55;
+    const sunY = Math.max(85, sunDist * 0.42);
+    const sunZ = W * 0.15 - sunDist * 0.45;
+    const sunCore = new THREE.Mesh(
+      new THREE.SphereGeometry(isMega ? 16 : 9, 24, 18),
+      new THREE.MeshBasicMaterial({ color: 0xfffbeb, fog: false })
+    );
+    sunCore.position.set(sunX, sunY, sunZ);
+    envGroup.add(sunCore);
+
+    const sunHalo = new THREE.Mesh(
+      new THREE.SphereGeometry(isMega ? 26 : 14.5, 20, 14),
+      new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.28, fog: false, depthWrite: false })
+    );
+    sunHalo.position.set(sunX, sunY, sunZ);
+    envGroup.add(sunHalo);
+
+    // High-altitude sunlit clouds around the outdoor horizon
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.72, fog: false });
+    const cloudCoords = [
+      [L * 0.15, sunY * 0.82, -sunDist * 0.55, 28],
+      [L * 0.65, sunY * 0.9, -sunDist * 0.6, 34],
+      [L * 1.1, sunY * 0.78, W * 0.4, 30],
+      [L * 0.35, sunY * 0.86, W + sunDist * 0.55, 36],
+      [-sunDist * 0.45, sunY * 0.84, W * 0.65, 26],
+    ];
+    for (const [cx, cy, cz, cs] of cloudCoords) {
+      const puff1 = new THREE.Mesh(new THREE.SphereGeometry(cs * 0.42, 12, 8), cloudMat);
+      puff1.scale.set(1.6, 0.45, 0.9);
+      puff1.position.set(cx, cy, cz);
+      envGroup.add(puff1);
+      const puff2 = new THREE.Mesh(new THREE.SphereGeometry(cs * 0.32, 10, 8), cloudMat);
+      puff2.scale.set(1.4, 0.42, 0.85);
+      puff2.position.set(cx + cs * 0.45, cy - 1.5, cz + 4);
+      envGroup.add(puff2);
+    }
+  }
+
+  // ─── 2. Outer Industrial Site Compound, Asphalt Roads, Fence & Trees ─────────
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x0b1120 : isDark ? 0x1e293b : 0x94a3b8,
+    roughness: 0.94,
+    metalness: 0.03,
   });
-  const yard = new THREE.Mesh(new THREE.PlaneGeometry(L + 80, W + 80), yardMat);
+  const yard = new THREE.Mesh(new THREE.PlaneGeometry(L + yardMargin * 2, W + yardMargin * 2), groundMat);
   yard.rotation.x = -Math.PI / 2;
   yard.position.set(L / 2, -0.17, W / 2);
   yard.receiveShadow = true;
   envGroup.add(yard);
 
+  // Asphalt perimeter logistics ring road around the hangar
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x111827 : 0x334155,
+    roughness: 0.9,
+    metalness: 0.04,
+  });
+  const roadW = isMega ? 12 : 8;
+  const roadOff = isMega ? 16 : 11;
+  envGroup.add(createBoxPart(L + roadOff * 2 + roadW, 0.04, roadW, asphaltMat, L / 2, -0.14, W + roadOff, false));
+  envGroup.add(createBoxPart(L + roadOff * 2 + roadW, 0.04, roadW, asphaltMat, L / 2, -0.14, -roadOff, false));
+  envGroup.add(createBoxPart(roadW, 0.04, W + roadOff * 2, asphaltMat, -roadOff, -0.14, W / 2, false));
+  envGroup.add(createBoxPart(roadW, 0.04, W + roadOff * 2, asphaltMat, L + roadOff, -0.14, W / 2, false));
+
+  // Perimeter security fence posts + landscaped green trees along the outdoor site boundary
+  const fenceOffset = isMega ? 36 : 24;
+  const fenceMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.6 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+  const foliageMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x14532d : 0x15803d, roughness: 0.82 });
+  const treeSpacing = isMega ? 28 : 16;
+  for (let tx = -fenceOffset + 8; tx <= L + fenceOffset - 8; tx += treeSpacing) {
+    for (const tz of [-fenceOffset + 2.5, W + fenceOffset - 2.5]) {
+      envGroup.add(createCylinderPart(0.28, 0.36, 2.4, trunkMat, tx, 1.05, tz, 0, 0, 8));
+      const crown = new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 8), foliageMat);
+      crown.position.set(tx, 3.4, tz);
+      envGroup.add(crown);
+    }
+  }
+  // Low concrete site perimeter wall + steel rail
+  envGroup.add(createBoxPart(L + fenceOffset * 2, 1.8, 0.25, fenceMat, L / 2, 0.75, -fenceOffset, false));
+  envGroup.add(createBoxPart(L + fenceOffset * 2, 1.8, 0.25, fenceMat, L / 2, 0.75, W + fenceOffset, false));
+  envGroup.add(createBoxPart(0.25, 1.8, W + fenceOffset * 2, fenceMat, -fenceOffset, 0.75, W / 2, false));
+  envGroup.add(createBoxPart(0.25, 1.8, W + fenceOffset * 2, fenceMat, L + fenceOffset, 0.75, W / 2, false));
+
+  // Parked Cargo Delivery Trucks outside South/East loading bays
+  const truckCabMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4, metalness: 0.35 });
+  const trailerMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5, metalness: 0.15 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.9 });
+  const truckSpots = isMega
+    ? [
+        { x: L * 0.25, z: W + 15, ry: 0 },
+        { x: L * 0.72, z: W + 15, ry: 0 },
+        { x: L + 15, z: W * 0.35, ry: Math.PI / 2 },
+      ]
+    : [{ x: L * 0.5, z: W + 11, ry: 0 }];
+  for (const tr of truckSpots) {
+    const tg = new THREE.Group();
+    tg.position.set(tr.x, -0.12, tr.z);
+    tg.rotation.y = tr.ry;
+    tg.add(createBoxPart(9.5, 2.8, 2.5, trailerMat, -1.2, 2.1, 0, false));
+    tg.add(createBoxPart(2.8, 2.5, 2.4, truckCabMat, 5.1, 1.85, 0, false));
+    for (const wx of [-4.5, -2.5, 4.6]) {
+      tg.add(createCylinderPart(0.52, 0.52, 0.32, tireMat, wx, 0.52, 1.25, Math.PI / 2, 0, 12));
+      tg.add(createCylinderPart(0.52, 0.52, 0.32, tireMat, wx, 0.52, -1.25, Math.PI / 2, 0, 12));
+    }
+    envGroup.add(tg);
+  }
+
+  // Outdoor Utility Compound for Mega-Factories (Cooling Towers, 3 Chillers, 3 Compressors, Water Tanks!)
+  if (isMega) {
+    const utilBaseMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.85 });
+    const chillerMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.4, metalness: 0.55 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.78 });
+    const compMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.42, metalness: 0.5 });
+    const darkFanMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.7 });
+
+    // Outdoor concrete utility pad just outside South-West wall (W + 3 .. W + 11)
+    envGroup.add(createBoxPart(68, 0.24, 9, utilBaseMat, 42, -0.04, W + 6.5, false));
+    // 2 Cooling Towers with fan stacks
+    for (let i = 0; i < 2; i++) {
+      const cx = 14 + i * 7.5;
+      envGroup.add(createBoxPart(5.2, 4.2, 5.2, tankMat, cx, 2.1, W + 6.5, false));
+      envGroup.add(createCylinderPart(1.6, 1.9, 1.1, darkFanMat, cx, 4.75, W + 6.5, 0, 0, 16));
+    }
+    // 2 Cylindrical Water Storage Tanks & Pumps
+    for (let i = 0; i < 2; i++) {
+      envGroup.add(createCylinderPart(2.2, 2.2, 5.4, tankMat, 29 + i * 5.2, 2.7, W + 6.5, 0, 0, 18));
+    }
+    // 3 Industrial Chillers (330KW) with top condenser fans
+    for (let i = 0; i < 3; i++) {
+      const chx = 42 + i * 5.6;
+      envGroup.add(createBoxPart(4.4, 2.6, 2.6, chillerMat, chx, 1.3, W + 6.5, false));
+      envGroup.add(createCylinderPart(0.7, 0.7, 0.25, darkFanMat, chx - 1.1, 2.72, W + 6.5, 0, 0, 12));
+      envGroup.add(createCylinderPart(0.7, 0.7, 0.25, darkFanMat, chx + 1.1, 2.72, W + 6.5, 0, 0, 12));
+    }
+    // 3 Air Compressors (255KW) + air receiver tank
+    for (let i = 0; i < 3; i++) {
+      const cmx = 61 + i * 4.2;
+      envGroup.add(createBoxPart(3.0, 2.3, 2.2, compMat, cmx, 1.15, W + 6.5, false));
+    }
+    envGroup.add(createCylinderPart(0.85, 0.85, 3.8, chillerMat, 73.5, 1.9, W + 6.5, 0, 0, 14));
+  }
+
   if (envTheme === 'open_daylight') {
-    // Low architectural curb & sky horizon only — open industrial yard
     const curbMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65 });
     envGroup.add(createBoxPart(L + 0.4, 0.14, 0.14, curbMat, L / 2, 0.07, -0.07, false));
     envGroup.add(createBoxPart(L + 0.4, 0.14, 0.14, curbMat, L / 2, 0.07, W + 0.07, false));
@@ -928,9 +1341,7 @@ export function buildFactoryEnvironmentGroup(
     return envGroup;
   }
 
-  const isNight = envTheme === 'night_shift';
-  const isClean = envTheme === 'modern_cleanroom';
-
+  // ─── 3. Industrial Hangar Shell with Walkable Open Gates & Pitched Roof ──────
   const steelWallMat = new THREE.MeshStandardMaterial({
     color: isClean ? 0xf8fafc : isNight ? 0x1e293b : isDark ? 0x334155 : 0xdbe3ec,
     roughness: isClean ? 0.35 : 0.72,
@@ -959,102 +1370,207 @@ export function buildFactoryEnvironmentGroup(
     emissiveIntensity: isNight ? 0.15 : 0.55,
     roughness: 0.2,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.62,
     side: THREE.DoubleSide,
   });
   const lampHousingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.7 });
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: isNight ? 0xfef08a : 0xf8fafc,
-    emissiveIntensity: isNight ? 2.2 : 1.1,
+    emissiveIntensity: isNight ? 2.2 : 1.15,
     roughness: 0.2,
   });
-
-  // Back (North), Left (West), Right (East) full hangar walls — and Front (South) wall with wide roll-up loading gate when inside Walk Mode!
-  envGroup.add(createBoxPart(L + 0.4, roofH, 0.2, steelWallMat, L / 2, roofH / 2, -0.1, false));
-  envGroup.add(createBoxPart(0.2, roofH, W + 0.4, steelWallMat, -0.1, roofH / 2, W / 2, false));
-  envGroup.add(createBoxPart(0.2, roofH, W + 0.4, steelWallMat, L + 0.1, roofH / 2, W / 2, false));
-
-  // Industrial dado safety band along walls
-  envGroup.add(createBoxPart(L, 1.35, 0.06, lowerDadoMat, L / 2, 0.68, 0.03, false));
-  envGroup.add(createBoxPart(0.06, 1.35, W, lowerDadoMat, 0.03, 0.68, W / 2, false));
-  envGroup.add(createBoxPart(0.06, 1.35, W, lowerDadoMat, L - 0.03, 0.68, W / 2, false));
-
-  // Yellow/Black industrial loading bay roll-up door on West wall
-  const doorW = Math.min(4.8, W * 0.28);
-  const doorH = Math.min(4.2, roofH * 0.68);
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.6 });
   const safetyFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
-  envGroup.add(createBoxPart(0.08, doorH, doorW, doorMat, 0.06, doorH / 2, W * 0.75, false));
-  envGroup.add(createBoxPart(0.14, 0.22, doorW + 0.3, safetyFrameMat, 0.07, doorH + 0.11, W * 0.75, false));
+  const drumMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5, metalness: 0.65 });
 
-  // Panoramic cleanroom windows or industrial clerestory window strip on North wall
-  const winBandH = isClean ? 2.2 : 1.1;
-  const winBandY = isClean ? roofH * 0.55 : roofH - 1.05;
+  const gateW = isMega ? 8.0 : Math.min(5.0, L * 0.22);
+  const gateH = Math.min(5.2, roofH * 0.68);
+
+  // North wall (with wide central open gate so you can walk out North too!)
+  addWallWithOpenGates(
+    envGroup, L, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
+    [{ center: L * 0.5, width: gateW, height: gateH }],
+    'x', -0.11, 0.14
+  );
+  // West wall (with open loading bay gate)
+  addWallWithOpenGates(
+    envGroup, W, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
+    [{ center: W * 0.72, width: Math.min(gateW, W * 0.25), height: gateH }],
+    'z', -0.11, 0.14
+  );
+  // East wall (with open dispatch bay gate)
+  addWallWithOpenGates(
+    envGroup, W, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
+    [{ center: W * 0.42, width: Math.min(gateW, W * 0.25), height: gateH }],
+    'z', L + 0.11, -0.14
+  );
+
+  // Clerestory daylight window strip along North wall
+  const winBandH = isClean ? 2.2 : 1.2;
+  const winBandY = isClean ? roofH * 0.58 : roofH - 1.1;
   envGroup.add(createBoxPart(L * 0.88, winBandH, 0.05, skylightMat, L / 2, winBandY, 0.05, false));
 
-  // Full South wall + Steel Roof Trusses + Roof Panels + High-Bay Lamps visible inside Walk Mode (cutaway in bird's-eye orbit so orbit view stays unobstructed!)
-  const trussCount = Math.max(3, Math.min(10, Math.round(L / 6)));
+  // Steel Roof Trusses + Columns + High-Bay LEDs
+  const trussCount = isMega ? Math.max(8, Math.min(18, Math.round(L / 16))) : Math.max(3, Math.min(10, Math.round(L / 6)));
   for (let i = 0; i <= trussCount; i++) {
     const tx = (i / trussCount) * L;
-    // Vertical steel I-beam columns along both walls
-    envGroup.add(createBoxPart(0.24, roofH, 0.26, trussMat, tx, roofH / 2, 0.12, false));
-    envGroup.add(createBoxPart(0.24, roofH, 0.26, trussMat, tx, roofH / 2, W - 0.12, false));
+    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, 0.16, false));
+    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, W - 0.16, false));
 
     if (isWalkMode) {
-      // Horizontal lower tie-beam across the hangar
-      envGroup.add(createBoxPart(0.16, 0.22, W, trussMat, tx, roofH - 0.12, W / 2, false));
-      // Pitched rafters (left & right slopes meeting at ridgeH)
+      envGroup.add(createBoxPart(0.22, 0.28, W, trussMat, tx, roofH - 0.14, W / 2, false));
       const halfSpan = W / 2;
       const rise = ridgeH - roofH;
       const rafterLen = Math.hypot(halfSpan, rise);
       const slopeAngle = Math.atan2(rise, halfSpan);
 
-      const leftRafter = createBoxPart(0.14, 0.18, rafterLen, trussMat, tx, roofH + rise / 2, halfSpan / 2, false);
+      const leftRafter = createBoxPart(0.18, 0.22, rafterLen, trussMat, tx, roofH + rise / 2, halfSpan / 2, false);
       leftRafter.rotation.x = -slopeAngle;
       envGroup.add(leftRafter);
 
-      const rightRafter = createBoxPart(0.14, 0.18, rafterLen, trussMat, tx, roofH + rise / 2, W - halfSpan / 2, false);
+      const rightRafter = createBoxPart(0.18, 0.22, rafterLen, trussMat, tx, roofH + rise / 2, W - halfSpan / 2, false);
       rightRafter.rotation.x = slopeAngle;
       envGroup.add(rightRafter);
 
-      // Hanging Industrial High-Bay LED fixtures along each truss
       if (i > 0 && i < trussCount) {
-        [W * 0.25, W * 0.5, W * 0.75].forEach((lz) => {
-          const ly = roofH - 0.45;
-          envGroup.add(createCylinderPart(0.22, 0.34, 0.16, lampHousingMat, tx, ly, lz, 0, 0, 12));
-          envGroup.add(createCylinderPart(0.28, 0.28, 0.04, lampGlowMat, tx, ly - 0.09, lz, 0, 0, 12));
-        });
+        const lampRows = isMega ? [W * 0.2, W * 0.4, W * 0.6, W * 0.8] : [W * 0.25, W * 0.5, W * 0.75];
+        for (const lz of lampRows) {
+          const ly = roofH - 0.5;
+          envGroup.add(createCylinderPart(0.26, 0.4, 0.18, lampHousingMat, tx, ly, lz, 0, 0, 10));
+          envGroup.add(createCylinderPart(0.34, 0.34, 0.05, lampGlowMat, tx, ly - 0.1, lz, 0, 0, 10));
+        }
       }
     }
   }
 
   if (isWalkMode) {
-    // South wall (encloses the hangar completely when engineer is walking inside!)
-    envGroup.add(createBoxPart(L + 0.4, roofH, 0.2, steelWallMat, L / 2, roofH / 2, W + 0.1, false));
-    envGroup.add(createBoxPart(L, 1.35, 0.06, lowerDadoMat, L / 2, 0.68, W - 0.03, false));
+    // South wall with 2 wide OPEN walkable hangar doors so you can walk straight out into the sunshine!
+    const southGates = isMega
+      ? [
+          { center: L * 0.32, width: gateW + 2, height: gateH },
+          { center: L * 0.72, width: gateW + 2, height: gateH },
+        ]
+      : [{ center: L * 0.5, width: gateW, height: gateH }];
+    addWallWithOpenGates(
+      envGroup, L, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
+      southGates,
+      'x', W + 0.11, -0.14
+    );
 
-    // Pitched Hangar Roof Deck + Central Translucent Skylight Strip
-    const halfSpan = W / 2 + 0.3;
+    // Pitched Hangar Roof Deck + Translucent Skylight Strip (visible inside AND from outside!)
+    const halfSpan = W / 2 + 0.5;
     const rise = ridgeH - roofH;
     const slopeLen = Math.hypot(halfSpan, rise);
     const slopeAngle = Math.atan2(rise, halfSpan);
 
-    const northRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.6, slopeLen), roofSheetMat);
+    const northRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 1.0, slopeLen), roofSheetMat);
     northRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.25);
     northRoof.rotation.x = Math.PI / 2 - slopeAngle;
     envGroup.add(northRoof);
 
-    const southRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.6, slopeLen), roofSheetMat);
+    const southRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 1.0, slopeLen), roofSheetMat);
     southRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.75);
     southRoof.rotation.x = Math.PI / 2 + slopeAngle;
     envGroup.add(southRoof);
 
     // Ridge translucent daylight strip
-    const ridgeSky = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.86, Math.min(2.4, W * 0.14)), skylightMat);
-    ridgeSky.position.set(L / 2, ridgeH - 0.05, W / 2);
+    const ridgeSky = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.88, Math.min(4.2, W * 0.12)), skylightMat);
+    ridgeSky.position.set(L / 2, ridgeH - 0.04, W / 2);
     ridgeSky.rotation.x = Math.PI / 2;
     envGroup.add(ridgeSky);
+  }
+
+  // ─── 4. Multi-Story Walkable Administrative Office & Quality Lab Buildings ───
+  const adminSpecs = getAdminBuildingsForFactory(L, W, H, zones);
+  if (adminSpecs.length > 0) {
+    const slabMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72, metalness: 0.08 });
+    const officeWallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65, metalness: 0.06, side: THREE.DoubleSide });
+    const glassCurtainMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      roughness: 0.1,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+    });
+    const mullionMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.7 });
+    const deskWoodMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.62 });
+    const monitorMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x38bdf8, emissiveIntensity: 0.4 });
+    const stairMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.6, metalness: 0.45 });
+
+    for (const adm of adminSpecs) {
+      const bLen = adm.maxX - adm.minX;
+      const bWid = adm.maxZ - adm.minZ;
+      const bCx = (adm.minX + adm.maxX) / 2;
+      const bCz = (adm.minZ + adm.maxZ) / 2;
+      const fh = adm.floorHeightM;
+
+      for (let f = 0; f < adm.floors; f++) {
+        const yFloor = f * fh;
+        // Concrete floor slab for upper floors (leave stairwell cutout at stairMinX..stairMaxX on upper slabs visually)
+        if (f > 0) {
+          envGroup.add(createBoxPart(bLen, 0.22, bWid, slabMat, bCx, yFloor - 0.11, bCz, false));
+          // Safety glass balcony guardrail along South panoramic front overlooking the hangar!
+          envGroup.add(createBoxPart(bLen - 0.4, 1.05, 0.05, glassCurtainMat, bCx, yFloor + 0.55, adm.maxZ - 0.1, false));
+          envGroup.add(createBoxPart(bLen, 0.07, 0.09, mullionMat, bCx, yFloor + 1.08, adm.maxZ - 0.1, false));
+        }
+
+        // Corner & bay structural mullions
+        const colCount = Math.max(3, Math.round(bLen / 5.5));
+        for (let ci = 0; ci <= colCount; ci++) {
+          const cx = adm.minX + (ci / colCount) * bLen;
+          envGroup.add(createBoxPart(0.2, fh, 0.2, mullionMat, cx, yFloor + fh / 2, adm.maxZ - 0.08, false));
+          envGroup.add(createBoxPart(0.2, fh, 0.2, mullionMat, cx, yFloor + fh / 2, adm.minZ + 0.08, false));
+        }
+        // Full panoramic glass curtain window on upper floors facing the production floor (+Z)
+        if (f > 0) {
+          envGroup.add(createBoxPart(bLen - 0.2, fh - 0.25, 0.04, glassCurtainMat, bCx, yFloor + fh / 2, adm.maxZ - 0.04, false));
+        } else {
+          // Ground floor side walls with wide open entrance facing the hangar
+          envGroup.add(createBoxPart(0.18, fh, bWid, officeWallMat, adm.minX + 0.09, yFloor + fh / 2, bCz, false));
+          envGroup.add(createBoxPart(0.18, fh, bWid, officeWallMat, adm.maxX - 0.09, yFloor + fh / 2, bCz, false));
+        }
+
+        // Interior Office Furniture (Desks + Monitors + Conference Table on every floor!)
+        const deskCount = Math.max(2, Math.min(5, Math.floor((bLen - 8) / 3.6)));
+        for (let di = 0; di < deskCount; di++) {
+          const dx = adm.minX + 8.5 + di * 3.4;
+          if (dx > adm.maxX - 2.2) break;
+          const dz = adm.minZ + bWid * 0.35;
+          envGroup.add(createBoxPart(1.6, 0.06, 0.85, deskWoodMat, dx, yFloor + 0.76, dz, false));
+          envGroup.add(createBoxPart(0.08, 0.74, 0.78, mullionMat, dx - 0.72, yFloor + 0.37, dz, false));
+          envGroup.add(createBoxPart(0.08, 0.74, 0.78, mullionMat, dx + 0.72, yFloor + 0.37, dz, false));
+          envGroup.add(createBoxPart(0.55, 0.34, 0.04, monitorMat, dx, yFloor + 1.02, dz - 0.18, false));
+        }
+
+        // Stepped walkable staircase connecting Floor f -> Floor f+1
+        if (f < adm.floors - 1) {
+          const stepsCount = 12;
+          const sLen = adm.stairMaxX - adm.stairMinX;
+          const sWid = adm.stairMaxZ - adm.stairMinZ;
+          const sCz = (adm.stairMinZ + adm.stairMaxZ) / 2;
+          const goingUpRight = f % 2 === 0;
+          for (let st = 0; st < stepsCount; st++) {
+            const frac = (st + 0.5) / stepsCount;
+            const sx = goingUpRight
+              ? adm.stairMinX + frac * sLen
+              : adm.stairMaxX - frac * sLen;
+            const sy = yFloor + ((st + 1) / stepsCount) * fh;
+            envGroup.add(createBoxPart(sLen / stepsCount + 0.06, 0.16, sWid, stairMat, sx, sy - 0.08, sCz, false));
+          }
+          // Stair handrail
+          const railLen = Math.hypot(sLen, fh);
+          const railAngle = Math.atan2(fh, sLen);
+          const rail = createBoxPart(railLen, 0.06, 0.06, safetyFrameMat, (adm.stairMinX + adm.stairMaxX) / 2, yFloor + fh / 2 + 0.95, adm.stairMaxZ - 0.05, false);
+          rail.rotation.z = goingUpRight ? railAngle : -railAngle;
+          envGroup.add(rail);
+        }
+      }
+
+      // Roof cap of the Administrative Building
+      const topY = adm.floors * fh;
+      envGroup.add(createBoxPart(bLen + 0.4, 0.24, bWid + 0.4, slabMat, bCx, topY + 0.12, bCz, false));
+    }
   }
 
   return envGroup;

@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { projectJsonText } from '../../utils/importNotes';
-import { Check, Copy, Download, FolderOpen, Pencil, Plus, Save, Trash2, Upload, X } from 'lucide-react';
+import { Building2, Check, Copy, Download, FolderOpen, Pencil, Plus, Save, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { createDesertAirCoolerProject } from '../../data/sampleProject';
+import { createMegaFactoryReferenceProject } from '../../data/megaFactoryReferenceProject';
 import { saveProjectToDb } from '../../storage/indexedDb';
 import { getT } from '../../i18n/translations';
 
@@ -19,6 +20,7 @@ export const ProjectsModule: React.FC = () => {
   const renameProjectById = useAppStore((s) => s.renameProjectById);
   const saveCurrentProject = useAppStore((s) => s.saveCurrentProject);
   const importProjectJson = useAppStore((s) => s.importProjectJson);
+  const setViewportMode = useAppStore((s) => s.setViewportMode);
   const setToast = useAppStore((s) => s.setToast);
 
   const t = getT(language);
@@ -78,6 +80,30 @@ export const ProjectsModule: React.FC = () => {
     await openProjectById(sample.id);
     setToast(
       isAr ? 'تم إنشاء نسخة جديدة من مشروع الخط النموذجي' : 'Created fresh Desert Air Cooler acceptance project',
+      'success'
+    );
+  };
+
+  const handleLoadMegaReference = async () => {
+    const existing = projectsList.find((p) => p.id === 'proj_mega_factory_ref');
+    if (existing) {
+      await openProjectById(existing.id);
+      setViewportMode('3d');
+      setToast(
+        isAr ? 'تم فتح المصنع الاسترشادي المتكامل (247م × 151م)' : 'Opened Mega-Factory Reference Project (247m × 151m)',
+        'success'
+      );
+      return;
+    }
+    const mega = createMegaFactoryReferenceProject();
+    await saveProjectToDb(mega);
+    await useAppStore.getState().bootstrap();
+    await openProjectById(mega.id);
+    setViewportMode('3d');
+    setToast(
+      isAr
+        ? 'تم تحميل المصنع الاسترشادي المتكامل (247م × 151م) — يمكنك حذفه لاحقاً من قائمة المشاريع'
+        : 'Loaded Mega-Factory Reference Project (247m × 151m) — deletable anytime from Saved Projects',
       'success'
     );
   };
@@ -267,6 +293,19 @@ export const ProjectsModule: React.FC = () => {
             {t.projects.sampleLine}
           </button>
         </div>
+        <button
+          type="button"
+          data-testid="btn-load-mega-reference"
+          onClick={handleLoadMegaReference}
+          className="mt-1 flex w-full items-center justify-center gap-1.5 rounded bg-emerald-600 hover:bg-emerald-700 px-2.5 py-2 text-[11px] font-semibold text-white shadow-sm transition-colors"
+        >
+          <Building2 className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isAr
+              ? 'فتح المصنع الاسترشادي المتكامل (247م × 151م)'
+              : 'Open Reference Mega-Factory (247m × 151m)'}
+          </span>
+        </button>
       </section>
 
       {/* Saved Projects in IndexedDB */}

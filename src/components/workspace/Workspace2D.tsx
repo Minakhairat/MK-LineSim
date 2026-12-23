@@ -93,7 +93,7 @@ export const Workspace2D: React.FC = () => {
     const pad = el.clientWidth < 640 ? 28 : 80;
     const cw = Math.max(80, el.clientWidth - pad);
     const ch = Math.max(80, el.clientHeight - pad);
-    const scale = Math.max(8, Math.min(80, Math.min(cw / project.factory.lengthM, ch / project.factory.widthM)));
+    const scale = Math.max(1.4, Math.min(80, Math.min(cw / project.factory.lengthM, ch / project.factory.widthM)));
     setPxPerM(scale);
     setPan({
       x: (el.clientWidth - project.factory.lengthM * scale) / 2,
@@ -125,7 +125,7 @@ export const Workspace2D: React.FC = () => {
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const nextScale = Math.max(6, Math.min(120, pxPerM * factor));
+    const nextScale = Math.max(1.1, Math.min(120, pxPerM * factor));
     const ratio = nextScale / pxPerM;
     setPan({
       x: mx - (mx - pan.x) * ratio,
@@ -188,7 +188,7 @@ export const Workspace2D: React.FC = () => {
         const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
         const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
         const factor = dist / pinchStartRef.current.dist;
-        const nextScale = Math.max(6, Math.min(120, pinchStartRef.current.scale * factor));
+        const nextScale = Math.max(1.1, Math.min(120, pinchStartRef.current.scale * factor));
         const ratio = nextScale / pinchStartRef.current.scale;
         setPan({
           x: midX - (pinchStartRef.current.midX - pinchStartRef.current.panX) * ratio,
@@ -754,7 +754,7 @@ export const Workspace2D: React.FC = () => {
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
         <button
-          onClick={() => setPxPerM((s) => Math.max(6, s * 0.85))}
+          onClick={() => setPxPerM((s) => Math.max(1.1, s * 0.85))}
           title="-"
           className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
         >

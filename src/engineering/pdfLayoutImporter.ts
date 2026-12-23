@@ -702,11 +702,11 @@ export async function parsePdfLayoutToProject(params: {
           }));
 
         // Anti-summary guard: if this is a dense AutoCAD master-plan with many real labeled elements,
-        // never let a sparse Vision summary (<35% of real labels) discard the factory — fall through to exact CAD reconstruction!
+        // never let a sparse Vision summary (<55% of real labels) discard the factory — fall through to exact CAD reconstruction!
         const visionIsTooSparse =
           isDenseAutoCadPdf &&
           semanticBoxes.length >= 15 &&
-          vBoxes.length < Math.min(12, Math.floor(semanticBoxes.length * 0.35));
+          vBoxes.length < Math.max(10, Math.floor(semanticBoxes.length * 0.55));
 
         if (vBoxes.length > 0 && !visionIsTooSparse) {
           return buildProjectFromCadGeometry({

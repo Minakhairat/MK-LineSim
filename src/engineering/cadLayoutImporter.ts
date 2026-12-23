@@ -615,9 +615,19 @@ function classifyCadItem(
     };
   }
 
+  // Epoxy coating / curing oven lines (check BEFORE generic conveyors so "Epoxy line" renders as 3D Epoxy Curing Oven!)
+  if (/epoxy|ايبوكسي|إيبوكسي/i.test(combined)) {
+    return {
+      kind: 'machine',
+      category: 'painting_equipment',
+      color: '#D97706',
+      heightM: 3.4,
+    };
+  }
+
   // Conveyors & production/assembly lines (check BEFORE zones so "Air cooler line 1" isn't confused with area)
   if (
-    /\b(?:microwave|air\s*cooler|sda|epoxy|extrusion|assembly|packing|production)\s+line\b|conv|belt|roller|سير|ناقل/i.test(
+    /\b(?:microwave|air\s*cooler|sda|extrusion|assembly|packing|production)\s+line\b|conv|belt|roller|سير|ناقل/i.test(
       combined
     ) ||
     (aspect >= 2.7 && minDim >= 0.35 && minDim <= 2.4 && maxDim >= 1.8 && !/zone|warehouse|مخزن|مكاتب/i.test(combined))
@@ -689,14 +699,14 @@ function classifyCadItem(
   if (/\bpress(?:es)?\b|stamp|bend|punch|shear|brake|مكبس|تناي|ثني|مقص/i.test(combined)) {
     return { kind: 'machine', category: 'hydraulic_press', color: '#B91C1C', heightM: 2.4 };
   }
-  if (/weld|spot|arc|لحام/i.test(combined)) {
+  if (/weld|spot|arc|لحام|بنط/i.test(combined)) {
     return { kind: 'machine', category: 'welding_machine', color: '#EA580C', heightM: 2.1 };
   }
   if (/cnc|mill|lathe|drill|cut|laser|مخرط|فريز|ليزر|تقطيع/i.test(combined)) {
     return { kind: 'machine', category: 'cnc_machine', color: '#1D4ED8', heightM: 2.2 };
   }
-  if (/paint|coat|oven|spray|دهان|فرن|طلاء/i.test(combined)) {
-    return { kind: 'machine', category: 'painting_equipment', color: '#D97706', heightM: 2.5 };
+  if (/paint|coat|oven|spray|epoxy|ايبوكسي|إيبوكسي|دهان|فرن|طلاء/i.test(combined)) {
+    return { kind: 'machine', category: 'painting_equipment', color: '#D97706', heightM: 3.2 };
   }
   if (/print|label|طباع/i.test(combined)) {
     return { kind: 'machine', category: 'labeling_machine', color: '#7C3AED', heightM: 2.0 };
