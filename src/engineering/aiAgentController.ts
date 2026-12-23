@@ -13,6 +13,7 @@ import {
 import { DecisionLabTabId } from '../store/useAppStore';
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
+import { autoFixProjectIssues } from '../simulation/autoWire';
 import { runMonteCarloReplicationsAsync, MonteCarloReport } from './monteCarloEngine';
 import { runTocOptimizationStudyAsync, TocOptimizationReport } from './lineBalancingEngine';
 import { AiLineBlueprint, AiStationRole, compileBlueprintToProject } from './aiBlueprintCompiler';
@@ -239,6 +240,14 @@ export type AiAppCommand =
       enabled: boolean;
     }
   | {
+      type: 'toggle_spaghetti_overlay';
+      enabled: boolean;
+    }
+  | {
+      type: 'toggle_walk_mode';
+      enabled: boolean;
+    }
+  | {
       type: 'set_language';
       language: AppLanguage;
     }
@@ -265,6 +274,8 @@ export interface AiExecutorBridge {
   setLatestMonteCarloReport: (rep: MonteCarloReport | null) => void;
   setLatestTocReport: (rep: TocOptimizationReport | null) => void;
   setGuidedModeOpen: (open: boolean) => void;
+  setSpaghettiOverlayEnabled?: (enabled: boolean) => void;
+  setWalkMode3D?: (enabled: boolean) => void;
   setLanguage: (lang: AppLanguage) => void;
   commitProjectEdit: (updater: (draft: ProjectData) => void) => void;
   importProjectJson: (raw: string) => Promise<boolean>;
@@ -408,7 +419,10 @@ export async function executeAiCommands(
           labelAr: `بناء خط الإنتاج 2D/3D: ${cmd.blueprint.projectName}`,
           labelEn: `Build 2D/3D line: ${cmd.blueprint.projectName}`,
         });
-        const compiled = compileBlueprintToProject(cmd.blueprint);
+        let compiled = compileBlueprintToProject(cmd.blueprint);
+        if (validateProject(compiled).length > 0) {
+          compiled = autoFixProjectIssues(compiled);
+        }
         const issues = validateProject(compiled);
         const errCnt = issues.filter((x) => x.severity === 'error').length;
         const ok = await bridge.importProjectJson(JSON.stringify(compiled));
@@ -1603,23 +1617,69 @@ export async function executeAiCommands(
           id: logId,
           type: cmd.type,
           status: 'running',
-          labelAr: 'تشغيل الإصلاح التلقائي للتخطيط والتوصيلات والحدود',
-          labelEn: 'Run automatic layout & wiring repair',
+          labelAr: 'تشغيل الإصلاح التلقائي الشامل (الأبعاد، السيور، المسارات، والتداخلات)',
+          labelEn: 'Run comprehensive auto-repair (bounds, conveyors, routes, overlaps)',
         });
         if (bridge.autoFixIssues) {
           bridge.autoFixIssues();
         } else {
           bridge.commitProjectEdit((draft) => {
-            reshapeLayoutInPlace(draft, { shape: 'straight' });
+            const fixed = autoFixProjectIssues(draft);
+            Object.assign(draft, fixed);
           });
         }
         await yieldFrame(70);
-        const rem = validateProject(bridge.getProject()).filter((x) => x.severity === 'error').length;
+        const remErrors = validateProject(bridge.getProject()).filter((x) => x.severity === 'error');
+        const remPreview = remErrors.slice(0, 2).map((e) => e.message).join(' | ');
         updateLog(entry, {
-          status: 'done',
-          detailAr: `الأخطاء المتبقية بعد الإصلاح: ${rem}`,
-          detailEn: `Remaining errors after fix: ${rem}`,
+          status: remErrors.length > 0 ? 'error' : 'done',
+          detailAr:
+            remErrors.length === 0
+              ? 'تم الإصلاح الكامل — 0 أخطاء هندسية متبقية!'
+              : `تبقى ${remErrors.length} أخطاء: ${remPreview}`,
+          detailEn:
+            remErrors.length === 0
+              ? 'Fully repaired — 0 validation errors remaining!'
+              : `${remErrors.length} error(s) remaining: ${remPreview}`,
         });
+      } else if (cmd.type === 'toggle_spaghetti_overlay') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: cmd.enabled
+            ? 'تفعيل خريطة الإسباجتي ومسار الميلك مان على المخطط 2D'
+            : 'إخفاء طبقة خريطة الإسباجتي',
+          labelEn: cmd.enabled
+            ? 'Enable Spaghetti Diagram & Milk-Run 2D overlay'
+            : 'Hide Spaghetti Diagram overlay',
+        });
+        bridge.setSpaghettiOverlayEnabled?.(Boolean(cmd.enabled));
+        if (cmd.enabled) {
+          bridge.setActiveModule('layout');
+          bridge.setViewportMode('2d');
+        }
+        await yieldFrame(60);
+        updateLog(entry, { status: 'done' });
+      } else if (cmd.type === 'toggle_walk_mode') {
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: cmd.enabled
+            ? 'تشغيل وضع التجول الميداني للمهندس داخل المصنع (3D First-Person Walk)'
+            : 'إنهاء وضع التجول 3D والعودة للكاميرا العادية',
+          labelEn: cmd.enabled
+            ? 'Launch 3D First-Person Engineer Walkthrough Mode'
+            : 'Exit 3D Walkthrough Mode',
+        });
+        if (cmd.enabled) {
+          bridge.setActiveModule('layout');
+          bridge.setViewportMode('3d');
+        }
+        bridge.setWalkMode3D?.(Boolean(cmd.enabled));
+        await yieldFrame(70);
+        updateLog(entry, { status: 'done' });
       } else if (cmd.type === 'audit_model') {
         const entry = pushLog({
           id: logId,

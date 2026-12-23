@@ -1,7 +1,18 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Compass,
+  Footprints,
+  MapPin,
+  RotateCcw,
+  X,
+} from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
   buildEquipmentGroup,
@@ -17,6 +28,9 @@ import {
   HEATMAP_LEGEND_STOPS,
   resolveHeatmapActiveTimeSec,
 } from '../../simulation/heatmap';
+
+const EYE_HEIGHT_M = 1.68;
+const STEP_LENGTH_M = 0.72;
 
 const STATUS_COLORS: Record<MachineRuntimeStatus, number> = {
   running: 0x16a34a,
@@ -51,6 +65,17 @@ const isSoftwareGl = (() => {
   }
 })();
 
+interface WalkHudStats {
+  x: number;
+  z: number;
+  distanceM: number;
+  steps: number;
+  headingDeg: number;
+  nearestName: string | null;
+  nearestDistM: number | null;
+  nearestStatus: MachineRuntimeStatus | null;
+}
+
 export const Workspace3D: React.FC = () => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
@@ -60,10 +85,24 @@ export const Workspace3D: React.FC = () => {
   const visualVariant = useAppStore((s) => s.visualVariant);
   const layersVisible = useAppStore((s) => s.layersVisible);
   const heatmapOverlayEnabled = useAppStore((s) => s.heatmapOverlayEnabled);
+  const walkMode3D = useAppStore((s) => s.walkMode3D);
+  const setWalkMode3D = useAppStore((s) => s.setWalkMode3D);
   const theme = useAppStore((s) => s.theme);
   const language = useAppStore((s) => s.language);
   const simSnapshot = useAppStore((s) => s.simSnapshot);
   const t = getT(language);
+  const isAr = language === 'ar';
+
+  const [walkStats, setWalkStats] = useState<WalkHudStats>({
+    x: 2,
+    z: 2,
+    distanceM: 0,
+    steps: 0,
+    headingDeg: 0,
+    nearestName: null,
+    nearestDistM: null,
+    nearestStatus: null,
+  });
 
   // Refs for stable WebGL loop
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -86,6 +125,29 @@ export const Workspace3D: React.FC = () => {
 
   const targetCamPos = useRef<THREE.Vector3 | null>(null);
   const targetOrbitCenter = useRef<THREE.Vector3 | null>(null);
+
+  // First-person walkthrough live state (mutated inside animation loop for zero React overhead)
+  const walkRef = useRef({
+    x: 2,
+    z: 2,
+    yaw: 0,
+    pitch: -0.05,
+    bobPhase: 0,
+    distanceM: 0,
+    lastHudSyncMs: 0,
+    keys: {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      turnLeft: false,
+      turnRight: false,
+      sprint: false,
+    },
+    lookDragging: false,
+    lastMouseX: 0,
+    lastMouseY: 0,
+  });
 
   const storeRef = useRef(useAppStore.getState());
   storeRef.current = useAppStore.getState();
@@ -221,6 +283,14 @@ export const Workspace3D: React.FC = () => {
     };
 
     const onPointerDown = (ev: PointerEvent) => {
+      if (storeRef.current.walkMode3D) {
+        if (ev.button === 0) {
+          walkRef.current.lookDragging = true;
+          walkRef.current.lastMouseX = ev.clientX;
+          walkRef.current.lastMouseY = ev.clientY;
+        }
+        return;
+      }
       if (ev.button !== 0) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -261,6 +331,21 @@ export const Workspace3D: React.FC = () => {
     };
 
     const onPointerMove = (ev: PointerEvent) => {
+      if (storeRef.current.walkMode3D) {
+        const w = walkRef.current;
+        if (document.pointerLockElement === renderer.domElement) {
+          w.yaw -= ev.movementX * 0.0028;
+          w.pitch = Math.max(-1.18, Math.min(1.18, w.pitch - ev.movementY * 0.0024));
+        } else if (w.lookDragging) {
+          const dx = ev.clientX - w.lastMouseX;
+          const dy = ev.clientY - w.lastMouseY;
+          w.lastMouseX = ev.clientX;
+          w.lastMouseY = ev.clientY;
+          w.yaw -= dx * 0.0045;
+          w.pitch = Math.max(-1.18, Math.min(1.18, w.pitch - dy * 0.0038));
+        }
+        return;
+      }
       if (!draggingId || !dragKind) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
@@ -297,19 +382,116 @@ export const Workspace3D: React.FC = () => {
     };
 
     const onPointerUp = () => {
+      if (walkRef.current.lookDragging) {
+        walkRef.current.lookDragging = false;
+      }
       if (draggingId) {
         draggingId = null;
         dragKind = null;
-        controls.enabled = true;
+        if (!storeRef.current.walkMode3D) {
+          controls.enabled = true;
+        }
         if (didDragMove) {
           storeRef.current.saveCurrentProject();
         }
       }
     };
 
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (!storeRef.current.walkMode3D) return;
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = walkRef.current.keys;
+      switch (ev.code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          k.forward = true;
+          ev.preventDefault();
+          break;
+        case 'KeyS':
+        case 'ArrowDown':
+          k.backward = true;
+          ev.preventDefault();
+          break;
+        case 'KeyA':
+          k.left = true;
+          ev.preventDefault();
+          break;
+        case 'KeyD':
+          k.right = true;
+          ev.preventDefault();
+          break;
+        case 'ArrowLeft':
+        case 'KeyQ':
+          k.turnLeft = true;
+          ev.preventDefault();
+          break;
+        case 'ArrowRight':
+        case 'KeyE':
+          k.turnRight = true;
+          ev.preventDefault();
+          break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          k.sprint = true;
+          break;
+        case 'Escape':
+          if (document.pointerLockElement === renderer.domElement) {
+            document.exitPointerLock?.();
+          }
+          storeRef.current.setWalkMode3D(false);
+          break;
+      }
+    };
+
+    const onKeyUp = (ev: KeyboardEvent) => {
+      const k = walkRef.current.keys;
+      switch (ev.code) {
+        case 'KeyW':
+        case 'ArrowUp':
+          k.forward = false;
+          break;
+        case 'KeyS':
+        case 'ArrowDown':
+          k.backward = false;
+          break;
+        case 'KeyA':
+          k.left = false;
+          break;
+        case 'KeyD':
+          k.right = false;
+          break;
+        case 'ArrowLeft':
+        case 'KeyQ':
+          k.turnLeft = false;
+          break;
+        case 'ArrowRight':
+        case 'KeyE':
+          k.turnRight = false;
+          break;
+        case 'ShiftLeft':
+        case 'ShiftRight':
+          k.sprint = false;
+          break;
+      }
+    };
+
+    const onDoubleClick = () => {
+      if (storeRef.current.walkMode3D && renderer.domElement.requestPointerLock) {
+        try {
+          renderer.domElement.requestPointerLock();
+        } catch {
+          // Pointer lock optional
+        }
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
 
     // ResizeObserver for split-pane / responsive resizing
     const ro = new ResizeObserver(() => {
@@ -345,6 +527,8 @@ export const Workspace3D: React.FC = () => {
       frameId = window.setTimeout(poll, 5);
     }
 
+    const walkEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
     function tick() {
       if (disposed) return;
       timer.update();
@@ -356,18 +540,90 @@ export const Workspace3D: React.FC = () => {
         st.tickSimulation(delta);
       }
 
-      // Smooth exponential camera preset transition
-      if (targetCamPos.current && targetOrbitCenter.current) {
-        const alpha = 1 - Math.exp(-8 * delta);
-        camera.position.lerp(targetCamPos.current, alpha);
-        controls.target.lerp(targetOrbitCenter.current, alpha);
-        if (camera.position.distanceTo(targetCamPos.current) < 0.05) {
-          targetCamPos.current = null;
-          targetOrbitCenter.current = null;
+      if (st.walkMode3D) {
+        // First-Person Engineer Walkthrough physics & camera
+        const w = walkRef.current;
+        const k = w.keys;
+        const turnSpeed = 1.85;
+        if (k.turnLeft) w.yaw += turnSpeed * delta;
+        if (k.turnRight) w.yaw -= turnSpeed * delta;
+
+        const moveSpeed = k.sprint ? 2.85 : 1.5;
+        const fwd = (k.forward ? 1 : 0) - (k.backward ? 1 : 0);
+        const strafe = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+
+        let movedDist = 0;
+        if (fwd !== 0 || strafe !== 0) {
+          const mag = Math.hypot(fwd, strafe) || 1;
+          const nf = fwd / mag;
+          const ns = strafe / mag;
+          // Three.js camera looks down -Z when yaw=0: forward=(-sin(yaw), -cos(yaw)), right=(cos(yaw), -sin(yaw))
+          const sinY = Math.sin(w.yaw);
+          const cosY = Math.cos(w.yaw);
+          const vx = (-sinY * nf + cosY * ns) * moveSpeed * delta;
+          const vz = (-cosY * nf - sinY * ns) * moveSpeed * delta;
+          const maxL = Math.max(2, st.project.factory.lengthM - 0.65);
+          const maxW = Math.max(2, st.project.factory.widthM - 0.65);
+          const nx = Math.max(0.65, Math.min(maxL, w.x + vx));
+          const nz = Math.max(0.65, Math.min(maxW, w.z + vz));
+          movedDist = Math.hypot(nx - w.x, nz - w.z);
+          w.x = nx;
+          w.z = nz;
+          w.distanceM += movedDist;
+          w.bobPhase += delta * (k.sprint ? 11.5 : 8.2);
+        } else {
+          // Settle head-bob smoothly
+          w.bobPhase *= Math.max(0, 1 - 6 * delta);
         }
+
+        const bobY = movedDist > 0.0001 ? Math.sin(w.bobPhase) * 0.032 : 0;
+        camera.position.set(w.x, EYE_HEIGHT_M + bobY, w.z);
+        walkEuler.set(w.pitch, w.yaw, 0, 'YXZ');
+        camera.quaternion.setFromEuler(walkEuler);
+
+        const nowMs = performance.now();
+        if (nowMs - w.lastHudSyncMs > 160) {
+          w.lastHudSyncMs = nowMs;
+          let nearestName: string | null = null;
+          let nearestDistM: number | null = null;
+          let nearestStatus: MachineRuntimeStatus | null = null;
+          let bestDist = 6.0;
+          for (const obj of st.project.layoutObjects) {
+            if (obj.kind === 'conveyor') continue;
+            const d = Math.hypot(obj.geometry.position.x - w.x, obj.geometry.position.z - w.z);
+            if (d < bestDist) {
+              bestDist = d;
+              nearestName = obj.name;
+              nearestDistM = Math.round(d * 10) / 10;
+              nearestStatus = st.simSnapshot.objects[obj.id]?.status || null;
+            }
+          }
+          const headingDeg = ((Math.round((-w.yaw * 180) / Math.PI) % 360) + 360) % 360;
+          setWalkStats({
+            x: Math.round(w.x * 10) / 10,
+            z: Math.round(w.z * 10) / 10,
+            distanceM: Math.round(w.distanceM * 10) / 10,
+            steps: Math.round(w.distanceM / STEP_LENGTH_M),
+            headingDeg,
+            nearestName,
+            nearestDistM,
+            nearestStatus,
+          });
+        }
+      } else {
+        // Smooth exponential camera preset transition
+        if (targetCamPos.current && targetOrbitCenter.current) {
+          const alpha = 1 - Math.exp(-8 * delta);
+          camera.position.lerp(targetCamPos.current, alpha);
+          controls.target.lerp(targetOrbitCenter.current, alpha);
+          if (camera.position.distanceTo(targetCamPos.current) < 0.05) {
+            targetCamPos.current = null;
+            targetOrbitCenter.current = null;
+          }
+        }
+        controls.update();
       }
 
-      controls.update();
       renderer.render(scene, camera);
 
       if (isSoftwareGl) afterDraw(tick);
@@ -382,8 +638,11 @@ export const Workspace3D: React.FC = () => {
       clearTimeout(frameId);
       ro.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       storeRef.current.register3DCapture(null);
 
       disposeThreeObject(scene);
@@ -406,8 +665,109 @@ export const Workspace3D: React.FC = () => {
     scene.fog = new THREE.FogExp2(bgHex, 0.0045);
   }, [theme]);
 
+  // First-Person Walk Mode entry & exit camera setup
+  const placeEngineerAt = (x: number, z: number, lookAtX: number, lookAtZ: number, resetCounter = false) => {
+    const fL = project.factory.lengthM;
+    const fW = project.factory.widthM;
+    const cx = Math.max(0.8, Math.min(fL - 0.8, x));
+    const cz = Math.max(0.8, Math.min(fW - 0.8, z));
+    const dx = lookAtX - cx;
+    const dz = lookAtZ - cz;
+    const yaw = Math.atan2(-dx, -dz);
+    const w = walkRef.current;
+    w.x = cx;
+    w.z = cz;
+    w.yaw = yaw;
+    w.pitch = -0.05;
+    if (resetCounter) w.distanceM = 0;
+    w.lastHudSyncMs = 0;
+    setWalkStats((prev) => ({
+      ...prev,
+      x: Math.round(cx * 10) / 10,
+      z: Math.round(cz * 10) / 10,
+      distanceM: resetCounter ? 0 : prev.distanceM,
+      steps: resetCounter ? 0 : prev.steps,
+      headingDeg: ((Math.round((-yaw * 180) / Math.PI) % 360) + 360) % 360,
+    }));
+  };
+
+  const nudgeWalkStep = (fwdDir: number, strafeDir = 0, turnDir = 0) => {
+    const w = walkRef.current;
+    if (turnDir !== 0) {
+      w.yaw += turnDir * 0.28;
+    }
+    if (fwdDir !== 0 || strafeDir !== 0) {
+      const sinY = Math.sin(w.yaw);
+      const cosY = Math.cos(w.yaw);
+      const stepDist = 1.1;
+      const vx = (-sinY * fwdDir + cosY * strafeDir) * stepDist;
+      const vz = (-cosY * fwdDir - sinY * strafeDir) * stepDist;
+      const nx = Math.max(0.65, Math.min(project.factory.lengthM - 0.65, w.x + vx));
+      const nz = Math.max(0.65, Math.min(project.factory.widthM - 0.65, w.z + vz));
+      w.distanceM += Math.hypot(nx - w.x, nz - w.z);
+      w.x = nx;
+      w.z = nz;
+    }
+    w.lastHudSyncMs = 0;
+    setWalkStats((prev) => ({
+      ...prev,
+      x: Math.round(w.x * 10) / 10,
+      z: Math.round(w.z * 10) / 10,
+      distanceM: Math.round(w.distanceM * 10) / 10,
+      steps: Math.round(w.distanceM / STEP_LENGTH_M),
+      headingDeg: ((Math.round((-w.yaw * 180) / Math.PI) % 360) + 360) % 360,
+    }));
+  };
+
+  useEffect(() => {
+    const cam = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!cam || !controls) return;
+
+    if (walkMode3D) {
+      controls.enabled = false;
+      targetCamPos.current = null;
+      targetOrbitCenter.current = null;
+      cam.fov = 64;
+      cam.updateProjectionMatrix();
+
+      const firstMachine =
+        project.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation') ||
+        project.layoutObjects[0];
+      const fL = project.factory.lengthM;
+      const fW = project.factory.widthM;
+      const spawnX = firstMachine ? Math.max(1.2, firstMachine.geometry.position.x - 2.6) : 2.0;
+      const spawnZ = firstMachine ? Math.min(fW - 1.2, firstMachine.geometry.position.z + 2.8) : fW - 2.0;
+      placeEngineerAt(spawnX, spawnZ, fL * 0.5, fW * 0.5, true);
+    } else {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      walkRef.current.keys = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        turnLeft: false,
+        turnRight: false,
+        sprint: false,
+      };
+      walkRef.current.lookDragging = false;
+      controls.enabled = true;
+      cam.fov = 46;
+      cam.updateProjectionMatrix();
+      const f = project.factory;
+      const cx = f.lengthM / 2;
+      const cz = f.widthM / 2;
+      const span = Math.max(f.lengthM, f.widthM);
+      targetCamPos.current = new THREE.Vector3(cx, Math.max(15, span * 0.65), f.widthM + span * 0.45);
+      targetOrbitCenter.current = new THREE.Vector3(cx, 0.5, cz);
+    }
+  }, [walkMode3D]);
+
   // Camera preset transitions
   useEffect(() => {
+    if (walkMode3D) return;
     const f = project.factory;
     const cx = f.lengthM / 2;
     const cz = f.widthM / 2;
@@ -420,7 +780,7 @@ export const Workspace3D: React.FC = () => {
     };
     targetCamPos.current = map[cameraPreset];
     targetOrbitCenter.current = new THREE.Vector3(cx, 0.5, cz);
-  }, [cameraPreset, project.factory.lengthM, project.factory.widthM, project.factory.heightM]);
+  }, [cameraPreset, walkMode3D, project.factory.lengthM, project.factory.widthM, project.factory.heightM]);
 
   // Sync Factory Floor, Walls, Columns, Zones (same geometry as 2D)
   useEffect(() => {
@@ -916,18 +1276,231 @@ export const Workspace3D: React.FC = () => {
     layersVisible,
   ]);
 
+  const handleTeleport = (target: 'start' | 'bottleneck' | 'supermarket' | 'center') => {
+    const fL = project.factory.lengthM;
+    const fW = project.factory.widthM;
+    const cx = fL / 2;
+    const cz = fW / 2;
+    if (target === 'center') {
+      placeEngineerAt(cx, cz, cx + 3, cz);
+      return;
+    }
+    if (target === 'supermarket') {
+      const smZone = project.factory.zones.find(
+        (z) => z.type === 'raw_storage' || /supermarket|raw|سوبرماركت|خامات/i.test(z.name)
+      );
+      const smRack = project.layoutObjects.find((o) => o.kind === 'storage');
+      const px = smZone ? smZone.position.x : smRack ? smRack.geometry.position.x : 2.2;
+      const pz = smZone ? smZone.position.z : smRack ? smRack.geometry.position.z : fW * 0.5;
+      placeEngineerAt(px + 2.0, pz, px, pz);
+      return;
+    }
+    if (target === 'bottleneck') {
+      const res = simSnapshot.result || project.lastSimulationResult;
+      const bnStageId = res?.kpis.bottleneckStageId || project.stages[0]?.id;
+      const bnStage = project.stages.find((s) => s.id === bnStageId);
+      const bnObj =
+        (bnStage && project.layoutObjects.find((o) => bnStage.assignedObjectIds.includes(o.id))) ||
+        project.layoutObjects.find((o) => o.kind === 'machine');
+      if (bnObj) {
+        placeEngineerAt(
+          bnObj.geometry.position.x,
+          bnObj.geometry.position.z + 2.8,
+          bnObj.geometry.position.x,
+          bnObj.geometry.position.z
+        );
+        return;
+      }
+    }
+    const firstObj =
+      project.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation') ||
+      project.layoutObjects[0];
+    const sx = firstObj ? Math.max(1.2, firstObj.geometry.position.x - 2.6) : 2.0;
+    const sz = firstObj ? Math.min(fW - 1.2, firstObj.geometry.position.z + 2.6) : fW - 2.0;
+    placeEngineerAt(sx, sz, firstObj ? firstObj.geometry.position.x : cx, firstObj ? firstObj.geometry.position.z : cz);
+  };
+
+  const setVirtualKey = (key: keyof typeof walkRef.current.keys, down: boolean) => {
+    walkRef.current.keys[key] = down;
+  };
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-slate-200 dark:bg-neutral-950 touch-none">
-      <div ref={mountRef} className="w-full h-full touch-none" />
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded bg-neutral-900/80 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono-tabular text-neutral-100 max-w-[calc(100%-1.5rem)] truncate">
-        <span>{t.labels.viewport3d}</span>
+      <div ref={mountRef} className={`w-full h-full touch-none ${walkMode3D ? 'cursor-grab active:cursor-grabbing' : ''}`} />
+
+      {/* Top-left viewport badge */}
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 rounded bg-neutral-900/80 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono-tabular text-neutral-100 max-w-[calc(100%-12rem)] truncate">
+        <span>{walkMode3D ? (isAr ? 'جولة المهندس الميدانية 3D' : '3D Gemba Walkthrough') : t.labels.viewport3d}</span>
         <span aria-hidden="true">·</span>
-        <span>{t.camera[cameraPreset]}</span>
+        <span>{walkMode3D ? `Eye ${EYE_HEIGHT_M}m` : t.camera[cameraPreset]}</span>
         <span aria-hidden="true" className="hidden sm:inline">·</span>
         <span className="hidden sm:inline">{project.factory.lengthM}m × {project.factory.widthM}m × {project.factory.heightM}m</span>
       </div>
 
-      {heatmapOverlayEnabled && (
+      {/* Top-right First-Person Factory Walkthrough Toggle Button */}
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="toggle-walk-3d"
+          onClick={() => setWalkMode3D(!walkMode3D)}
+          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold shadow-md transition-all ${
+            walkMode3D
+              ? 'bg-red-600 hover:bg-red-700 text-white'
+              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+          }`}
+        >
+          {walkMode3D ? <X className="w-3.5 h-3.5" /> : <Footprints className="w-3.5 h-3.5" />}
+          <span>
+            {walkMode3D
+              ? isAr ? 'خروج من التجول (ESC)' : 'Exit Walk (ESC)'
+              : isAr ? 'تجوّل داخل المصنع' : 'Walk Inside Factory'}
+          </span>
+        </button>
+      </div>
+
+      {/* First-Person Game-Style Gemba Walkthrough HUD */}
+      {walkMode3D && (
+        <div
+          data-testid="walk-hud-3d"
+          className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-end justify-between gap-3"
+        >
+          {/* Left: Live Position, Steps Counter, Nearest Machine Gemba Card & Quick Teleports */}
+          <div className="pointer-events-auto flex flex-col gap-2 max-w-md rounded-xl bg-neutral-950/88 border border-emerald-500/40 px-3.5 py-2.5 text-[11px] text-neutral-100 shadow-xl backdrop-blur">
+            <div className="flex flex-wrap items-center gap-3 font-mono-tabular">
+              <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                <Compass className="w-3.5 h-3.5" />
+                {walkStats.headingDeg}°
+              </span>
+              <span>
+                X: <strong>{walkStats.x.toFixed(1)}m</strong> · Z: <strong>{walkStats.z.toFixed(1)}m</strong>
+              </span>
+              <span data-testid="walk-steps-counter" className="text-amber-300 font-semibold">
+                {walkStats.distanceM.toFixed(1)}m ({walkStats.steps} {isAr ? 'خطوة' : 'steps'})
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  walkRef.current.distanceM = 0;
+                  setWalkStats((p) => ({ ...p, distanceM: 0, steps: 0 }));
+                }}
+                title={isAr ? 'تصفير عداد الخطوات' : 'Reset step counter'}
+                className="rounded bg-neutral-800 hover:bg-neutral-700 p-1 text-neutral-300"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            </div>
+
+            {walkStats.nearestName && (
+              <div className="flex items-center gap-2 rounded bg-neutral-900/90 border border-neutral-700/70 px-2.5 py-1 text-[11px]">
+                <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">
+                  {isAr ? 'أقرب معدة:' : 'Nearest:'} <strong>{walkStats.nearestName}</strong> ({walkStats.nearestDistM}m)
+                </span>
+                {walkStats.nearestStatus && (
+                  <span className="ms-auto rounded bg-emerald-600/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300">
+                    {walkStats.nearestStatus}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Quick Teleport Presets */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-neutral-400">{isAr ? 'انتقال سريع:' : 'Teleport:'}</span>
+              <button
+                type="button"
+                onClick={() => handleTeleport('start')}
+                className="rounded bg-neutral-800 hover:bg-emerald-700 px-2 py-0.5 text-[10px] text-neutral-100 transition-colors"
+              >
+                {isAr ? 'بداية الخط' : 'Line Start'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTeleport('bottleneck')}
+                className="rounded bg-neutral-800 hover:bg-red-700 px-2 py-0.5 text-[10px] text-neutral-100 transition-colors"
+              >
+                {isAr ? 'نقطة الخنق' : 'Bottleneck'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTeleport('supermarket')}
+                className="rounded bg-neutral-800 hover:bg-amber-700 px-2 py-0.5 text-[10px] text-neutral-100 transition-colors"
+              >
+                {isAr ? 'السوبرماركت' : 'Supermarket'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTeleport('center')}
+                className="rounded bg-neutral-800 hover:bg-sky-700 px-2 py-0.5 text-[10px] text-neutral-100 transition-colors"
+              >
+                {isAr ? 'منتصف الصالة' : 'Center'}
+              </button>
+            </div>
+
+            <div className="text-[10px] text-neutral-400">
+              {isAr
+                ? 'التحكم: W/A/S/D أو الأسهم للمشي · Shift للركض · اسحب بالماوس للالتفات حولك 360° · ESC للخروج'
+                : 'Controls: WASD / Arrows to walk · Shift to sprint · Drag mouse to look 360° · ESC to exit'}
+            </div>
+          </div>
+
+          {/* Right: Interactive On-Screen Game Pad (works on mouse/touch/trackpad) */}
+          <div className="pointer-events-auto flex flex-col items-center gap-1 rounded-xl bg-neutral-950/88 border border-neutral-700/80 p-2 shadow-xl backdrop-blur">
+            <button
+              type="button"
+              data-testid="walk-btn-forward"
+              onClick={() => nudgeWalkStep(1, 0, 0)}
+              onPointerDown={() => setVirtualKey('forward', true)}
+              onPointerUp={() => setVirtualKey('forward', false)}
+              onPointerLeave={() => setVirtualKey('forward', false)}
+              title={isAr ? 'تقدم للأمام (W)' : 'Walk Forward (W)'}
+              className="flex h-8 w-8 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+            >
+              <ArrowUp className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                data-testid="walk-btn-left"
+                onClick={() => nudgeWalkStep(0, 0, 1)}
+                onPointerDown={() => setVirtualKey('turnLeft', true)}
+                onPointerUp={() => setVirtualKey('turnLeft', false)}
+                onPointerLeave={() => setVirtualKey('turnLeft', false)}
+                title={isAr ? 'التفات يسار (Q / ←)' : 'Turn Left (Q / ←)'}
+                className="flex h-8 w-8 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="walk-btn-back"
+                onClick={() => nudgeWalkStep(-1, 0, 0)}
+                onPointerDown={() => setVirtualKey('backward', true)}
+                onPointerUp={() => setVirtualKey('backward', false)}
+                onPointerLeave={() => setVirtualKey('backward', false)}
+                title={isAr ? 'رجوع للخلف (S)' : 'Walk Backward (S)'}
+                className="flex h-8 w-8 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+              >
+                <ArrowDown className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                data-testid="walk-btn-right"
+                onClick={() => nudgeWalkStep(0, 0, -1)}
+                onPointerDown={() => setVirtualKey('turnRight', true)}
+                onPointerUp={() => setVirtualKey('turnRight', false)}
+                onPointerLeave={() => setVirtualKey('turnRight', false)}
+                title={isAr ? 'التفات يمين (E / →)' : 'Turn Right (E / →)'}
+                className="flex h-8 w-8 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+              >
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {heatmapOverlayEnabled && !walkMode3D && (
         <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex flex-wrap items-center gap-2 rounded bg-neutral-900/85 border border-neutral-700 px-2.5 py-1 text-[10px] text-neutral-100 shadow-sm max-w-[65%]">
           <span className="font-semibold text-red-400">{t.simInspector.heatmapOn}</span>
           {HEATMAP_LEGEND_STOPS.map((stop) => (

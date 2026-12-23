@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Flame, Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Flame, Footprints, Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { fromMeters, snapValue } from '../../utils/units';
 import { LayoutObject, MachineRuntimeStatus } from '../../types/project';
@@ -15,6 +15,7 @@ import {
   getConveyorSegmentCount,
   normalizeRotationDeg,
 } from '../../engineering/conveyorWorkerAssignment';
+import { computeSpaghettiMilkRunAnalysis } from '../../engineering/spaghettiMilkRunEngine';
 
 const STATUS_RING: Record<MachineRuntimeStatus, string> = {
   running: '#16A34A',
@@ -46,6 +47,7 @@ export const Workspace2D: React.FC = () => {
   const layersVisible = useAppStore((s) => s.layersVisible);
   const measureMode = useAppStore((s) => s.measureMode);
   const heatmapOverlayEnabled = useAppStore((s) => s.heatmapOverlayEnabled);
+  const spaghettiOverlayEnabled = useAppStore((s) => s.spaghettiOverlayEnabled);
   const simSnapshot = useAppStore((s) => s.simSnapshot);
   const language = useAppStore((s) => s.language);
   const t = getT(language);
@@ -58,7 +60,18 @@ export const Workspace2D: React.FC = () => {
   const updateZone = useAppStore((s) => s.updateZone);
   const saveCurrentProject = useAppStore((s) => s.saveCurrentProject);
   const setMeasureMode = useAppStore((s) => s.setMeasureMode);
+  const toggleSpaghettiOverlay = useAppStore((s) => s.toggleSpaghettiOverlay);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
+  const setDecisionLabTab = useAppStore((s) => s.setDecisionLabTab);
   const register2DSvgGetter = useAppStore((s) => s.register2DSvgGetter);
+
+  const spaghettiReport = useMemo(
+    () =>
+      spaghettiOverlayEnabled
+        ? computeSpaghettiMilkRunAnalysis(project, simSnapshot.result || project.lastSimulationResult)
+        : null,
+    [spaghettiOverlayEnabled, project, simSnapshot.result]
+  );
 
   // pxPerMeter & pan offset
   const [pxPerM, setPxPerM] = useState(28);
@@ -769,6 +782,20 @@ export const Workspace2D: React.FC = () => {
           <Ruler className="w-3.5 h-3.5" />
           <span>{t.actions.measure}</span>
         </button>
+        <button
+          type="button"
+          data-testid="toggle-spaghetti-2d"
+          onClick={toggleSpaghettiOverlay}
+          title={language === 'ar' ? 'خريطة الإسباجتي ومسار الميلك مان' : 'Spaghetti Diagram & Milk-Man Route'}
+          className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors ${
+            spaghettiOverlayEnabled
+              ? 'bg-amber-600 text-white shadow-sm'
+              : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200'
+          }`}
+        >
+          <Footprints className="w-3.5 h-3.5" />
+          <span>{language === 'ar' ? 'إسباجتي / ميلك مان' : 'Spaghetti'}</span>
+        </button>
       </div>
 
       {/* Live coordinate readout */}
@@ -788,6 +815,44 @@ export const Workspace2D: React.FC = () => {
           </span>
         )}
       </div>
+
+      {/* 2D Spaghetti & Milk-Man Live HUD */}
+      {spaghettiOverlayEnabled && spaghettiReport && (
+        <div
+          data-testid="spaghetti-hud-2d"
+          className={`absolute ${heatmapOverlayEnabled ? 'bottom-12' : 'bottom-3'} right-3 z-20 flex flex-wrap items-center gap-3 rounded-lg bg-white/95 dark:bg-neutral-900/95 border border-amber-400/80 dark:border-amber-600/70 px-3 py-2 text-[11px] shadow-md backdrop-blur`}
+        >
+          <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400">
+            <Footprints className="w-3.5 h-3.5" />
+            {language === 'ar' ? 'الميلك مان (Milk-Run)' : 'Milk-Run Loop'}
+          </span>
+          <span className="font-mono-tabular text-neutral-800 dark:text-neutral-200">
+            {language === 'ar'
+              ? `الدورة: ${spaghettiReport.milkRunLoopDistM.toFixed(1)} م (${spaghettiReport.milkRunStepsPerLoop} خطوة)`
+              : `Loop: ${spaghettiReport.milkRunLoopDistM.toFixed(1)} m (${spaghettiReport.milkRunStepsPerLoop} steps)`}
+          </span>
+          <span className="font-mono-tabular text-neutral-800 dark:text-neutral-200">
+            {language === 'ar'
+              ? `الوردية: ${spaghettiReport.milkRunTotalDistShiftKm.toFixed(2)} كم (${spaghettiReport.milkRunTotalStepsShift.toLocaleString()} خطوة)`
+              : `Shift: ${spaghettiReport.milkRunTotalDistShiftKm.toFixed(2)} km (${spaghettiReport.milkRunTotalStepsShift.toLocaleString()} steps)`}
+          </span>
+          <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400 font-semibold">
+            {language === 'ar'
+              ? `وفر: ${spaghettiReport.distanceSavedPct.toFixed(0)}%`
+              : `Saves ${spaghettiReport.distanceSavedPct.toFixed(0)}%`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setDecisionLabTab('spaghetti');
+              setActiveModule('decisionLab');
+            }}
+            className="rounded bg-amber-600 hover:bg-amber-700 px-2 py-0.5 text-[10px] font-semibold text-white transition-colors"
+          >
+            {language === 'ar' ? 'التحليل التفصيلي' : 'Full Analysis'}
+          </button>
+        </div>
+      )}
 
       {/* 2D Heatmap Legend HUD when enabled */}
       {heatmapOverlayEnabled && (
@@ -889,6 +954,28 @@ export const Workspace2D: React.FC = () => {
             orient="auto-start-reverse"
           >
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#16A34A" />
+          </marker>
+          <marker
+            id="spaghetti-arrow-amber"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="5.5"
+            markerHeight="5.5"
+            orient="auto"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706" />
+          </marker>
+          <marker
+            id="spaghetti-arrow-indigo"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="5"
+            markerHeight="5"
+            orient="auto"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366F1" />
           </marker>
         </defs>
         <rect data-bg="true" x="0" y="0" width="100%" height="100%" fill="transparent" />
@@ -1398,6 +1485,106 @@ export const Workspace2D: React.FC = () => {
                   </text>
                 </g>
               ))}
+            </g>
+          )}
+
+          {/* Live Spaghetti Diagram & Milk-Man Route Overlay */}
+          {spaghettiOverlayEnabled && spaghettiReport && (
+            <g data-spaghetti-overlay="true" style={{ pointerEvents: 'none' }}>
+              {/* Product flow path (indigo dashed) */}
+              {spaghettiReport.productFlowSegments.map((seg) => (
+                <polyline
+                  key={seg.id}
+                  points={seg.points.map((p) => `${p.x},${p.z}`).join(' ')}
+                  fill="none"
+                  stroke="#6366F1"
+                  strokeOpacity={0.55}
+                  strokeWidth={2 / pxPerM}
+                  strokeDasharray={`${0.32} ${0.22}`}
+                  markerEnd="url(#spaghetti-arrow-indigo)"
+                />
+              ))}
+
+              {/* Milk-Man consolidated loop (amber + emerald return) */}
+              {spaghettiReport.milkRunSegments.map((seg) => {
+                const isReturn = seg.kind === 'return_to_supermarket';
+                const mid = seg.points[Math.floor(seg.points.length / 2)] || seg.points[0];
+                return (
+                  <g key={seg.id}>
+                    <polyline
+                      points={seg.points.map((p) => `${p.x},${p.z}`).join(' ')}
+                      fill="none"
+                      stroke={isReturn ? '#10B981' : '#D97706'}
+                      strokeOpacity={0.92}
+                      strokeWidth={3.2 / pxPerM}
+                      strokeDasharray={isReturn ? `${0.4} ${0.22}` : undefined}
+                      strokeLinejoin="round"
+                      markerEnd={isReturn ? 'url(#flow-arrow-emerald)' : 'url(#spaghetti-arrow-amber)'}
+                    />
+                    {seg.distanceM >= 1 && mid && (
+                      <g transform={`translate(${mid.x}, ${mid.z - 0.16})`}>
+                        <rect
+                          x={-0.68}
+                          y={-0.2}
+                          width={1.36}
+                          height={0.36}
+                          rx={0.08}
+                          fill="#FFFFFF"
+                          fillOpacity={0.92}
+                          stroke={isReturn ? '#10B981' : '#D97706'}
+                          strokeWidth={0.9 / pxPerM}
+                        />
+                        <text
+                          x={0}
+                          y={0.03}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fontSize={0.22}
+                          fontWeight={700}
+                          fill={isReturn ? '#047857' : '#B45309'}
+                        >
+                          {seg.distanceM.toFixed(1)}m · {seg.steps}st
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+
+              {/* Supermarket Origin Marker */}
+              <g transform={`translate(${spaghettiReport.supermarketPos.x}, ${spaghettiReport.supermarketPos.z})`}>
+                <circle r={0.55} fill="#10B981" fillOpacity={0.22} stroke="#059669" strokeWidth={2 / pxPerM} />
+                <circle r={0.32} fill="#059669" stroke="#FFFFFF" strokeWidth={1.6 / pxPerM} />
+                <text
+                  y={0.03}
+                  textAnchor="middle"
+                  dominantBaseline="middle"
+                  fontSize={0.22}
+                  fontWeight={800}
+                  fill="#FFFFFF"
+                >
+                  SM
+                </text>
+              </g>
+
+              {/* Numbered Milk-Man Delivery Stops */}
+              {spaghettiReport.stops
+                .filter((st) => st.included)
+                .map((st) => (
+                  <g key={`stop_${st.stageId}`} transform={`translate(${st.stationPos.x}, ${st.stationPos.z - 0.45})`}>
+                    <circle r={0.3} fill="#D97706" stroke="#FFFFFF" strokeWidth={1.6 / pxPerM} />
+                    <text
+                      y={0.03}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fontSize={0.24}
+                      fontWeight={800}
+                      fill="#FFFFFF"
+                    >
+                      {st.stopOrder}
+                    </text>
+                  </g>
+                ))}
             </g>
           )}
 
