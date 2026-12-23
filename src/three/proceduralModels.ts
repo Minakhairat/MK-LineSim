@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   EquipmentCategory,
+  FactoryEnvironmentTheme,
   LayoutObject,
   ProductDefinition,
   VisualVariant,
@@ -106,6 +107,75 @@ export function buildEquipmentGroup(
   const rollerMeshes: THREE.Mesh[] = [];
 
   const cat: EquipmentCategory = obj.category;
+
+  // ─── 0. Photo-to-3D / Custom Parametric Machine Model ───────────────────
+  if (obj.customModel && Array.isArray(obj.customModel.parts) && obj.customModel.parts.length > 0) {
+    for (const part of obj.customModel.parts) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(part.color || obj.customModel.primaryColor || '#334155'),
+        roughness: part.roughness ?? 0.38,
+        metalness: part.metalness ?? 0.58,
+      });
+      const pw = Math.max(0.03, part.w * L);
+      const ph = Math.max(0.03, part.h * H);
+      const pd = Math.max(0.03, part.d * W);
+      const px = part.x * L;
+      const py = part.y * H;
+      const pz = part.z * W;
+      let mesh: THREE.Mesh;
+      if (part.shape === 'cylinder') {
+        const r = Math.min(pw, pd) * 0.5;
+        mesh = createCylinderPart(r, r, ph, mat, px, py, pz, part.rx || 0, part.rz || 0, 18);
+      } else if (part.shape === 'cone') {
+        const r = Math.min(pw, pd) * 0.5;
+        const geo = new THREE.ConeGeometry(r, ph, 16);
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(px, py, pz);
+        mesh.rotation.set(part.rx || 0, 0, part.rz || 0);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      } else if (part.shape === 'sphere') {
+        const r = Math.min(pw, ph, pd) * 0.5;
+        const geo = new THREE.SphereGeometry(r, 16, 12);
+        mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(px, py, pz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      } else {
+        mesh = createBoxPart(pw, ph, pd, mat, px, py, pz);
+        if (part.rx || part.rz) mesh.rotation.set(part.rx || 0, 0, part.rz || 0);
+      }
+      group.add(mesh);
+    }
+
+    // Apply user's uploaded machine photo onto a crisp front & rear display plate so their real machine is visibly recognizable in 3D!
+    if (obj.customModel.referencePhotoDataUrl && typeof Image !== 'undefined') {
+      const loader = new THREE.TextureLoader();
+      const tex = loader.load(obj.customModel.referencePhotoDataUrl);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const photoMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.35,
+        metalness: 0.12,
+      });
+      const plateW = Math.max(0.45, L * 0.62);
+      const plateH = Math.max(0.45, H * 0.52);
+      const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(plateW, plateH), photoMat);
+      frontPlate.position.set(0, H * 0.52, W * 0.48 + 0.015);
+      group.add(frontPlate);
+      const backPlate = new THREE.Mesh(new THREE.PlaneGeometry(plateW, plateH), photoMat);
+      backPlate.position.set(0, H * 0.52, -(W * 0.48 + 0.015));
+      backPlate.rotation.y = Math.PI;
+      group.add(backPlate);
+    }
+
+    // Industrial status beacon tower on top
+    group.add(createCylinderPart(0.025, 0.025, 0.25, darkSteelMat, L * 0.34, H + 0.12, -W * 0.3));
+    statusBeacon = new THREE.Mesh(beaconGeo, beaconMat);
+    statusBeacon.position.set(L * 0.34, H + 0.32, -W * 0.3);
+    group.add(statusBeacon);
+    return { group, statusBeacon, rollerMeshes };
+  }
 
   // ─── 1. Conveyors (Belt, Roller, Heavy Pallet, Incline) ─────────────────
   if (
@@ -719,6 +789,275 @@ export function buildProductGroup(
   }
 
   return group;
+}
+
+export function buildFirstPersonHandsGroup(): {
+  group: THREE.Group;
+  leftHand: THREE.Group;
+  rightHand: THREE.Group;
+  laserDevice: THREE.Group;
+  stopwatchDevice: THREE.Group;
+  grabAnchor: THREE.Group;
+} {
+  const group = new THREE.Group();
+
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.1 });
+  const hiVisStripeMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0x854d0e,
+    emissiveIntensity: 0.25,
+    roughness: 0.4,
+  });
+  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.12 });
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.55, metalness: 0.15 });
+
+  const makeHand = (side: -1 | 1): THREE.Group => {
+    const h = new THREE.Group();
+    // Forearm sleeve
+    const arm = createBoxPart(0.085, 0.08, 0.32, sleeveMat, 0, -0.02, 0.16, false);
+    h.add(arm);
+    // Hi-vis safety cuff
+    h.add(createBoxPart(0.09, 0.084, 0.032, hiVisStripeMat, 0, -0.02, 0.02, false));
+    // Gloved palm
+    h.add(createBoxPart(0.088, 0.042, 0.11, gloveMat, 0, -0.01, -0.05, false));
+    // Orange rubberized palm grip
+    h.add(createBoxPart(0.074, 0.012, 0.085, gripMat, 0, 0.012, -0.05, false));
+    // 4 fingers slightly curled
+    for (let f = 0; f < 4; f++) {
+      const fx = (-0.03 + f * 0.02) * side;
+      const finger = createBoxPart(0.016, 0.02, 0.062, gloveMat, fx, -0.012, -0.125, false);
+      finger.rotation.x = 0.28;
+      h.add(finger);
+    }
+    // Thumb
+    const thumb = createBoxPart(0.022, 0.022, 0.056, gloveMat, -0.052 * side, 0.004, -0.072, false);
+    thumb.rotation.y = 0.45 * side;
+    h.add(thumb);
+    return h;
+  };
+
+  const leftHand = makeHand(-1);
+  leftHand.position.set(-0.27, -0.24, -0.44);
+  leftHand.rotation.set(0.14, 0.18, -0.08);
+  group.add(leftHand);
+
+  const rightHand = makeHand(1);
+  rightHand.position.set(0.27, -0.24, -0.44);
+  rightHand.rotation.set(0.14, -0.18, 0.08);
+  group.add(rightHand);
+
+  // Industrial Yellow/Black Laser Distance Meter mounted in Right Hand
+  const laserDevice = new THREE.Group();
+  const yellowBody = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.2 });
+  const blackRubber = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.65 });
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0284c7,
+    emissiveIntensity: 0.85,
+    roughness: 0.2,
+  });
+  const emitterMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xff0000,
+    emissiveIntensity: 1.6,
+  });
+  laserDevice.add(createBoxPart(0.058, 0.034, 0.145, yellowBody, 0, 0.032, -0.08, false));
+  laserDevice.add(createBoxPart(0.062, 0.026, 0.09, blackRubber, 0, 0.028, -0.05, false));
+  laserDevice.add(createBoxPart(0.042, 0.006, 0.055, screenMat, 0, 0.05, -0.06, false));
+  laserDevice.add(createCylinderPart(0.009, 0.009, 0.012, emitterMat, 0, 0.034, -0.155, Math.PI / 2, 0, 12));
+  laserDevice.visible = false;
+  rightHand.add(laserDevice);
+
+  // Industrial Digital Stopwatch mounted in Left Hand
+  const stopwatchDevice = new THREE.Group();
+  const swCase = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.65 });
+  const swScreen = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x059669,
+    emissiveIntensity: 0.75,
+    roughness: 0.2,
+  });
+  stopwatchDevice.add(createCylinderPart(0.044, 0.044, 0.018, swCase, 0, 0.032, -0.07, 0.45, 0, 20));
+  stopwatchDevice.add(createCylinderPart(0.034, 0.034, 0.02, swScreen, 0, 0.035, -0.072, 0.45, 0, 20));
+  stopwatchDevice.visible = false;
+  leftHand.add(stopwatchDevice);
+
+  // Anchor right between hands where grabbed components/products float naturally
+  const grabAnchor = new THREE.Group();
+  grabAnchor.position.set(0, -0.14, -0.78);
+  group.add(grabAnchor);
+
+  return { group, leftHand, rightHand, laserDevice, stopwatchDevice, grabAnchor };
+}
+
+/**
+ * Builds realistic 3D factory building architecture & environment shell
+ * (Industrial Hangar with steel trusses & skylights, Modern Cleanroom, Open Daylight Yard, or Night Shift).
+ */
+export function buildFactoryEnvironmentGroup(
+  L: number,
+  W: number,
+  H: number,
+  envTheme: FactoryEnvironmentTheme,
+  isDark: boolean,
+  isWalkMode: boolean
+): THREE.Group {
+  const envGroup = new THREE.Group();
+  const roofH = Math.max(6.2, H + 0.8);
+  const ridgeH = roofH + Math.min(3.4, W * 0.14);
+
+  // Outer industrial concrete yard apron surrounding the factory slab
+  const yardMat = new THREE.MeshStandardMaterial({
+    color: envTheme === 'night_shift' ? 0x0f172a : envTheme === 'open_daylight' ? 0x94a3b8 : 0x64748b,
+    roughness: 0.92,
+    metalness: 0.04,
+  });
+  const yard = new THREE.Mesh(new THREE.PlaneGeometry(L + 80, W + 80), yardMat);
+  yard.rotation.x = -Math.PI / 2;
+  yard.position.set(L / 2, -0.17, W / 2);
+  yard.receiveShadow = true;
+  envGroup.add(yard);
+
+  if (envTheme === 'open_daylight') {
+    // Low architectural curb & sky horizon only — open industrial yard
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.65 });
+    envGroup.add(createBoxPart(L + 0.4, 0.14, 0.14, curbMat, L / 2, 0.07, -0.07, false));
+    envGroup.add(createBoxPart(L + 0.4, 0.14, 0.14, curbMat, L / 2, 0.07, W + 0.07, false));
+    envGroup.add(createBoxPart(0.14, 0.14, W + 0.4, curbMat, -0.07, 0.07, W / 2, false));
+    envGroup.add(createBoxPart(0.14, 0.14, W + 0.4, curbMat, L + 0.07, 0.07, W / 2, false));
+    return envGroup;
+  }
+
+  const isNight = envTheme === 'night_shift';
+  const isClean = envTheme === 'modern_cleanroom';
+
+  const steelWallMat = new THREE.MeshStandardMaterial({
+    color: isClean ? 0xf8fafc : isNight ? 0x1e293b : isDark ? 0x334155 : 0xdbe3ec,
+    roughness: isClean ? 0.35 : 0.72,
+    metalness: isClean ? 0.15 : 0.42,
+    side: THREE.DoubleSide,
+  });
+  const lowerDadoMat = new THREE.MeshStandardMaterial({
+    color: isClean ? 0x0284c7 : isNight ? 0x0f172a : 0x475569,
+    roughness: 0.62,
+    metalness: 0.35,
+  });
+  const trussMat = new THREE.MeshStandardMaterial({
+    color: isClean ? 0xcbd5e1 : 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.78,
+  });
+  const roofSheetMat = new THREE.MeshStandardMaterial({
+    color: isClean ? 0xf1f5f9 : isNight ? 0x0f172a : 0x475569,
+    roughness: 0.75,
+    metalness: 0.45,
+    side: THREE.DoubleSide,
+  });
+  const skylightMat = new THREE.MeshStandardMaterial({
+    color: isNight ? 0x1e3a5f : 0xe0f2fe,
+    emissive: isNight ? 0x0f172a : 0xbae6fd,
+    emissiveIntensity: isNight ? 0.15 : 0.55,
+    roughness: 0.2,
+    transparent: true,
+    opacity: 0.65,
+    side: THREE.DoubleSide,
+  });
+  const lampHousingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.7 });
+  const lampGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: isNight ? 0xfef08a : 0xf8fafc,
+    emissiveIntensity: isNight ? 2.2 : 1.1,
+    roughness: 0.2,
+  });
+
+  // Back (North), Left (West), Right (East) full hangar walls — and Front (South) wall with wide roll-up loading gate when inside Walk Mode!
+  envGroup.add(createBoxPart(L + 0.4, roofH, 0.2, steelWallMat, L / 2, roofH / 2, -0.1, false));
+  envGroup.add(createBoxPart(0.2, roofH, W + 0.4, steelWallMat, -0.1, roofH / 2, W / 2, false));
+  envGroup.add(createBoxPart(0.2, roofH, W + 0.4, steelWallMat, L + 0.1, roofH / 2, W / 2, false));
+
+  // Industrial dado safety band along walls
+  envGroup.add(createBoxPart(L, 1.35, 0.06, lowerDadoMat, L / 2, 0.68, 0.03, false));
+  envGroup.add(createBoxPart(0.06, 1.35, W, lowerDadoMat, 0.03, 0.68, W / 2, false));
+  envGroup.add(createBoxPart(0.06, 1.35, W, lowerDadoMat, L - 0.03, 0.68, W / 2, false));
+
+  // Yellow/Black industrial loading bay roll-up door on West wall
+  const doorW = Math.min(4.8, W * 0.28);
+  const doorH = Math.min(4.2, roofH * 0.68);
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.55, metalness: 0.6 });
+  const safetyFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+  envGroup.add(createBoxPart(0.08, doorH, doorW, doorMat, 0.06, doorH / 2, W * 0.75, false));
+  envGroup.add(createBoxPart(0.14, 0.22, doorW + 0.3, safetyFrameMat, 0.07, doorH + 0.11, W * 0.75, false));
+
+  // Panoramic cleanroom windows or industrial clerestory window strip on North wall
+  const winBandH = isClean ? 2.2 : 1.1;
+  const winBandY = isClean ? roofH * 0.55 : roofH - 1.05;
+  envGroup.add(createBoxPart(L * 0.88, winBandH, 0.05, skylightMat, L / 2, winBandY, 0.05, false));
+
+  // Full South wall + Steel Roof Trusses + Roof Panels + High-Bay Lamps visible inside Walk Mode (cutaway in bird's-eye orbit so orbit view stays unobstructed!)
+  const trussCount = Math.max(3, Math.min(10, Math.round(L / 6)));
+  for (let i = 0; i <= trussCount; i++) {
+    const tx = (i / trussCount) * L;
+    // Vertical steel I-beam columns along both walls
+    envGroup.add(createBoxPart(0.24, roofH, 0.26, trussMat, tx, roofH / 2, 0.12, false));
+    envGroup.add(createBoxPart(0.24, roofH, 0.26, trussMat, tx, roofH / 2, W - 0.12, false));
+
+    if (isWalkMode) {
+      // Horizontal lower tie-beam across the hangar
+      envGroup.add(createBoxPart(0.16, 0.22, W, trussMat, tx, roofH - 0.12, W / 2, false));
+      // Pitched rafters (left & right slopes meeting at ridgeH)
+      const halfSpan = W / 2;
+      const rise = ridgeH - roofH;
+      const rafterLen = Math.hypot(halfSpan, rise);
+      const slopeAngle = Math.atan2(rise, halfSpan);
+
+      const leftRafter = createBoxPart(0.14, 0.18, rafterLen, trussMat, tx, roofH + rise / 2, halfSpan / 2, false);
+      leftRafter.rotation.x = -slopeAngle;
+      envGroup.add(leftRafter);
+
+      const rightRafter = createBoxPart(0.14, 0.18, rafterLen, trussMat, tx, roofH + rise / 2, W - halfSpan / 2, false);
+      rightRafter.rotation.x = slopeAngle;
+      envGroup.add(rightRafter);
+
+      // Hanging Industrial High-Bay LED fixtures along each truss
+      if (i > 0 && i < trussCount) {
+        [W * 0.25, W * 0.5, W * 0.75].forEach((lz) => {
+          const ly = roofH - 0.45;
+          envGroup.add(createCylinderPart(0.22, 0.34, 0.16, lampHousingMat, tx, ly, lz, 0, 0, 12));
+          envGroup.add(createCylinderPart(0.28, 0.28, 0.04, lampGlowMat, tx, ly - 0.09, lz, 0, 0, 12));
+        });
+      }
+    }
+  }
+
+  if (isWalkMode) {
+    // South wall (encloses the hangar completely when engineer is walking inside!)
+    envGroup.add(createBoxPart(L + 0.4, roofH, 0.2, steelWallMat, L / 2, roofH / 2, W + 0.1, false));
+    envGroup.add(createBoxPart(L, 1.35, 0.06, lowerDadoMat, L / 2, 0.68, W - 0.03, false));
+
+    // Pitched Hangar Roof Deck + Central Translucent Skylight Strip
+    const halfSpan = W / 2 + 0.3;
+    const rise = ridgeH - roofH;
+    const slopeLen = Math.hypot(halfSpan, rise);
+    const slopeAngle = Math.atan2(rise, halfSpan);
+
+    const northRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.6, slopeLen), roofSheetMat);
+    northRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.25);
+    northRoof.rotation.x = Math.PI / 2 - slopeAngle;
+    envGroup.add(northRoof);
+
+    const southRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.6, slopeLen), roofSheetMat);
+    southRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.75);
+    southRoof.rotation.x = Math.PI / 2 + slopeAngle;
+    envGroup.add(southRoof);
+
+    // Ridge translucent daylight strip
+    const ridgeSky = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.86, Math.min(2.4, W * 0.14)), skylightMat);
+    ridgeSky.position.set(L / 2, ridgeH - 0.05, W / 2);
+    ridgeSky.rotation.x = Math.PI / 2;
+    envGroup.add(ridgeSky);
+  }
+
+  return envGroup;
 }
 
 export function disposeThreeObject(root: THREE.Object3D): void {

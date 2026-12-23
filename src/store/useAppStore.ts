@@ -5,6 +5,7 @@ import {
   AppTheme,
   CameraPreset,
   EquipmentTemplate,
+  FactoryEnvironmentTheme,
   FactorySpec,
   FactoryZone,
   LayoutObject,
@@ -102,6 +103,8 @@ interface AppState {
   heatmapOverlayEnabled: boolean;
   spaghettiOverlayEnabled: boolean;
   walkMode3D: boolean;
+  factoryEnvironment: FactoryEnvironmentTheme;
+  walkAudioEnabled: boolean;
   layersVisible: Record<string, boolean>;
 
   theme: AppTheme;
@@ -153,6 +156,9 @@ interface AppState {
   toggleSpaghettiOverlay: () => void;
   setWalkMode3D: (on: boolean) => void;
   toggleWalkMode3D: () => void;
+  setFactoryEnvironment: (env: FactoryEnvironmentTheme) => void;
+  setWalkAudioEnabled: (on: boolean) => void;
+  toggleWalkAudio: () => void;
   toggleLayerVisibility: (layer: string) => void;
 
   // Selection & clipboard
@@ -278,6 +284,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   heatmapOverlayEnabled: false,
   spaghettiOverlayEnabled: false,
   walkMode3D: false,
+  factoryEnvironment: 'industrial_hangar',
+  walkAudioEnabled: true,
   layersVisible: {
     zones: true,
     columns: true,
@@ -416,6 +424,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleSpaghettiOverlay: () => set((s) => ({ spaghettiOverlayEnabled: !s.spaghettiOverlayEnabled })),
   setWalkMode3D: (walkMode3D) => set({ walkMode3D }),
   toggleWalkMode3D: () => set((s) => ({ walkMode3D: !s.walkMode3D })),
+  setFactoryEnvironment: (factoryEnvironment) => set({ factoryEnvironment }),
+  setWalkAudioEnabled: (walkAudioEnabled) => set({ walkAudioEnabled }),
+  toggleWalkAudio: () => set((s) => ({ walkAudioEnabled: !s.walkAudioEnabled })),
   toggleLayerVisibility: (layer) =>
     set((s) => ({
       layersVisible: { ...s.layersVisible, [layer]: !s.layersVisible[layer] },
