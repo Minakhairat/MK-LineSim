@@ -109,7 +109,7 @@ export default defineConfig(() => {
           );
           const pdfWorkerFile = path.resolve(
             import.meta.dirname,
-            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'
           );
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
@@ -135,7 +135,7 @@ export default defineConfig(() => {
           );
           const pdfWorkerSrc = path.resolve(
             import.meta.dirname,
-            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'
           );
           if (fs.existsSync(path.resolve(import.meta.dirname, 'dist'))) {
             fs.mkdirSync(distWasmDir, { recursive: true });
