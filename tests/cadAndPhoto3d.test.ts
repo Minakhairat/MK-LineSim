@@ -11,6 +11,7 @@ import {
 } from '../src/engineering/cadLayoutImporter';
 import {
   extractGeometryFromDwgDatabase,
+  normalizeDwgSvgForVision,
   parseDwgBinaryToProject,
 } from '../src/engineering/dwgRealParser';
 import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
@@ -310,4 +311,190 @@ test('PDF layout importer gives an honest guidance error for blank/scanned PDFs 
     /Scanned PDF|Gemini API/i
   );
 });
+
+test('DWG extractor isolates *Model_Space from *Paper_Space and skips off/frozen and annotation layers', () => {
+  const mockDb = {
+    header: { INSUNITS: 4 }, // mm
+    tables: {
+      LAYER: {
+        entries: [
+          { name: 'MACHINES', off: false, frozen: false },
+          { name: 'OLD_REF_LAYOUT', off: true, frozen: false },
+          { name: 'FROZEN_GRID', off: false, frozen: true },
+          { name: 'DEFPOINTS', off: false, frozen: false },
+        ],
+      },
+      BLOCK_RECORD: {
+        entries: [
+          {
+            name: '*Model_Space',
+            entities: [
+              // Real machine 1 in Model Space at (50m, 20m)
+              {
+                type: 'LWPOLYLINE',
+                layer: 'MACHINES',
+                vertices: [
+                  { x: 50000, y: 20000 },
+                  { x: 52500, y: 20000 },
+                  { x: 52500, y: 21800 },
+                  { x: 50000, y: 21800 },
+                ],
+              },
+              { type: 'TEXT', layer: 'MACHINES', startPoint: { x: 51200, y: 20900 }, text: 'Laser Cutter 1' },
+              // Real machine 2 in Model Space at (55m, 20m)
+              {
+                type: 'LWPOLYLINE',
+                layer: 'MACHINES',
+                vertices: [
+                  { x: 55000, y: 20000 },
+                  { x: 57200, y: 20000 },
+                  { x: 57200, y: 21800 },
+                  { x: 55000, y: 21800 },
+                ],
+              },
+              { type: 'TEXT', layer: 'MACHINES', startPoint: { x: 56100, y: 20900 }, text: 'Press Brake 2' },
+              // Off layer entity (MUST be ignored!)
+              {
+                type: 'LWPOLYLINE',
+                layer: 'OLD_REF_LAYOUT',
+                vertices: [
+                  { x: 1000, y: 1000 },
+                  { x: 3000, y: 1000 },
+                  { x: 3000, y: 3000 },
+                  { x: 1000, y: 3000 },
+                ],
+              },
+              // DEFPOINTS annotation entity (MUST be ignored!)
+              {
+                type: 'LWPOLYLINE',
+                layer: 'DEFPOINTS',
+                vertices: [
+                  { x: 51000, y: 24000 },
+                  { x: 53000, y: 24000 },
+                  { x: 53000, y: 25500 },
+                  { x: 51000, y: 25500 },
+                ],
+              },
+            ],
+          },
+          {
+            name: '*Paper_Space',
+            entities: [
+              // Paper Space title block near origin (0,0) — MUST NOT mix with Model Space!
+              {
+                type: 'LWPOLYLINE',
+                layer: 'TITLE',
+                vertices: [
+                  { x: 0, y: 0 },
+                  { x: 420, y: 0 },
+                  { x: 420, y: 297 },
+                  { x: 0, y: 297 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    // LibreDWG mixes both spaces into db.entities — extractor must prefer *Model_Space!
+    entities: [
+      {
+        type: 'LWPOLYLINE',
+        layer: 'TITLE',
+        vertices: [
+          { x: 0, y: 0 },
+          { x: 420, y: 0 },
+          { x: 420, y: 297 },
+          { x: 0, y: 297 },
+        ],
+      },
+    ],
+  } as unknown as DwgDatabase;
+
+  const extracted = extractGeometryFromDwgDatabase(mockDb);
+  assert.equal(extracted.rawBoxes.length, 2, `Expected strictly 2 Model Space boxes, got ${extracted.rawBoxes.length}`);
+
+  const summary = buildProjectFromCadGeometry({
+    name: 'IsolatedModelSpace',
+    rawBoxes: extracted.rawBoxes,
+    rawTexts: extracted.rawTexts,
+    unitScaleToMeters: extracted.unitScaleToMeters,
+    detectedUnit: extracted.detectedUnit,
+    format: 'dwg',
+  });
+  assert.equal(summary.machineCount, 2);
+  assert.ok(summary.project.factory.lengthM <= 25, `Hall length should stay compact (~16m), got ${summary.project.factory.lengthM}m`);
+});
+
+test('normalizeDwgSvgForVision converts invisible AutoCAD white strokes to dark ink and computes viewBox aspect dimensions', () => {
+  const rawSvg = `<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -10000 20000 10000" width="100%" height="100%">
+  <g stroke="#000000" stroke-width="0.1%" fill="none">
+    <g id="1" stroke="#ffffff" fill="none"><line x1="0" y1="0" x2="20000" y2="0"/></g>
+    <g id="2" stroke="rgb(255,255,255)" fill="none"><rect x="100" y="100" width="500" height="400"/></g>
+    <g id="3" stroke="#ffff00" fill="none"><circle cx="500" cy="500" r="100"/></g>
+  </g>
+</svg>`;
+  const res = normalizeDwgSvgForVision(rawSvg, 1800);
+  assert.equal(res.width, 1800);
+  assert.equal(res.height, 900);
+  assert.ok(res.svg.includes('width="1800" height="900"'));
+  assert.ok(!res.svg.includes('stroke="#ffffff"'), 'White strokes must be remapped so lines are visible on white canvas');
+  assert.ok(!res.svg.includes('rgb(255,255,255)'), 'RGB white strokes must be remapped');
+  assert.ok(res.svg.includes('stroke="#0f172a"'));
+  assert.ok(res.svg.includes('stroke="#b45309"'));
+  assert.ok(res.svg.includes('stroke-width="0.22%"'));
+});
+
+test('CAD geometry builder rejects extreme stray outlier boxes and selects best floorplan page in multi-page PDF without Promise.withResolvers', async () => {
+  // 1. Outlier rejection test: 6 machines in 0..24m plus 1 stray CAD mark at x=900m
+  const boxes = [
+    { cx: 4, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'Press 1', source: 'polyline' as const },
+    { cx: 8, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'Welder 2', source: 'polyline' as const },
+    { cx: 12, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'CNC 3', source: 'polyline' as const },
+    { cx: 16, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'Paint 4', source: 'polyline' as const },
+    { cx: 20, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'Test 5', source: 'polyline' as const },
+    { cx: 24, cy: 6, w: 2.2, h: 1.5, rotationDeg: 0, layer: 'M', label: 'Pack 6', source: 'polyline' as const },
+    { cx: 900, cy: 900, w: 2.0, h: 2.0, rotationDeg: 0, layer: 'STRAY', label: 'Stray Mark', source: 'polyline' as const },
+  ];
+  const res = buildProjectFromCadGeometry({
+    name: 'OutlierSafePlant',
+    rawBoxes: boxes,
+    rawTexts: [],
+    unitScaleToMeters: 1,
+    detectedUnit: 'm',
+    format: 'dwg',
+  });
+  assert.equal(res.machineCount, 6);
+  assert.ok(res.project.factory.lengthM <= 35, `Stray box must not blow up hall length, got ${res.project.factory.lengthM}m`);
+
+  // 2. Multi-page PDF (cover page 1 + factory drawing page 2) with Promise.withResolvers temporarily removed (Node 20 simulation)
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  doc.setFontSize(18);
+  doc.text('Factory Project Cover Sheet', 100, 120);
+  doc.addPage('a4', 'landscape');
+  doc.setFontSize(10);
+  doc.text('Scale 1:100', 30, 30);
+  doc.rect(40, 50, 760, 480);
+  doc.rect(120, 220, 90, 65);
+  doc.text('Hydraulic Press A', 125, 255);
+  doc.rect(260, 220, 90, 65);
+  doc.text('Spot Welder B', 265, 255);
+  doc.rect(400, 220, 90, 65);
+  doc.text('CNC Router C', 405, 255);
+
+  const P = Promise as unknown as Record<string, unknown>;
+  const origWithResolvers = P.withResolvers;
+  try {
+    delete P.withResolvers;
+    const pdfSummary = await parsePdfLayoutToProject({
+      arrayBuffer: doc.output('arraybuffer'),
+      fileName: 'MultiPage_Factory.pdf',
+    });
+    assert.ok(pdfSummary.machineCount >= 3, `Expected >= 3 machines from page 2 of multi-page PDF, got ${pdfSummary.machineCount}`);
+  } finally {
+    P.withResolvers = origWithResolvers;
+  }
+});
+
 

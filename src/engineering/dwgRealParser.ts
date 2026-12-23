@@ -136,10 +136,23 @@ function resolveUnitFromHeader(insUnits?: number): { scale: number; unit: CadImp
   return unitMap[insUnits || 0] || { scale: 1, unit: 'm' };
 }
 
+const NON_EQUIPMENT_LAYER_RE =
+  /(?:^|[\s_\-.])(?:defpoints|dim|dims|dimension|dimensions|hatch|anno|annotation|title|titleblock|border|frame|viewport|vport|grid|axis|axes|center|centerline|hidden|construction|xline|notes?|legend|north|scale)(?:$|[\s_\-.])/i;
+
+function isMeaningfulEquipmentLabel(label: string): boolean {
+  const s = label.trim();
+  if (s.length < 2 || s.length > 48) return false;
+  // Filter anonymous AutoCAD block handles like A$C3F12A or U123 or pure numbers
+  if (/^(?:A\$C[0-9A-F]+|\*?[UDX]\d+|\d+(?:\.\d+)?)$/i.test(s)) return false;
+  return true;
+}
+
 /**
  * Pure geometry extractor from a decoded GNU LibreDWG `DwgDatabase`.
- * Expands block definitions (`BLOCK_RECORD`), resolves `INSERT` scale/rotation/attribs,
- * reconstructs rectangles from `LINE` clusters, and decodes Arabic/English `TEXT`/`MTEXT`.
+ * Isolates `*Model_Space` (ignoring Paper Space title blocks that would corrupt world bounds),
+ * skips off/frozen layers and non-equipment annotation layers, expands `BLOCK_RECORD` definitions,
+ * resolves `INSERT` scale/rotation/attribs, reconstructs rectangles from `LINE` clusters,
+ * and decodes Arabic/English `TEXT`/`MTEXT`.
  */
 export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
   rawBoxes: RawCadBox[];
@@ -152,16 +165,33 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
   const headerUnits = resolveUnitFromHeader(db.header?.INSUNITS);
   const blockMap = new Map<string, BlockBoundsInfo>();
 
+  // Collect off/frozen layers so hidden reference drawings don't pollute the factory layout
+  const hiddenLayers = new Set<string>();
+  const layerEntries = db.tables?.LAYER?.entries || [];
+  for (const lay of layerEntries) {
+    const lRec = lay as unknown as { name?: string; off?: boolean; frozen?: boolean };
+    if (lRec.name && (lRec.off === true || lRec.frozen === true)) {
+      hiddenLayers.add(lRec.name.toLowerCase());
+    }
+  }
+
   const blockEntries = db.tables?.BLOCK_RECORD?.entries || [];
+  let modelSpaceEntities: DwgEntity[] | null = null;
   for (const br of blockEntries) {
     const name = String(br.name || '');
     if (!name) continue;
     const upper = name.toUpperCase();
-    // Skip model/paper space & dimension/hatch system blocks
-    if (upper.startsWith('*MODEL_SPACE') || upper.startsWith('*PAPER_SPACE') || upper.startsWith('*D')) {
+    const ents = Array.isArray(br.entities) ? br.entities : [];
+    if (upper === '*MODEL_SPACE' || upper === 'MODEL_SPACE') {
+      if (ents.length > 0) {
+        modelSpaceEntities = ents;
+      }
       continue;
     }
-    const ents = Array.isArray(br.entities) ? br.entities : [];
+    // Skip paper space & dimension/hatch system blocks
+    if (upper.startsWith('*PAPER_SPACE') || upper.startsWith('*D')) {
+      continue;
+    }
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -219,23 +249,32 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
   const rawTexts: RawCadText[] = [];
   const rawSegments: RawCadSegment[] = [];
 
+  // Prefer *Model_Space strictly so *Paper_Space title blocks never corrupt world coordinates
+  const modelEntities =
+    modelSpaceEntities && modelSpaceEntities.length > 0
+      ? modelSpaceEntities
+      : Array.isArray(db.entities)
+      ? db.entities
+      : [];
+
   // Estimate drawing unit scale if header was unitless (INSUNITS=0)
   let probeScale = headerUnits.scale;
   let probeUnit = headerUnits.unit;
-  const modelEntities = Array.isArray(db.entities) ? db.entities : [];
   if (!db.header?.INSUNITS || db.header.INSUNITS === 0) {
     let pMinX = Infinity;
     let pMaxX = -Infinity;
     let pMinY = Infinity;
     let pMaxY = -Infinity;
     for (const ent of modelEntities.slice(0, 1500)) {
+      const e = ent as unknown as Record<string, unknown>;
+      const layer = String(e.layer || '0');
+      if (hiddenLayers.has(layer.toLowerCase())) continue;
       for (const p of getEntityPoints(ent)) {
         pMinX = Math.min(pMinX, p.x);
         pMaxX = Math.max(pMaxX, p.x);
         pMinY = Math.min(pMinY, p.y);
         pMaxY = Math.max(pMaxY, p.y);
       }
-      const e = ent as unknown as Record<string, unknown>;
       if (String(e.type || '').toUpperCase() === 'INSERT') {
         const ip = e.insertionPoint as { x: number; y: number } | undefined;
         if (ip && Number.isFinite(ip.x) && Number.isFinite(ip.y)) {
@@ -261,6 +300,11 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
       const e = ent as unknown as Record<string, unknown>;
       const type = String(e.type || '').toUpperCase();
       const layer = String(e.layer || '0');
+      if (hiddenLayers.has(layer.toLowerCase())) continue;
+      const isNonEquipLayer = NON_EQUIPMENT_LAYER_RE.test(layer);
+      if (isNonEquipLayer && type !== 'TEXT' && type !== 'MTEXT' && type !== 'ATTRIB' && type !== 'ATTDEF') {
+        continue;
+      }
 
       if (type === 'INSERT') {
         const blockName = String(e.name || '').trim();
@@ -462,18 +506,66 @@ async function getLibreDwgInstance(): Promise<LibreDwgEx> {
 }
 
 /**
+ * Normalizes a LibreDWG-generated SVG for high-contrast rasterization:
+ * - Parses `viewBox` and replaces `width="100%" height="100%"` with explicit pixel dimensions preserving exact aspect ratio.
+ * - Remaps AutoCAD default white strokes/fills (`#ffffff`, `rgb(255,255,255)`) to crisp dark ink (`#0f172a`)
+ *   and pure bright yellow to readable dark amber (`#b45309`) so lines never vanish on a white canvas.
+ * - Slightly increases hairline `stroke-width="0.1%"` so fine CAD geometry stays legible at JPEG resolution.
+ */
+export function normalizeDwgSvgForVision(
+  svgText: string,
+  maxDim = 1900
+): { svg: string; width: number; height: number } {
+  let out = svgText.trim();
+  let width = maxDim;
+  let height = Math.round(maxDim * 0.65);
+
+  const vbMatch = out.match(/viewBox\s*=\s*["']\s*([+-]?[\d.eE+-]+)\s+([+-]?[\d.eE+-]+)\s+([+-]?[\d.eE+-]+)\s+([+-]?[\d.eE+-]+)\s*["']/i);
+  if (vbMatch) {
+    const vbW = Math.abs(Number(vbMatch[3]));
+    const vbH = Math.abs(Number(vbMatch[4]));
+    if (Number.isFinite(vbW) && Number.isFinite(vbH) && vbW > 1e-6 && vbH > 1e-6) {
+      const aspect = vbW / vbH;
+      if (aspect >= 1) {
+        width = maxDim;
+        height = Math.max(320, Math.round(maxDim / aspect));
+      } else {
+        height = maxDim;
+        width = Math.max(320, Math.round(maxDim * aspect));
+      }
+    }
+  }
+
+  // Replace percentage width/height on root <svg> with concrete pixel dimensions
+  out = out.replace(/<svg\b([^>]*)>/i, (_full, attrs: string) => {
+    let cleanAttrs = attrs
+      .replace(/\bwidth\s*=\s*["'][^"']*["']/gi, '')
+      .replace(/\bheight\s*=\s*["'][^"']*["']/gi, '');
+    if (!/\bstyle\s*=/i.test(cleanAttrs)) {
+      cleanAttrs += ' style="background:#ffffff"';
+    }
+    return `<svg${cleanAttrs} width="${width}" height="${height}">`;
+  });
+
+  // Remap invisible white strokes/fills (AutoCAD ACI color 7 / default 16777215) to high-contrast dark slate ink
+  out = out
+    .replace(/(stroke|fill)\s*=\s*["'](?:#fff(?:fff)?|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))["']/gi, '$1="#0f172a"')
+    .replace(/(stroke|fill)\s*=\s*["'](?:#ff0|#ffff00|yellow|rgb\(\s*255\s*,\s*255\s*,\s*0\s*\))["']/gi, '$1="#b45309"')
+    .replace(/stroke-width\s*=\s*["']0\.1%["']/gi, 'stroke-width="0.22%"');
+
+  return { svg: out, width, height };
+}
+
+/**
  * Renders a LibreDWG-generated SVG string onto an offscreen white canvas as a high-res JPEG
  * so Gemini Vision can visually verify complex architectural DWG drawings.
  */
-async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1800): Promise<string | null> {
+async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1900): Promise<string | null> {
   if (typeof window === 'undefined' || typeof document === 'undefined' || !svgText.trim()) {
     return null;
   }
   try {
-    // Ensure crisp dark strokes on white background so Gemini Vision sees every CAD line clearly
-    const normalizedSvg = svgText.includes('background')
-      ? svgText
-      : svgText.replace(/<svg\b([^>]*)>/i, '<svg$1 style="background:#ffffff">');
+    const { svg: normalizedSvg, width: cw, height: ch } = normalizeDwgSvgForVision(svgText, maxDim);
     const blob = new Blob([normalizedSvg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
@@ -483,11 +575,6 @@ async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1800): Pro
         el.onerror = () => reject(new Error('SVG rasterize failed'));
         el.src = url;
       });
-      const w = img.naturalWidth || 1600;
-      const h = img.naturalHeight || 1000;
-      const scale = Math.min(1, maxDim / Math.max(w, h));
-      const cw = Math.max(320, Math.round(w * scale));
-      const ch = Math.max(240, Math.round(h * scale));
       const canvas = document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
@@ -496,7 +583,7 @@ async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1800): Pro
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, cw, ch);
       ctx.drawImage(img, 0, 0, cw, ch);
-      return canvas.toDataURL('image/jpeg', 0.9).split(',')[1] || null;
+      return canvas.toDataURL('image/jpeg', 0.92).split(',')[1] || null;
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -556,29 +643,64 @@ export async function parseDwgBinaryToProject(params: {
   const cleanName = params.fileName.replace(/\.dwg$/i, '').trim() || 'DWG Factory Layout';
   const extracted = extractGeometryFromDwgDatabase(db);
 
-  // Check if LibreDWG extracted real structured CAD boxes directly
-  const hasRichGeometry = extracted.rawBoxes.length >= 2;
-  const labeledBoxesCount = extracted.rawBoxes.filter((b) => (b.label || '').trim().length > 0).length;
+  // Check if LibreDWG extracted clean, mostly labeled equipment boxes directly vs complex raw architectural CAD
+  const meaningfulLabeledCount = extracted.rawBoxes.filter((b) =>
+    isMeaningfulEquipmentLabel(b.label || '')
+  ).length;
+  const needsVisionSemanticGrounding =
+    extracted.rawBoxes.length < 2 ||
+    extracted.rawBoxes.length > 35 ||
+    meaningfulLabeledCount < Math.max(2, Math.ceil(extracted.rawBoxes.length * 0.55));
 
-  // If Gemini API is connected AND the DWG is complex (few/no clean boxes or mostly unlabeled raw architectural lines),
-  // render the REAL LibreDWG SVG drawing to a crisp PNG and ground Gemini Vision with the real extracted text & dims!
-  if (
-    params.apiKey?.trim() &&
-    svgPreview &&
-    (!hasRichGeometry || (labeledBoxesCount === 0 && extracted.rawBoxes.length > 40))
-  ) {
+  // If Gemini API is connected AND the DWG is complex architectural/unlabeled CAD geometry,
+  // render the REAL LibreDWG SVG drawing at crisp high contrast and ground Gemini Vision
+  // with the exact real-world Model Space dimensions and extracted CAD text positions!
+  if (params.apiKey?.trim() && svgPreview && needsVisionSemanticGrounding) {
     const pngBase64 = await renderSvgToHighResJpegBase64(svgPreview, 1900);
     if (pngBase64) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const b of extracted.rawBoxes) {
+        minX = Math.min(minX, b.cx - b.w / 2);
+        maxX = Math.max(maxX, b.cx + b.w / 2);
+        minY = Math.min(minY, b.cy - b.h / 2);
+        maxY = Math.max(maxY, b.cy + b.h / 2);
+      }
+      for (const t of extracted.rawTexts) {
+        minX = Math.min(minX, t.x);
+        maxX = Math.max(maxX, t.x);
+        minY = Math.min(minY, t.y);
+        maxY = Math.max(maxY, t.y);
+      }
+      const s = extracted.unitScaleToMeters;
+      const spanXM = Number.isFinite(minX) ? Math.max(1, (maxX - minX) * s) : 0;
+      const spanYM = Number.isFinite(minY) ? Math.max(1, (maxY - minY) * s) : 0;
+
       const textHints = extracted.rawTexts
-        .slice(0, 60)
-        .map((t) => t.text)
+        .slice(0, 80)
+        .map((t) => {
+          if (Number.isFinite(minX) && Number.isFinite(maxY)) {
+            const xm = ((t.x - minX) * s).toFixed(1);
+            const ym = ((maxY - t.y) * s).toFixed(1);
+            return `${t.text} (${xm}m,${ym}m)`;
+          }
+          return t.text;
+        })
         .join(' | ');
+
+      const dimHint =
+        spanXM >= 4 && spanXM <= 220 && spanYM >= 4 && spanYM <= 180
+          ? `Measured CAD Model Space extent: ${spanXM.toFixed(1)}m × ${spanYM.toFixed(1)}m.`
+          : '';
+
       const vision = await callGeminiLayoutVision({
         apiKey: params.apiKey,
         model: params.model,
         fallbackModels: params.fallbackModels,
         prompt: buildBlueprintVisionPrompt(
-          `Source: AutoCAD ${dwgVersion} DWG rendered directly via LibreDWG (${extracted.totalModelEntities} CAD entities, unit: ${extracted.detectedUnit}). Extracted CAD labels: ${textHints}. User note: ${params.userNote || params.fileName}`
+          `Source: AutoCAD ${dwgVersion} DWG rendered directly via LibreDWG (${extracted.totalModelEntities} CAD entities, unit: ${extracted.detectedUnit}). ${dimHint} Extracted CAD text labels with real top-down (x,y) meter coords: ${textHints}. User note: ${params.userNote || params.fileName}`
         ),
         attachments: [{ mimeType: 'image/jpeg', data: pngBase64 }],
       });

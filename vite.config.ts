@@ -74,6 +74,9 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+          skipWaiting: true,
+          clientsClaim: true,
+          navigateFallbackDenylist: [/\/wasm\//],
         },
         devOptions: {
           enabled: true,
@@ -98,7 +101,7 @@ export default defineConfig(() => {
           }
         },
       },
-      // Serve & bundle LibreDWG WebAssembly binary + PDF.js worker under <base>wasm/
+      // Serve & bundle LibreDWG WebAssembly binary + legacy PDF.js worker under <base>wasm/
       // without committing large binary files into git.
       {
         name: 'cad-and-pdf-wasm-assets',
@@ -109,7 +112,7 @@ export default defineConfig(() => {
           );
           const pdfWorkerFile = path.resolve(
             import.meta.dirname,
-            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'
           );
           server.middlewares.use((req, res, next) => {
             const urlPath = (req.url || '').split('?')[0];
@@ -118,7 +121,10 @@ export default defineConfig(() => {
               fs.createReadStream(wasmFile).pipe(res);
               return;
             }
-            if (urlPath.endsWith('/wasm/pdf.worker.min.mjs') && fs.existsSync(pdfWorkerFile)) {
+            if (
+              (urlPath.endsWith('/wasm/pdf.worker.min.js') || urlPath.endsWith('/wasm/pdf.worker.min.mjs')) &&
+              fs.existsSync(pdfWorkerFile)
+            ) {
               res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
               fs.createReadStream(pdfWorkerFile).pipe(res);
               return;
@@ -135,7 +141,7 @@ export default defineConfig(() => {
           );
           const pdfWorkerSrc = path.resolve(
             import.meta.dirname,
-            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+            'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'
           );
           if (fs.existsSync(path.resolve(import.meta.dirname, 'dist'))) {
             fs.mkdirSync(distWasmDir, { recursive: true });
@@ -143,6 +149,7 @@ export default defineConfig(() => {
               fs.copyFileSync(wasmSrc, path.join(distWasmDir, 'libredwg-web.wasm'));
             }
             if (fs.existsSync(pdfWorkerSrc)) {
+              fs.copyFileSync(pdfWorkerSrc, path.join(distWasmDir, 'pdf.worker.min.js'));
               fs.copyFileSync(pdfWorkerSrc, path.join(distWasmDir, 'pdf.worker.min.mjs'));
             }
           }

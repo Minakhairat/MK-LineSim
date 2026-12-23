@@ -448,12 +448,37 @@ export function buildProjectFromCadGeometry(params: {
   const base = createDesertAirCoolerProject();
   const now = new Date().toISOString();
 
+  // Reject extreme stray outlier boxes far outside the main drawing cluster (common in AutoCAD files)
+  let filteredInputBoxes = params.rawBoxes;
+  if (params.rawBoxes.length >= 6 && !params.explicitHallDims) {
+    const sortedXs = params.rawBoxes.map((b) => b.cx).sort((a, b) => a - b);
+    const sortedYs = params.rawBoxes.map((b) => b.cy).sort((a, b) => a - b);
+    const q1x = sortedXs[Math.floor(sortedXs.length * 0.25)];
+    const q3x = sortedXs[Math.floor(sortedXs.length * 0.75)];
+    const q1y = sortedYs[Math.floor(sortedYs.length * 0.25)];
+    const q3y = sortedYs[Math.floor(sortedYs.length * 0.75)];
+    const iqrX = Math.max(q3x - q1x, 1e-3);
+    const iqrY = Math.max(q3y - q1y, 1e-3);
+    const padX = Math.max(iqrX * 4.5, iqrY * 2.5);
+    const padY = Math.max(iqrY * 4.5, iqrX * 2.5);
+    const inliers = params.rawBoxes.filter(
+      (b) =>
+        b.cx >= q1x - padX &&
+        b.cx <= q3x + padX &&
+        b.cy >= q1y - padY &&
+        b.cy <= q3y + padY
+    );
+    if (inliers.length >= 2) {
+      filteredInputBoxes = inliers;
+    }
+  }
+
   // Compute global bounds across all boxes (and texts if no boxes)
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const b of params.rawBoxes) {
+  for (const b of filteredInputBoxes) {
     minX = Math.min(minX, b.cx - b.w / 2);
     maxX = Math.max(maxX, b.cx + b.w / 2);
     minY = Math.min(minY, b.cy - b.h / 2);
@@ -477,7 +502,7 @@ export function buildProjectFromCadGeometry(params: {
   let scale = unitScaleToMeters > 0 ? unitScaleToMeters : 1;
   let unit = detectedUnit;
   const spanRaw = Math.max(maxX - minX, maxY - minY);
-  if (scale === 1 && spanRaw > 250) {
+  if (scale === 1 && !params.explicitHallDims && spanRaw > 250) {
     if (spanRaw > 2500) {
       scale = 0.001;
       unit = 'mm';
@@ -486,14 +511,14 @@ export function buildProjectFromCadGeometry(params: {
       unit = 'cm';
     }
   }
-  // Secondary guard: if span in meters still exceeds 250m (e.g. mm drawing tagged as meters), normalize cleanly
-  if (spanRaw * scale > 260 && scale === 1) {
+  // Secondary guard: if span in meters still exceeds 260m (e.g. mm drawing tagged as meters), normalize cleanly
+  if (spanRaw * scale > 260 && scale === 1 && !params.explicitHallDims) {
     scale = 0.001;
     unit = 'mm';
   }
 
   // Deduplicate nested detail boxes & filter tiny screws/hardware
-  const rawBoxes = deduplicateNestedCadBoxes(params.rawBoxes, scale);
+  const rawBoxes = deduplicateNestedCadBoxes(filteredInputBoxes, scale);
 
   const marginM = 2.0;
   const rawSpanXM = (maxX - minX) * scale;
@@ -524,8 +549,33 @@ export function buildProjectFromCadGeometry(params: {
     ? Math.max(10, Math.min(150, Math.ceil(params.explicitHallDims.widthM)))
     : Math.max(12, Math.min(140, Math.ceil(rawSpanYM + marginM * 2)));
 
-  const mapX = (x: number) => (x - minX) * scale + marginM;
-  const mapZ = (y: number) => (invertY ? (maxY - y) * scale + marginM : (y - minY) * scale + marginM);
+  // Uniform fit-scale so oversized CAD drawings scale proportionally instead of clamping onto walls
+  const useDirectHallCoords =
+    Boolean(params.explicitHallDims) &&
+    minX >= -0.5 &&
+    minY >= -0.5 &&
+    maxX <= hallLengthM + 1 &&
+    maxY <= hallWidthM + 1;
+
+  const usableW = Math.max(8, hallLengthM - marginM * 2);
+  const usableH = Math.max(6, hallWidthM - marginM * 2);
+  const fitScale = useDirectHallCoords
+    ? 1
+    : Math.min(
+        1,
+        rawSpanXM > usableW ? usableW / rawSpanXM : 1,
+        rawSpanYM > usableH ? usableH / rawSpanYM : 1
+      );
+  const effectiveScale = scale * fitScale;
+
+  const mapX = (x: number) =>
+    useDirectHallCoords ? x : (x - minX) * effectiveScale + marginM;
+  const mapZ = (y: number) =>
+    useDirectHallCoords
+      ? y
+      : invertY
+      ? (maxY - y) * effectiveScale + marginM
+      : (y - minY) * effectiveScale + marginM;
 
   const usefulTexts = rawTexts.filter((t) => !isLikelyTitleBlockText(t.text));
 
@@ -537,8 +587,8 @@ export function buildProjectFromCadGeometry(params: {
       let label = (b.label || '').trim();
       const bxM = Math.max(0.6, Math.min(hallLengthM - 0.6, mapX(b.cx)));
       const bzM = Math.max(0.6, Math.min(hallWidthM - 0.6, mapZ(b.cy)));
-      const bwM = Math.max(0.45, b.w * scale);
-      const bhM = Math.max(0.4, b.h * scale);
+      const bwM = Math.max(0.45, b.w * effectiveScale);
+      const bhM = Math.max(0.4, b.h * effectiveScale);
 
       if (!label) {
         let bestDist = Math.max(3.5, Math.hypot(bwM, bhM) * 0.9);
