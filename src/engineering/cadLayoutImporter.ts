@@ -1,5 +1,6 @@
 import {
   EquipmentCategory,
+  FactoryBlueprintUnderlay,
   FactoryZone,
   LayoutObject,
   LayoutObjectKind,
@@ -35,7 +36,16 @@ export interface RawCadBox {
   rotationDeg: number;
   layer: string;
   label?: string;
-  source: 'polyline' | 'insert' | 'circle' | 'line_conveyor' | 'line_cluster' | 'svg_rect' | 'pdf_vector' | 'vision_ai';
+  source:
+    | 'polyline'
+    | 'insert'
+    | 'circle'
+    | 'line_conveyor'
+    | 'line_cluster'
+    | 'svg_rect'
+    | 'pdf_vector'
+    | 'semantic_text'
+    | 'vision_ai';
 }
 
 export interface RawCadText {
@@ -87,16 +97,284 @@ export function decodeAutocadText(raw: string): string {
     .trim();
 }
 
+const SHX_ARABIC_FIXES: Array<[RegExp, string]> = [
+  [/بتاكم\s+ريرادا\s+و\s+بمابم/g, 'مكاتب إدارية ومعامل'],
+  [/بتاكم\s+ريرادا/g, 'مكاتب إدارية'],
+  [/بزنم\s+بينرزيم/g, 'مخزن ميزانين'],
+  [/ربيم\s+بزنم/g, 'مخزن'],
+  [/بمعم\s+ةويج|ةويج\s+بمعم/g, 'معمل جودة'],
+  [/تعيياع/g, 'تعبئة'],
+  [/ةعاتا/g, 'إدارة'],
+  [/بزنم/g, 'مخزن'],
+  [/نزخم/g, 'مخزن'],
+  [/بتكم/g, 'مكتب'],
+  [/لمعم/g, 'معمل'],
+  [/سبكم/g, 'مكبس'],
+  [/ماحل/g, 'لحام'],
+];
+
+/**
+ * Cleans AutoCAD / PDF text labels and repairs reversed/legacy SHX Arabic industrial words.
+ */
+export function cleanAndFixCadLabel(raw: string): string {
+  let s = decodeAutocadText(raw);
+  if (!s) return '';
+  for (const [re, replacement] of SHX_ARABIC_FIXES) {
+    s = s.replace(re, replacement);
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
 const TITLE_BLOCK_RE =
-  /^(?:scale|date|drawn\s*by|checked\s*by|approved|rev\.?|revision|sheet|dwg\s*no|drawing\s*no|project\s*no|title|notes?|legend|north|مقياس|التاريخ|رسم|مراجعة|لوحة|رقم اللوحة)\b/i;
+  /^(?:scale|date|drawn\s*by|checked\s*by|approved|rev\.?|revision|sheet|dwg\s*no|drawing\s*no|project\s*no|title|notes?|legend|north|area\s*=|مقياس|التاريخ|رسم|مراجعة|لوحة|رقم اللوحة)\b/i;
 
 export function isLikelyTitleBlockText(text: string): boolean {
-  const t = text.trim();
-  if (!t || t.length > 60) return true;
-  if (/^\d+(?:\.\d+)?(?:\s*(?:mm|cm|m|in|ft))?$/i.test(t)) return true; // pure dimension number
-  if (/^[A-Z]?\d{1,2}$/i.test(t)) return true; // grid bubble like A, B, 1, 2
+  const t = cleanAndFixCadLabel(text);
+  if (!t || t.length > 70) return true;
+  // Pure dimension numbers (supports dot or comma decimals, optional units)
+  if (/^\d+(?:[.,]\d+)?(?:\s*(?:mm|cm|m|m2|m²|in|ft))?$/i.test(t)) return true;
+  // Standalone electrical power annotations like "10KW", "(82KW)", "(82.8KW)", "(220KW)"
+  if (/^\(?\s*\d+(?:[.,]\d+)?\s*k?w\s*\)?$/i.test(t)) return true;
+  // Grid bubble like A, B, 1, 2
+  if (/^[A-Z]?\d{1,2}$/i.test(t)) return true;
+  // Pure single CJK character or punctuation noise
+  if (/^[\u4e00-\u9fff\s]{1,12}$/.test(t)) return true;
   if (TITLE_BLOCK_RE.test(t)) return true;
   return false;
+}
+
+/**
+ * Merges spatially adjacent multi-line CAD text fragments (e.g. "Aircooler components" + "warehouse",
+ * "Air cooler" + "line 1", "Plastic" + "Warehouse", "Mc1000T/Heaters" + "(82KW)") into unified labels
+ * at their true centroid coordinates, and deduplicates stacked identical micro-labels.
+ */
+export function mergeNearbyCadTexts(
+  rawTexts: RawCadText[],
+  maxGapX: number,
+  maxGapY: number
+): RawCadText[] {
+  const cleaned = rawTexts
+    .map((t) => ({ ...t, text: cleanAndFixCadLabel(t.text) }))
+    .filter((t) => t.text.length > 0 && !isLikelyTitleBlockText(t.text));
+
+  if (cleaned.length <= 1) return cleaned;
+
+  // Sort top-to-bottom, left-to-right so multi-line phrases read naturally
+  const sorted = [...cleaned].sort((a, b) => a.y - b.y || a.x - b.x);
+  const used = new Uint8Array(sorted.length);
+  const merged: RawCadText[] = [];
+
+  const isContinuationFragment = (a: string, b: string): boolean => {
+    const al = a.toLowerCase().trim();
+    const bl = b.toLowerCase().trim();
+    // Never merge two distinct machines, lines, racks, mixers, or electrical panels
+    if (/\bmc\s*\d+/i.test(al) && /\bmc\s*\d+/i.test(bl)) return false;
+    if (/\bline\s*\d/i.test(al) && /\bline\s*\d/i.test(bl)) return false;
+    if (/\bline\s*\d/i.test(al) && !/^\(\d+/.test(bl)) return false;
+    if (al === 'rack' || bl === 'rack' || al === 'mixer' || bl === 'mixer') return false;
+    if (/welding|bending/i.test(bl) && !/^(?:front|rear|wave\s*guid|top\s*plate|motor\s*bracket)/i.test(al)) return false;
+    if (/super\s*market|supermarket/i.test(al)) return false;
+    if (/workshop|warehouse|ckd|printing|ميزانين|مخزن|مكاتب/i.test(al) && !/^(?:warehouse|good|\(\d+)/i.test(bl)) return false;
+    if (/clarks?\s*room|raw\s*material|^raw$|^material$|^platform$/i.test(bl) && !/^raw$|^clarks?$/i.test(al)) return false;
+    if (/^lv\s*panel|^p\.?f\s*panel|^transformer/i.test(al) && /^lv\s*panel|^p\.?f\s*panel|^transformer/i.test(bl)) return false;
+
+    // Merge exact multi-line continuations ("finished good" + "warehouse", "Air cooler" + "supermarket", "Air cooler" + "line 1", etc.)
+    if (/^(?:warehouse|good|super\s*market|supermarket|line\s*\d+|workshop|rest\s*room|entry|s\.?v|towers?\s*area|components|material|box\s*welding|edge\s*welding)$/i.test(bl)) {
+      if (bl === 'warehouse' && !/(?:components|finished\s*good|plastic|aircooler|microwave)/i.test(al)) return false;
+      if (bl === 'workshop' && !/(?:maintenance|molds)/i.test(al)) return false;
+      if (bl === 'material' && al !== 'raw') return false;
+      return true;
+    }
+    if (bl === 'room' && /^(?:clarks?|labor\s*rest|crushers?)$/i.test(al)) return true;
+    if (/^(?:air\s*cooler|aircooler|microwave|sda\s*finished|plastic|finished\s*good|maintenance|molds|labor|data|production|clarks?|cooling|raw|front\s*(?:short|long)|rear\s*(?:short|long)|wave\s*guid)$/i.test(al)) {
+      if (/^(?:good|warehouse|super\s*market|supermarket|line\s*\d+|workshop|room|rest\s*room|entry|s\.?v|towers?\s*area|components|material|box\s*welding|edge\s*welding)$/i.test(bl)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Also support rotated vertical CAD labels where the second line sorts slightly earlier in X or Y
+  // (e.g. "supermarket" at x=459 next to "Air cooler" at x=473 -> "Air cooler supermarket")
+  const isReversedContinuation = (first: string, second: string): boolean => {
+    const f = first.toLowerCase().trim();
+    const s = second.toLowerCase().trim();
+    if (/^super\s*market$|^supermarket$/i.test(f) && /^(?:air\s*cooler|aircooler|microwave)$/i.test(s)) return true;
+    if (/^warehouse$/i.test(f) && /^(?:plastic|finished\s*good|aircooler\s*components|microwave\s*components)$/i.test(s)) return true;
+    return false;
+  };
+
+  for (let i = 0; i < sorted.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    const base = sorted[i];
+    const parts: RawCadText[] = [base];
+
+    for (let j = i + 1; j < sorted.length; j++) {
+      if (used[j]) continue;
+      const cand = sorted[j];
+      const dx = Math.abs(cand.x - base.x);
+      const dy = Math.abs(cand.y - base.y);
+
+      // Deduplicate identical labels stacked almost on top of each other (e.g. 6x "Raw Material" 2pt apart)
+      if (
+        cand.text.toLowerCase() === base.text.toLowerCase() &&
+        dx <= maxGapX * 0.45 &&
+        dy <= maxGapY * 0.45 &&
+        !/\bmc\s*\d+|rack|mixer/i.test(base.text)
+      ) {
+        used[j] = 1;
+        continue;
+      }
+
+      const allowWideWarehouseJoin =
+        /^warehouse$/i.test(cand.text) &&
+        /(?:components|finished\s*good|plastic)/i.test(parts.map((p) => p.text).join(' ')) &&
+        dx <= maxGapX * 3.8 &&
+        dy <= maxGapY * 3.2;
+
+      const joinedSoFar = parts.map((p) => p.text).join(' ');
+      if (dx <= maxGapX && dy <= maxGapY && isReversedContinuation(joinedSoFar, cand.text)) {
+        used[j] = 1;
+        parts.unshift(cand);
+      } else if (
+        ((dx <= maxGapX && dy <= maxGapY) || allowWideWarehouseJoin) &&
+        isContinuationFragment(joinedSoFar, cand.text)
+      ) {
+        used[j] = 1;
+        parts.push(cand);
+      }
+    }
+
+    const cx = parts.reduce((s, p) => s + p.x, 0) / parts.length;
+    const cy = parts.reduce((s, p) => s + p.y, 0) / parts.length;
+    const combinedText = parts
+      .map((p) => p.text)
+      .join(' ')
+      // Clean repeated duplicate words like "Raw Material Raw Material"
+      .replace(/\b(\w+(?:\s+\w+)?)\s+\1\b/gi, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (combinedText && !isLikelyTitleBlockText(combinedText)) {
+      merged.push({ x: cx, y: cy, text: combinedText, layer: base.layer });
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Estimates realistic physical dimensions (in drawing units) for a semantic CAD label
+ * when reconstructing a dense architectural AutoCAD master-plan drawing from its exact text map.
+ */
+export function buildSemanticBoxesFromCadTexts(
+  mergedTexts: RawCadText[],
+  unitScaleToMeters: number
+): RawCadBox[] {
+  const scale = unitScaleToMeters > 0 ? unitScaleToMeters : 1;
+  const boxes: RawCadBox[] = [];
+
+  for (const t of mergedTexts) {
+    const label = t.text;
+    const low = label.toLowerCase();
+
+    // Skip tiny repeated "Raw Material" or "Platform" micro-sublabels inside Mixing Area
+    if (/^(?:raw\s*material|platform|مخزن)$/i.test(low)) continue;
+
+    // 1. Injection Molding Machines by tonnage: Mc 1400T .. Mc 90T
+    const tonMatch = label.match(/\bMc\s*(\d{2,4})\s*T\b/i);
+    if (tonMatch) {
+      const tons = Number(tonMatch[1]) || 300;
+      const lenM = tons >= 1000 ? 9.5 : tons >= 600 ? 7.5 : tons >= 350 ? 6.0 : 4.5;
+      const widM = tons >= 1000 ? 3.4 : tons >= 600 ? 2.8 : tons >= 350 ? 2.3 : 1.9;
+      boxes.push({
+        cx: t.x,
+        cy: t.y,
+        w: widM / scale,
+        h: lenM / scale,
+        rotationDeg: 90,
+        layer: 'INJECTION_MOLDING',
+        label: `Mc ${tons}T Injection`,
+        source: 'semantic_text',
+      });
+      continue;
+    }
+
+    // 2. Production / Assembly Conveyor Lines (Microwave line 1/2, Air cooler line 1/2/3, SDA line 1, Epoxy line, Extrusion line)
+    if (/\b(?:microwave|air\s*cooler|sda|epoxy|extrusion|assembly|packing|production)\s+line\b/i.test(low)) {
+      const isLongAssembly = /microwave|air\s*cooler|sda/i.test(low);
+      const lenM = isLongAssembly ? 32 : /epoxy/i.test(low) ? 18 : 12;
+      const widM = isLongAssembly ? 2.4 : 2.0;
+      boxes.push({
+        cx: t.x,
+        cy: t.y,
+        w: lenM / scale,
+        h: widM / scale,
+        rotationDeg: 0,
+        layer: 'CONVEYOR_LINE',
+        label,
+        source: 'semantic_text',
+      });
+      continue;
+    }
+
+    // 3. Large Warehouses / Mezzanines / CKD / Supermarkets / Offices / Workshops / Utility Rooms
+    if (
+      /\b(?:warehouse|super\s*market|supermarket|ckd|mezzanine|workshop|rest\s*room|data\s*entry|office|admin|clarks?\s*room|cooling\s*towers?|mixing\s*area|production\s*s\.?v|sda\s+finished)\b|مخزن|ميزانين|سوبرماركت|مكاتب|مكتب|صالة|إدارة|تعبئة/i.test(
+        low
+      )
+    ) {
+      const isMegaBay = /warehouse|ckd|ميزانين/i.test(low) && !/plastic/i.test(low);
+      const isMediumZone = /super\s*market|supermarket|مكاتب|workshop|mixing\s*area|plastic\s*warehouse|sda\s*finished|cooling\s*towers/i.test(low);
+      const lenM = isMegaBay ? 34 : isMediumZone ? 16 : 9;
+      const widM = isMegaBay ? 24 : isMediumZone ? 10 : 7;
+      boxes.push({
+        cx: t.x,
+        cy: t.y,
+        w: lenM / scale,
+        h: widM / scale,
+        rotationDeg: 0,
+        layer: 'ZONE',
+        label,
+        source: 'semantic_text',
+      });
+      continue;
+    }
+
+    // 4. Storage Racks
+    if (/\brack\b|راك|رف/i.test(low)) {
+      boxes.push({
+        cx: t.x,
+        cy: t.y,
+        w: 3.2 / scale,
+        h: 1.4 / scale,
+        rotationDeg: 0,
+        layer: 'STORAGE_RACK',
+        label,
+        source: 'semantic_text',
+      });
+      continue;
+    }
+
+    // 5. Welding, Bending, Mixers, Printing, Quality Lab, Utilities (Chillers, Compressors, Pumps, Crushers, Transformer, LV Panel)
+    const isUtility = /chiller|compressor|crusher|pump|tank|transformer|panel/i.test(low);
+    const isLargeDept = /printing|welding\s*&\s*bending/i.test(low);
+    const wM = isLargeDept ? 10 : isUtility ? 4.5 : 3.2;
+    const hM = isLargeDept ? 7 : isUtility ? 3.2 : 2.2;
+    boxes.push({
+      cx: t.x,
+      cy: t.y,
+      w: wM / scale,
+      h: hM / scale,
+      rotationDeg: 0,
+      layer: 'EQUIPMENT',
+      label,
+      source: 'semantic_text',
+    });
+  }
+
+  return boxes;
 }
 
 /**
@@ -337,20 +615,38 @@ function classifyCadItem(
     };
   }
 
-  // Large floor zones
+  // Conveyors & production/assembly lines (check BEFORE zones so "Air cooler line 1" isn't confused with area)
   if (
-    /zone|area|storage|warehouse|supermarket|receiving|dispatch|shipping|aisle|office|qc_area|room|store|مخزن|سوبرماركت|شحن|ممر|مكتب|منطقة|استلام/i.test(
+    /\b(?:microwave|air\s*cooler|sda|epoxy|extrusion|assembly|packing|production)\s+line\b|conv|belt|roller|سير|ناقل/i.test(
       combined
     ) ||
-    (wM * hM > 26 && aspect < 3.6)
+    (aspect >= 2.7 && minDim >= 0.35 && minDim <= 2.4 && maxDim >= 1.8 && !/zone|warehouse|مخزن|مكاتب/i.test(combined))
+  ) {
+    return {
+      kind: 'conveyor',
+      category: /roller|رول/i.test(combined) ? 'roller_conveyor' : 'conveyor_belt',
+      color: '#475569',
+      heightM: 0.9,
+    };
+  }
+
+  // Large floor zones (warehouses, supermarkets, mezzanines, CKD, workshops, offices, utility areas)
+  if (
+    /\b(?:zone|area|storage|warehouse|super\s*market|supermarket|ckd|mezzanine|receiving|dispatch|shipping|aisle|office|admin|qc_area|room|store|workshop|rest\s*room|data\s*entry|production\s*s\.?v|cooling\s*towers?|sda\s+finished)\b|مخزن|ميزانين|سوبرماركت|شحن|ممر|مكاتب|مكتب|منطقة|استلام|إدارة|صالة|ورشة/i.test(
+      combined
+    ) ||
+    (wM * hM > 36 && aspect < 3.6 && !/\bmc\s*\d+t\b|press|weld|cnc|inject|mixer|printing/i.test(combined))
   ) {
     let zoneType: ZoneType = 'safety';
-    if (/raw|supermarket|خام|سوبرماركت/i.test(combined)) zoneType = 'raw_storage';
-    else if (/finish|fg|تام|نهائي/i.test(combined)) zoneType = 'finished_storage';
+    if (/raw|super\s*market|supermarket|components|plastic\s*warehouse|ckd|خام|سوبرماركت/i.test(combined))
+      zoneType = 'raw_storage';
+    else if (/finish|fg|ميزانين|مخزن|تام|نهائي/i.test(combined)) zoneType = 'finished_storage';
     else if (/dispatch|ship|شحن/i.test(combined)) zoneType = 'dispatch';
     else if (/receiv|استلام/i.test(combined)) zoneType = 'receiving';
-    else if (/aisle|walk|forklift|ممر/i.test(combined)) zoneType = 'forklift_aisle';
-    else if (/maint|صيان/i.test(combined)) zoneType = 'maintenance';
+    else if (/aisle|walk|forklift|clarks?\s*room|ممر/i.test(combined)) zoneType = 'forklift_aisle';
+    else if (/maint|workshop|cooling|mixing|crusher|صيان|ورشة/i.test(combined)) zoneType = 'maintenance';
+    else if (/office|admin|rest\s*room|data\s*entry|production\s*s\.?v|مكاتب|مكتب|إدارة/i.test(combined))
+      zoneType = 'employee';
     return {
       kind: 'buffer',
       category: 'buffer',
@@ -361,21 +657,8 @@ function classifyCadItem(
     };
   }
 
-  // Conveyors (by name/layer or elongated geometry)
-  if (
-    /conv|belt|roller|سير|ناقل/i.test(combined) ||
-    (aspect >= 2.7 && minDim >= 0.35 && minDim <= 1.8 && maxDim >= 1.8)
-  ) {
-    return {
-      kind: 'conveyor',
-      category: /roller|رول/i.test(combined) ? 'roller_conveyor' : 'conveyor_belt',
-      color: '#475569',
-      heightM: 0.88,
-    };
-  }
-
   // Storage racks
-  if (/rack|shelf|pallet|bin|راك|رف|بالت/i.test(combined)) {
+  if (/\brack\b|shelf|pallet|bin|راك|رف|بالت/i.test(combined)) {
     return {
       kind: 'storage',
       category: 'storage_rack',
@@ -394,8 +677,16 @@ function classifyCadItem(
     };
   }
 
-  // Heavy machines by keyword
-  if (/press|stamp|bend|punch|shear|brake|مكبس|تناي|ثني|مقص/i.test(combined)) {
+  // Plant utilities & electrical equipment (displayed on floor in 2D/3D without hijacking production routing stages)
+  if (/\b(?:chiller|chillers|compressor|compressors|pump|pumps|tanks?|transformer|lv\s*panel|p\.?f\s*panel|crusher|crushers)\b/i.test(combined)) {
+    return { kind: 'storage', category: 'material_handling', color: '#475569', heightM: 2.3 };
+  }
+
+  // Injection Molding machines (including AutoCAD tonnage naming like Mc 1400T, Mc 600T, Mc 120T)
+  if (/\bmc\s*\d{2,4}\s*t\b|inject|mold|حقن/i.test(combined)) {
+    return { kind: 'machine', category: 'injection_molding', color: '#0284C7', heightM: 2.4 };
+  }
+  if (/\bpress(?:es)?\b|stamp|bend|punch|shear|brake|مكبس|تناي|ثني|مقص/i.test(combined)) {
     return { kind: 'machine', category: 'hydraulic_press', color: '#B91C1C', heightM: 2.4 };
   }
   if (/weld|spot|arc|لحام/i.test(combined)) {
@@ -404,11 +695,14 @@ function classifyCadItem(
   if (/cnc|mill|lathe|drill|cut|laser|مخرط|فريز|ليزر|تقطيع/i.test(combined)) {
     return { kind: 'machine', category: 'cnc_machine', color: '#1D4ED8', heightM: 2.2 };
   }
-  if (/inject|mold|حقن/i.test(combined)) {
-    return { kind: 'machine', category: 'injection_molding', color: '#0284C7', heightM: 2.2 };
-  }
   if (/paint|coat|oven|spray|دهان|فرن|طلاء/i.test(combined)) {
     return { kind: 'machine', category: 'painting_equipment', color: '#D97706', heightM: 2.5 };
+  }
+  if (/print|label|طباع/i.test(combined)) {
+    return { kind: 'machine', category: 'labeling_machine', color: '#7C3AED', heightM: 2.0 };
+  }
+  if (/mixer|mix|خلط|خلاط/i.test(combined)) {
+    return { kind: 'machine', category: 'filling_machine', color: '#0891B2', heightM: 2.2 };
   }
   if (/robot|arm|روبوت/i.test(combined)) {
     return { kind: 'machine', category: 'palletizer_robot', color: '#D97706', heightM: 2.1 };
@@ -416,7 +710,7 @@ function classifyCadItem(
   if (/pack|carton|wrap|تغليف|تعبئ/i.test(combined)) {
     return { kind: 'machine', category: 'packaging_machine', color: '#0F766E', heightM: 1.9 };
   }
-  if (/test|inspect|qc|qa|اختبار|فحص|جود/i.test(combined)) {
+  if (/test|inspect|qc|qa|quality\s*lab|اختبار|فحص|جود/i.test(combined)) {
     return { kind: 'workstation', category: 'testing_machine', color: '#7C3AED', heightM: 1.65 };
   }
 
@@ -437,6 +731,7 @@ export function buildProjectFromCadGeometry(params: {
   format: CadImportSummary['format'];
   invertY?: boolean;
   explicitHallDims?: { lengthM: number; widthM: number };
+  blueprintUnderlay?: FactoryBlueprintUnderlay;
   extraNotesAr?: string[];
   extraNotesEn?: string[];
   dwgVersion?: string;
@@ -543,11 +838,11 @@ export function buildProjectFromCadGeometry(params: {
   }
 
   const hallLengthM = params.explicitHallDims
-    ? Math.max(12, Math.min(200, Math.ceil(params.explicitHallDims.lengthM)))
-    : Math.max(16, Math.min(180, Math.ceil(rawSpanXM + marginM * 2)));
+    ? Math.max(12, Math.min(450, Math.ceil(params.explicitHallDims.lengthM)))
+    : Math.max(16, Math.min(450, Math.ceil(rawSpanXM + marginM * 2)));
   const hallWidthM = params.explicitHallDims
-    ? Math.max(10, Math.min(150, Math.ceil(params.explicitHallDims.widthM)))
-    : Math.max(12, Math.min(140, Math.ceil(rawSpanYM + marginM * 2)));
+    ? Math.max(10, Math.min(260, Math.ceil(params.explicitHallDims.widthM)))
+    : Math.max(12, Math.min(260, Math.ceil(rawSpanYM + marginM * 2)));
 
   // Uniform fit-scale so oversized CAD drawings scale proportionally instead of clamping onto walls
   const useDirectHallCoords =
@@ -577,14 +872,16 @@ export function buildProjectFromCadGeometry(params: {
       ? (maxY - y) * effectiveScale + marginM
       : (y - minY) * effectiveScale + marginM;
 
-  const usefulTexts = rawTexts.filter((t) => !isLikelyTitleBlockText(t.text));
+  const usefulTexts = rawTexts
+    .map((t) => ({ ...t, text: cleanAndFixCadLabel(t.text) }))
+    .filter((t) => !isLikelyTitleBlockText(t.text));
 
   // Attach nearest CAD text labels to boxes
   const usedTextIdx = new Set<number>();
   const boxesWithLabels = rawBoxes
     .filter((_, idx) => !boundaryIndices.has(idx))
     .map((b) => {
-      let label = (b.label || '').trim();
+      let label = cleanAndFixCadLabel(b.label || '');
       const bxM = Math.max(0.6, Math.min(hallLengthM - 0.6, mapX(b.cx)));
       const bzM = Math.max(0.6, Math.min(hallWidthM - 0.6, mapZ(b.cy)));
       const bwM = Math.max(0.45, b.w * effectiveScale);
@@ -619,7 +916,7 @@ export function buildProjectFromCadGeometry(params: {
   let convIdx = 1;
   let rackIdx = 1;
 
-  for (const item of boxesWithLabels.slice(0, 120)) {
+  for (const item of boxesWithLabels.slice(0, 180)) {
     const cls = classifyCadItem(item.label || '', item.layer, item.bwM, item.bhM);
     if (cls.isColumn) {
       columns.push({
@@ -648,6 +945,10 @@ export function buildProjectFromCadGeometry(params: {
             ? '#10B981'
             : cls.zoneType === 'finished_storage'
             ? '#3B82F6'
+            : cls.zoneType === 'maintenance'
+            ? '#F59E0B'
+            : cls.zoneType === 'employee'
+            ? '#6366F1'
             : cls.zoneType === 'forklift_aisle'
             ? '#F59E0B'
             : '#94A3B8',
@@ -658,8 +959,8 @@ export function buildProjectFromCadGeometry(params: {
     }
 
     const isVert = item.bhM > item.bwM * 1.15;
-    const lenM = Math.max(0.6, Math.min(35, Number((isVert ? item.bhM : item.bwM).toFixed(2))));
-    const widM = Math.max(0.5, Math.min(16, Number((isVert ? item.bwM : item.bhM).toFixed(2))));
+    const lenM = Math.max(0.6, Math.min(48, Number((isVert ? item.bhM : item.bwM).toFixed(2))));
+    const widM = Math.max(0.5, Math.min(18, Number((isVert ? item.bwM : item.bhM).toFixed(2))));
     const rotDeg = item.rotationDeg || (isVert ? 90 : 0);
 
     const objName =
@@ -720,7 +1021,7 @@ export function buildProjectFromCadGeometry(params: {
   // If drawing had real spatial text labels (e.g. annotated CAD floorplan with only lines/text)
   // place stations at their ACTUAL text coordinates — never fabricate fake generic boxes!
   if (machineItems.length === 0 && usefulTexts.length > 0 && params.allowTextOnlyFallback !== false) {
-    for (const txt of usefulTexts.slice(0, 24)) {
+    for (const txt of usefulTexts.slice(0, 60)) {
       const cx = Math.max(1.5, Math.min(hallLengthM - 1.5, mapX(txt.x)));
       const cz = Math.max(1.5, Math.min(hallWidthM - 1.5, mapZ(txt.y)));
       const cls = classifyCadItem(txt.text, txt.layer, 2.0, 1.5);
@@ -783,7 +1084,12 @@ export function buildProjectFromCadGeometry(params: {
   const workers: WorkerDefinition[] = [];
   const defaultShiftId = base.simulationConfig.shifts[0]?.id || 'shift_1';
 
-  machineItems.forEach((m, idx) => {
+  // For mega multi-department plants (>24 machines), keep ALL machines on the 2D/3D floor
+  // while wiring a clean primary simulation subset (<=24 stages) to avoid cross-factory spaghetti arrows.
+  const isLargeMultiDept = machineItems.length > 24;
+  const stageCandidates = isLargeMultiDept ? machineItems.slice(0, 20) : machineItems;
+
+  stageCandidates.forEach((m, idx) => {
     const stageId = `stg_cad_${idx + 1}`;
     const code = `OP-${String((idx + 1) * 10).padStart(2, '0')}`;
     m.obj.stageId = stageId;
@@ -827,21 +1133,22 @@ export function buildProjectFromCadGeometry(params: {
       outputQty: 1,
       assignedObjectIds: [m.obj.id],
       predecessorIds: idx > 0 ? [`stg_cad_${idx}`] : [],
-      successorIds: idx < machineItems.length - 1 ? [`stg_cad_${idx + 2}`] : [],
+      successorIds: idx < stageCandidates.length - 1 ? [`stg_cad_${idx + 2}`] : [],
       bufferCapacity: 3,
       scrapRate: 0.005,
       reworkProbability: 0,
     });
   });
 
-  // Wire consecutive machines (through nearby conveyor if one sits between them, else directly)
+  // Wire consecutive stage machines (only connect across nearby conveyors/neighbors to keep large layouts clean)
   const conveyors = layoutObjects.filter((o) => o.kind === 'conveyor');
-  for (let i = 0; i < machineItems.length - 1; i++) {
-    const a = machineItems[i];
-    const b = machineItems[i + 1];
+  for (let i = 0; i < stageCandidates.length - 1; i++) {
+    const a = stageCandidates[i];
+    const b = stageCandidates[i + 1];
     const midX = (a.cx + b.cx) / 2;
     const midZ = (a.cz + b.cz) / 2;
     const span = Math.hypot(b.cx - a.cx, b.cz - a.cz);
+    if (isLargeMultiDept && span > 25) continue;
     const nearbyConv = conveyors.find(
       (c) =>
         c.connectedToIds.length === 0 &&
@@ -861,8 +1168,11 @@ export function buildProjectFromCadGeometry(params: {
   product.code = 'CAD-01';
   product.dimensions = { length: 0.45, width: 0.4, height: 0.35 };
   product.targetQuantity = 500;
+  product.routingMode = isLargeMultiDept ? 'manual' : 'auto';
   product.routeStageIds = stages.map((s) => s.id);
   product.entryStageIds = stages.length > 0 ? [stages[0].id] : [];
+
+  const gridSizeM = Math.max(hallLengthM, hallWidthM) > 100 ? 5 : Math.max(hallLengthM, hallWidthM) > 45 ? 2 : 1;
 
   const rawProject: ProjectData = {
     ...base,
@@ -876,20 +1186,30 @@ export function buildProjectFromCadGeometry(params: {
       name,
       lengthM: hallLengthM,
       widthM: hallWidthM,
-      heightM: 6.5,
+      heightM: Math.max(hallLengthM, hallWidthM) > 100 ? 9.0 : 6.5,
+      gridSizeM,
       zones,
       columns,
+      blueprintUnderlay: params.blueprintUnderlay,
     },
     layoutObjects,
     stages,
     workers,
     products: [product],
+    routes: [
+      {
+        id: 'route_cad_1',
+        name: `${name} Route`,
+        productId: product.id,
+        stageIds: [...product.routeStageIds],
+      },
+    ],
     scenarios: [],
     lastSimulationResult: undefined,
   };
 
-  // Run 1-pass auto-fix so imported layout starts with 0 validation errors
-  const project = autoFixProjectIssues(rawProject);
+  // Run 1-pass auto-fix on normal lines; for large multi-department master plans keep parallel lines decoupled
+  const project = isLargeMultiDept ? rawProject : autoFixProjectIssues(rawProject);
 
   const notesAr = [
     `تم استيراد المخطط الهندسي (${format.toUpperCase()}) بنجاح — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م (الوحدة: ${unit}).`,
@@ -1384,12 +1704,13 @@ export async function encodeBlueprintImageHighRes(
 export function buildBlueprintVisionPrompt(contextText: string): string {
   return `You are a Principal Industrial Architect digitizing a REAL factory layout drawing/blueprint into exact 2D/3D coordinates.
 CRITICAL ACCURACY RULES:
-1. Read EVERY visible wall dimension, room/zone label, machine/station block, conveyor belt, storage rack/supermarket, and aisle ONLY from what is ACTUALLY drawn in this file.
-2. NEVER invent generic stations that do not exist in the drawing. Preserve exact Arabic or English labels written on the drawing.
-3. Coordinate system: origin (0, 0) is TOP-LEFT corner of the factory hall; +cx goes RIGHT (0..lengthM); +cy goes DOWN (0..widthM). All units in METERS.
-4. Preserve the exact spatial arrangement (straight line, U-shape, L-shape, parallel lines, separate departments, columns, aisles) matching the visual layout!
-5. Estimate realistic factory hall lengthM (12..180) and widthM (10..120) from any printed dimensions/scale bar, or proportional to standard equipment sizes (machine ~2m, aisle ~3m).
-6. Return STRICT RAW JSON ONLY (no markdown, no explanation):
+1. Read EVERY visible wall dimension, room/warehouse/zone label, production/assembly line conveyor, machine/injection/welding/press block, storage rack/supermarket, and utility room ONLY from what is ACTUALLY drawn in this file.
+2. NEVER invent generic stations that do not exist in the drawing. Preserve exact Arabic or English labels written on the drawing (and use the extracted CAD text coordinates provided below as ground truth when small text is dense!).
+3. Coordinate system: origin (0, 0) is TOP-LEFT corner of the active factory hall; +cx goes RIGHT (0..lengthM); +cy goes DOWN (0..widthM). All units in METERS.
+4. Preserve the EXACT 2D spatial layout: if the drawing has warehouses on the top/middle, parallel assembly conveyor lines on the right, injection molding machine rows at the bottom-left, and offices/labs along the edge, place EVERY item at its EXACT matching (cx, cy) position and realistic (w, h) footprint!
+5. Set realistic factory hall lengthM (12..450) and widthM (10..250) directly from the printed CAD dimensions (e.g. 247m x 151m or 40m x 20m). Ignore empty unbuilt future land plots outside the main factory building if present.
+6. Include ALL major zones/warehouses (layer: zone_raw / zone_fg / zone_maintenance / zone_office), ALL production/assembly conveyor lines (layer: conveyor, with realistic long w/h!), AND ALL labeled machine bays/rows (layer: injection / welder / press / cnc / paint / pack / test / rack / assembly). Return 15 to 120 items for large multi-department plants — never summarize a huge factory into only 3–5 generic boxes!
+7. Return STRICT RAW JSON ONLY (no markdown, no explanation):
 {
   "factoryName": "string (title from drawing or filename)",
   "lengthM": number,
@@ -1397,7 +1718,7 @@ CRITICAL ACCURACY RULES:
   "items": [
     {
       "label": "Exact machine/zone/conveyor name from drawing",
-      "layer": "press|welder|cnc|robot|injection|paint|pack|test|assembly|conveyor|roller_conveyor|rack|forklift|zone_raw|zone_fg|zone_dispatch|zone_receiving|zone_aisle|column",
+      "layer": "press|welder|cnc|robot|injection|paint|pack|test|assembly|conveyor|roller_conveyor|rack|forklift|zone_raw|zone_fg|zone_dispatch|zone_receiving|zone_aisle|zone_maintenance|zone_office|column",
       "cx": number,
       "cy": number,
       "w": number,
@@ -1462,6 +1783,15 @@ export async function parseBlueprintImageToProject(params: {
     throw new Error('لم يجد Gemini Vision عناصر واضحة في الصورة. جرّب رفع صورة أوضح أو ملف DWG/DXF/PDF.');
   }
 
+  const blueprintUnderlay: FactoryBlueprintUnderlay | undefined =
+    params.base64Data && params.base64Data.length < 2_400_000
+      ? {
+          dataUrl: `data:${params.mimeType || 'image/jpeg'};base64,${params.base64Data}`,
+          opacity: 0.32,
+          visible: true,
+        }
+      : undefined;
+
   return buildProjectFromCadGeometry({
     name: (parsed.factoryName || cleanName).trim(),
     rawBoxes,
@@ -1474,6 +1804,7 @@ export async function parseBlueprintImageToProject(params: {
       Number.isFinite(Number(parsed.lengthM)) && Number.isFinite(Number(parsed.widthM))
         ? { lengthM: Number(parsed.lengthM), widthM: Number(parsed.widthM) }
         : undefined,
+    blueprintUnderlay,
     engineLabel: `Gemini Vision (${vision.modelUsed})`,
     extraNotesAr: [
       `تمت قراءة صورة المخطط بدقة عالية عبر ${vision.modelUsed} واستخراج ${rawBoxes.length} عنصر فعلي كما هو مرسوم في الصورة.`,

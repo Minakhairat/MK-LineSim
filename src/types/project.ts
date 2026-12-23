@@ -79,6 +79,12 @@ export interface WallOpening {
   sillHeightM: number;
 }
 
+export interface FactoryBlueprintUnderlay {
+  dataUrl: string;
+  opacity?: number;
+  visible?: boolean;
+}
+
 export interface FactorySpec {
   name: string;
   lengthM: number;
@@ -90,6 +96,7 @@ export interface FactorySpec {
   columns: StructuralColumn[];
   openings: WallOpening[];
   zones: FactoryZone[];
+  blueprintUnderlay?: FactoryBlueprintUnderlay;
 }
 
 export type ProductionLineType =

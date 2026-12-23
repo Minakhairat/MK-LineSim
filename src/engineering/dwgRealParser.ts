@@ -1,4 +1,5 @@
 import type { DwgDatabase, DwgEntity, LibreDwgEx } from '@mlightcad/libredwg-web';
+import type { FactoryBlueprintUnderlay } from '../types/project';
 import {
   CadImportSummary,
   DWG_VERSION_MAP,
@@ -7,9 +8,11 @@ import {
   RawCadText,
   buildBlueprintVisionPrompt,
   buildProjectFromCadGeometry,
+  buildSemanticBoxesFromCadTexts,
   callGeminiLayoutVision,
   clusterLineSegmentsToBoxes,
   decodeAutocadText,
+  mergeNearbyCadTexts,
 } from './cadLayoutImporter';
 
 interface Affine2D {
@@ -160,6 +163,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
   unitScaleToMeters: number;
   detectedUnit: CadImportSummary['detectedUnit'];
   totalModelEntities: number;
+  totalRawSegments: number;
   blockCount: number;
 } {
   const headerUnits = resolveUnitFromHeader(db.header?.INSUNITS);
@@ -477,6 +481,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
     unitScaleToMeters: probeScale,
     detectedUnit: probeUnit,
     totalModelEntities: modelEntities.length,
+    totalRawSegments: rawSegments.length,
     blockCount: blockMap.size,
   };
 }
@@ -642,107 +647,154 @@ export async function parseDwgBinaryToProject(params: {
 
   const cleanName = params.fileName.replace(/\.dwg$/i, '').trim() || 'DWG Factory Layout';
   const extracted = extractGeometryFromDwgDatabase(db);
+  const s = extracted.unitScaleToMeters > 0 ? extracted.unitScaleToMeters : 1;
+
+  // Merge multi-line CAD text fragments & repair legacy SHX Arabic labels
+  const mergedTexts = mergeNearbyCadTexts(
+    extracted.rawTexts,
+    Math.max(1.5, 10 / s),
+    Math.max(1.0, 7 / s)
+  );
+  const isDenseAutoCadDwg =
+    (extracted.totalRawSegments > 6000 || extracted.totalModelEntities > 4000) && mergedTexts.length >= 8;
+  const semanticBoxes = isDenseAutoCadDwg ? buildSemanticBoxesFromCadTexts(mergedTexts, s) : [];
+
+  // Render high-contrast CAD SVG preview once in browser for Vision & 1:1 2D floor underlay
+  const renderedSvgJpeg = svgPreview ? await renderSvgToHighResJpegBase64(svgPreview, 1900) : null;
+  const blueprintUnderlay: FactoryBlueprintUnderlay | undefined =
+    renderedSvgJpeg && renderedSvgJpeg.length < 1_800_000
+      ? {
+          dataUrl: `data:image/jpeg;base64,${renderedSvgJpeg}`,
+          opacity: 0.34,
+          visible: true,
+        }
+      : undefined;
 
   // Check if LibreDWG extracted clean, mostly labeled equipment boxes directly vs complex raw architectural CAD
   const meaningfulLabeledCount = extracted.rawBoxes.filter((b) =>
     isMeaningfulEquipmentLabel(b.label || '')
   ).length;
   const needsVisionSemanticGrounding =
+    isDenseAutoCadDwg ||
     extracted.rawBoxes.length < 2 ||
     extracted.rawBoxes.length > 35 ||
     meaningfulLabeledCount < Math.max(2, Math.ceil(extracted.rawBoxes.length * 0.55));
 
   // If Gemini API is connected AND the DWG is complex architectural/unlabeled CAD geometry,
-  // render the REAL LibreDWG SVG drawing at crisp high contrast and ground Gemini Vision
-  // with the exact real-world Model Space dimensions and extracted CAD text positions!
-  if (params.apiKey?.trim() && svgPreview && needsVisionSemanticGrounding) {
-    const pngBase64 = await renderSvgToHighResJpegBase64(svgPreview, 1900);
-    if (pngBase64) {
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const b of extracted.rawBoxes) {
-        minX = Math.min(minX, b.cx - b.w / 2);
-        maxX = Math.max(maxX, b.cx + b.w / 2);
-        minY = Math.min(minY, b.cy - b.h / 2);
-        maxY = Math.max(maxY, b.cy + b.h / 2);
-      }
-      for (const t of extracted.rawTexts) {
-        minX = Math.min(minX, t.x);
-        maxX = Math.max(maxX, t.x);
-        minY = Math.min(minY, t.y);
-        maxY = Math.max(maxY, t.y);
-      }
-      const s = extracted.unitScaleToMeters;
-      const spanXM = Number.isFinite(minX) ? Math.max(1, (maxX - minX) * s) : 0;
-      const spanYM = Number.isFinite(minY) ? Math.max(1, (maxY - minY) * s) : 0;
+  // send the high-contrast rendered LibreDWG SVG drawing + ALL merged real CAD text coordinates to Gemini Vision!
+  if (params.apiKey?.trim() && renderedSvgJpeg && needsVisionSemanticGrounding) {
+    const activeBoundsSource = semanticBoxes.length >= 4 ? semanticBoxes : extracted.rawBoxes;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const b of activeBoundsSource) {
+      minX = Math.min(minX, b.cx - b.w / 2);
+      maxX = Math.max(maxX, b.cx + b.w / 2);
+      minY = Math.min(minY, b.cy - b.h / 2);
+      maxY = Math.max(maxY, b.cy + b.h / 2);
+    }
+    for (const t of mergedTexts) {
+      minX = Math.min(minX, t.x);
+      maxX = Math.max(maxX, t.x);
+      minY = Math.min(minY, t.y);
+      maxY = Math.max(maxY, t.y);
+    }
+    const spanXM = Number.isFinite(minX) ? Math.max(1, (maxX - minX) * s) : 0;
+    const spanYM = Number.isFinite(minY) ? Math.max(1, (maxY - minY) * s) : 0;
 
-      const textHints = extracted.rawTexts
-        .slice(0, 80)
-        .map((t) => {
-          if (Number.isFinite(minX) && Number.isFinite(maxY)) {
-            const xm = ((t.x - minX) * s).toFixed(1);
-            const ym = ((maxY - t.y) * s).toFixed(1);
-            return `${t.text} (${xm}m,${ym}m)`;
-          }
-          return t.text;
-        })
-        .join(' | ');
-
-      const dimHint =
-        spanXM >= 4 && spanXM <= 220 && spanYM >= 4 && spanYM <= 180
-          ? `Measured CAD Model Space extent: ${spanXM.toFixed(1)}m × ${spanYM.toFixed(1)}m.`
-          : '';
-
-      const vision = await callGeminiLayoutVision({
-        apiKey: params.apiKey,
-        model: params.model,
-        fallbackModels: params.fallbackModels,
-        prompt: buildBlueprintVisionPrompt(
-          `Source: AutoCAD ${dwgVersion} DWG rendered directly via LibreDWG (${extracted.totalModelEntities} CAD entities, unit: ${extracted.detectedUnit}). ${dimHint} Extracted CAD text labels with real top-down (x,y) meter coords: ${textHints}. User note: ${params.userNote || params.fileName}`
-        ),
-        attachments: [{ mimeType: 'image/jpeg', data: pngBase64 }],
-      });
-
-      if (vision.ok && vision.data?.items && vision.data.items.length > 0) {
-        const vBoxes: RawCadBox[] = vision.data.items
-          .filter((it) => Number.isFinite(Number(it.cx)) && Number.isFinite(Number(it.cy)))
-          .map((it) => ({
-            cx: Number(it.cx),
-            cy: Number(it.cy),
-            w: Math.max(0.5, Number(it.w) || 2.0),
-            h: Math.max(0.45, Number(it.h) || 1.4),
-            rotationDeg: Number(it.rotationDeg) || 0,
-            layer: it.layer || 'machine',
-            label: it.label || '',
-            source: 'vision_ai' as const,
-          }));
-        if (vBoxes.length > 0) {
-          return buildProjectFromCadGeometry({
-            name: (vision.data.factoryName || cleanName).trim(),
-            rawBoxes: vBoxes,
-            rawTexts: [],
-            unitScaleToMeters: 1,
-            detectedUnit: extracted.detectedUnit,
-            format: 'dwg',
-            invertY: false,
-            explicitHallDims:
-              Number.isFinite(Number(vision.data.lengthM)) && Number.isFinite(Number(vision.data.widthM))
-                ? { lengthM: Number(vision.data.lengthM), widthM: Number(vision.data.widthM) }
-                : undefined,
-            dwgVersion,
-            engineLabel: `LibreDWG + ${vision.modelUsed}`,
-            extraNotesAr: [
-              `تم فك تشفير ملف AutoCAD DWG الحقيقي (${dwgVersion} — ${extracted.totalModelEntities} كيان هندسي، ${extracted.blockCount} بلوك) وتحليله بصرياً عبر ${vision.modelUsed} لبناء المخطط المطابق تماماً في 2D و 3D.`,
-            ],
-            extraNotesEn: [
-              `Decoded real binary AutoCAD DWG (${dwgVersion}, ${extracted.totalModelEntities} entities, ${extracted.blockCount} blocks) via LibreDWG WASM + ${vision.modelUsed}.`,
-            ],
-          });
+    const textHints = mergedTexts
+      .slice(0, 160)
+      .map((t) => {
+        if (Number.isFinite(minX) && Number.isFinite(maxY)) {
+          const xm = ((t.x - minX) * s).toFixed(1);
+          const ym = ((maxY - t.y) * s).toFixed(1);
+          return `${t.text} (${xm}m,${ym}m)`;
         }
+        return t.text;
+      })
+      .join(' | ');
+
+    const dimHint =
+      spanXM >= 4 && spanXM <= 450 && spanYM >= 4 && spanYM <= 260
+        ? `Measured CAD Model Space extent: ${spanXM.toFixed(1)}m × ${spanYM.toFixed(1)}m.`
+        : '';
+
+    const vision = await callGeminiLayoutVision({
+      apiKey: params.apiKey,
+      model: params.model,
+      fallbackModels: params.fallbackModels,
+      prompt: buildBlueprintVisionPrompt(
+        `Source: AutoCAD ${dwgVersion} DWG rendered directly via LibreDWG (${extracted.totalModelEntities} CAD entities, unit: ${extracted.detectedUnit}). ${dimHint} GROUND TRUTH CAD text labels with exact top-down (cx, cy) meter coords: ${textHints}. User note: ${params.userNote || params.fileName}`
+      ),
+      attachments: [{ mimeType: 'image/jpeg', data: renderedSvgJpeg }],
+    });
+
+    if (vision.ok && vision.data?.items && vision.data.items.length > 0) {
+      const vBoxes: RawCadBox[] = vision.data.items
+        .filter((it) => Number.isFinite(Number(it.cx)) && Number.isFinite(Number(it.cy)))
+        .map((it) => ({
+          cx: Number(it.cx),
+          cy: Number(it.cy),
+          w: Math.max(0.5, Number(it.w) || 2.0),
+          h: Math.max(0.45, Number(it.h) || 1.4),
+          rotationDeg: Number(it.rotationDeg) || 0,
+          layer: it.layer || 'machine',
+          label: it.label || '',
+          source: 'vision_ai' as const,
+        }));
+
+      const visionIsTooSparse =
+        isDenseAutoCadDwg &&
+        semanticBoxes.length >= 15 &&
+        vBoxes.length < Math.min(12, Math.floor(semanticBoxes.length * 0.35));
+
+      if (vBoxes.length > 0 && !visionIsTooSparse) {
+        return buildProjectFromCadGeometry({
+          name: (vision.data.factoryName || cleanName).trim(),
+          rawBoxes: vBoxes,
+          rawTexts: [],
+          unitScaleToMeters: 1,
+          detectedUnit: extracted.detectedUnit,
+          format: 'dwg',
+          invertY: false,
+          explicitHallDims:
+            Number.isFinite(Number(vision.data.lengthM)) && Number.isFinite(Number(vision.data.widthM))
+              ? { lengthM: Number(vision.data.lengthM), widthM: Number(vision.data.widthM) }
+              : undefined,
+          blueprintUnderlay,
+          dwgVersion,
+          engineLabel: `LibreDWG + ${vision.modelUsed}`,
+          extraNotesAr: [
+            `تم فك تشفير ملف AutoCAD DWG الحقيقي (${dwgVersion} — ${extracted.totalModelEntities} كيان هندسي، ${extracted.blockCount} بلوك) وتحليله بصرياً عبر ${vision.modelUsed} لبناء المخطط المطابق تماماً في 2D و 3D.`,
+          ],
+          extraNotesEn: [
+            `Decoded real binary AutoCAD DWG (${dwgVersion}, ${extracted.totalModelEntities} entities, ${extracted.blockCount} blocks) via LibreDWG WASM + ${vision.modelUsed}.`,
+          ],
+        });
       }
     }
+  }
+
+  if (isDenseAutoCadDwg && semanticBoxes.length >= 4) {
+    return buildProjectFromCadGeometry({
+      name: cleanName,
+      rawBoxes: semanticBoxes,
+      rawTexts: [],
+      unitScaleToMeters: extracted.unitScaleToMeters,
+      detectedUnit: extracted.detectedUnit,
+      format: 'dwg',
+      invertY: true,
+      blueprintUnderlay,
+      dwgVersion,
+      engineLabel: `GNU LibreDWG Semantic (${dwgVersion})`,
+      extraNotesAr: [
+        `تم فك تشفير مخطط المصنع الكامل من AutoCAD DWG (${dwgVersion} — ${extracted.totalModelEntities} كيان هندسي) وإعادة بناء ${semanticBoxes.length} ماكينة وخط إنتاج ومخزن في إحداثياتها الحقيقية.`,
+      ],
+      extraNotesEn: [
+        `Decoded dense AutoCAD DWG (${dwgVersion}, ${extracted.totalModelEntities} entities) and reconstructed ${semanticBoxes.length} machines, production lines & zones at true coordinates.`,
+      ],
+    });
   }
 
   if (extracted.rawBoxes.length === 0 && extracted.rawTexts.length === 0) {
@@ -754,11 +806,12 @@ export async function parseDwgBinaryToProject(params: {
   return buildProjectFromCadGeometry({
     name: cleanName,
     rawBoxes: extracted.rawBoxes,
-    rawTexts: extracted.rawTexts,
+    rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: extracted.unitScaleToMeters,
     detectedUnit: extracted.detectedUnit,
     format: 'dwg',
     invertY: true,
+    blueprintUnderlay,
     dwgVersion,
     engineLabel: `GNU LibreDWG WASM (${dwgVersion})`,
     extraNotesAr: [

@@ -994,6 +994,20 @@ export const Workspace2D: React.FC = () => {
             strokeWidth={3 / pxPerM}
           />
 
+          {/* Imported CAD / PDF / Blueprint 1:1 reference floor underlay */}
+          {factory.blueprintUnderlay?.dataUrl && factory.blueprintUnderlay.visible !== false && (
+            <image
+              href={factory.blueprintUnderlay.dataUrl}
+              x={0}
+              y={0}
+              width={fL}
+              height={fW}
+              preserveAspectRatio="none"
+              opacity={factory.blueprintUnderlay.opacity ?? 0.35}
+              style={{ pointerEvents: 'none' }}
+            />
+          )}
+
           {/* Grid lines */}
           {layersVisible.grid !== false && (
             <>

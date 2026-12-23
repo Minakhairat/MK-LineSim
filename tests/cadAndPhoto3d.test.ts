@@ -4,8 +4,11 @@ import { jsPDF } from 'jspdf';
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import {
   buildProjectFromCadGeometry,
+  buildSemanticBoxesFromCadTexts,
+  cleanAndFixCadLabel,
   decodeAutocadText,
   inspectDwgBinaryToProject,
+  mergeNearbyCadTexts,
   parseDxfToProject,
   parseSvgToProject,
 } from '../src/engineering/cadLayoutImporter';
@@ -14,7 +17,10 @@ import {
   normalizeDwgSvgForVision,
   parseDwgBinaryToProject,
 } from '../src/engineering/dwgRealParser';
-import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
+import {
+  estimateMetersPerPointFromDimensionTexts,
+  parsePdfLayoutToProject,
+} from '../src/engineering/pdfLayoutImporter';
 import {
   createLayoutObjectFromPhotoSpec,
   generateCustomMachineFromPhoto,
@@ -496,5 +502,65 @@ test('CAD geometry builder rejects extreme stray outlier boxes and selects best 
     P.withResolvers = origWithResolvers;
   }
 });
+
+test('Dense AutoCAD master-plan pipeline repairs SHX Arabic, detects true meter scale from dimensions, merges labels & classifies injection/conveyor/warehouse layout accurately', () => {
+  assert.equal(cleanAndFixCadLabel('بزنم بينرزيم'), 'مخزن ميزانين');
+  assert.equal(cleanAndFixCadLabel('بتاكم ريرادا و بمابم'), 'مكاتب إدارية ومعامل');
+  assert.equal(cleanAndFixCadLabel('بمعم ةويج'), 'معمل جودة');
+
+  const rawTexts = [
+    // Outer site dimension annotations (430.83m x 154.37m)
+    { x: 557, y: 175, text: '430.8300', layer: 'PDF_TEXT' },
+    { x: 28, y: 437, text: '151.0106', layer: 'PDF_TEXT' },
+    { x: 1146, y: 441, text: '154.3700', layer: 'PDF_TEXT' },
+    { x: 572, y: 668, text: '426.39', layer: 'PDF_TEXT' },
+    // Real factory labels
+    { x: 103, y: 608, text: 'Mc 1400T(120KW)/Heaters(104KW)', layer: 'PDF_TEXT' },
+    { x: 165, y: 608, text: 'Mc 800T(90KW)/heaters(70KW)', layer: 'PDF_TEXT' },
+    { x: 346, y: 247, text: 'Microwave line 2', layer: 'PDF_TEXT' },
+    { x: 346, y: 274, text: 'Microwave line 1', layer: 'PDF_TEXT' },
+    { x: 613, y: 544, text: 'Air cooler line 1', layer: 'PDF_TEXT' },
+    { x: 613, y: 594, text: 'Air cooler line 2', layer: 'PDF_TEXT' },
+    { x: 396, y: 385, text: 'بزنم بينرزيم', layer: 'PDF_TEXT' },
+    { x: 530, y: 397, text: 'CkD', layer: 'PDF_TEXT' },
+    { x: 473, y: 508, text: 'Air cooler', layer: 'PDF_TEXT' },
+    { x: 459, y: 508, text: 'supermarket', layer: 'PDF_TEXT' },
+    { x: 222, y: 618, text: '3 Compressors', layer: 'PDF_TEXT' },
+    { x: 226, y: 622, text: '(255 KW)', layer: 'PDF_TEXT' },
+  ];
+
+  const ptToM = estimateMetersPerPointFromDimensionTexts(1191, 842, rawTexts);
+  assert.ok(ptToM && ptToM > 0.25 && ptToM < 0.5, `Expected ~0.35 m/pt from 430m x 154m dims, got ${ptToM}`);
+
+  const merged = mergeNearbyCadTexts(rawTexts, 16, 12);
+  assert.ok(merged.some((t) => /Air cooler supermarket/i.test(t.text)), 'Should merge adjacent Air cooler + supermarket');
+  assert.ok(merged.some((t) => t.text === 'مخزن ميزانين'), 'Should repair SHX Arabic mezzanine label');
+  assert.ok(!merged.some((t) => t.text === '(255 KW)'), 'Should filter standalone KW rating');
+
+  const boxes = buildSemanticBoxesFromCadTexts(merged, ptToM!);
+  const summary = buildProjectFromCadGeometry({
+    name: 'MasterPlan',
+    rawBoxes: boxes,
+    rawTexts: [],
+    unitScaleToMeters: ptToM!,
+    detectedUnit: 'm',
+    format: 'pdf',
+    invertY: false,
+  });
+
+  assert.ok(summary.project.factory.lengthM >= 180, `Mega factory hall length should preserve real scale (>=180m), got ${summary.project.factory.lengthM}`);
+  assert.ok(summary.conveyorCount >= 4, `Expected >=4 production line conveyors, got ${summary.conveyorCount}`);
+  assert.ok(summary.zoneCount >= 3, `Expected >=3 zones (Mezzanine, CKD, Supermarket), got ${summary.zoneCount}`);
+  assert.ok(
+    summary.project.layoutObjects.some((o) => o.category === 'injection_molding' && /1400T/.test(o.name)),
+    'Should classify Mc 1400T as injection_molding'
+  );
+  assert.ok(
+    !summary.project.layoutObjects.some((o) => o.category === 'hydraulic_press' && /Compressors/i.test(o.name)),
+    '3 Compressors must NOT be misclassified as hydraulic_press'
+  );
+  assert.equal(validateProject(summary.project).filter((i) => i.severity === 'error').length, 0);
+});
+
 
 
