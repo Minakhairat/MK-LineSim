@@ -219,6 +219,50 @@ export interface OperationalProps {
   batchTransferTimeSec?: number; // optional post-processing batch transfer/pallet release delay (s)
 }
 
+export type FactoryEnvironmentTheme =
+  | 'industrial_hangar'
+  | 'modern_cleanroom'
+  | 'open_daylight'
+  | 'night_shift';
+
+export interface CustomMeshPartSpec {
+  shape: 'box' | 'cylinder' | 'cone' | 'sphere';
+  /** Normalized offsets relative to machine length (x: -0.5..0.5), height (y: 0..1), width (z: -0.5..0.5) */
+  x: number;
+  y: number;
+  z: number;
+  /** Normalized sizes relative to machine length (w), height (h), width (d) */
+  w: number;
+  h: number;
+  d: number;
+  color: string;
+  metalness?: number;
+  roughness?: number;
+  rx?: number;
+  rz?: number;
+}
+
+export interface CustomMachineModelSpec {
+  archetype:
+    | 'press'
+    | 'welder'
+    | 'cnc'
+    | 'robot'
+    | 'oven'
+    | 'injection'
+    | 'assembly'
+    | 'packaging'
+    | 'conveyor'
+    | 'custom_box';
+  primaryColor: string;
+  secondaryColor?: string;
+  accentColor?: string;
+  /** Compressed data URL of the user's machine photo applied as a front/side reference panel texture in 3D */
+  referencePhotoDataUrl?: string;
+  sourceCaption?: string;
+  parts?: CustomMeshPartSpec[];
+}
+
 export interface RenderingProps {
   color: string;
   visible: boolean;
@@ -238,6 +282,8 @@ export interface LayoutObject {
   geometry: GeometricProps;
   operations: OperationalProps;
   rendering: RenderingProps;
+  /** Optional photo-derived or AI-designed custom 3D machine geometry & texture */
+  customModel?: CustomMachineModelSpec;
 }
 
 export interface EquipmentTemplate {

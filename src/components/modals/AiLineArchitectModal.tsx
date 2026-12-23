@@ -4,10 +4,13 @@ import {
   BarChart3,
   Bot,
   Box,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cpu,
+  FileUp,
+  Footprints,
   KeyRound,
   Layers,
   Loader2,
@@ -39,6 +42,18 @@ import {
   executeAiCommands,
 } from '../../engineering/aiAgentController';
 import { auditProjectAndSimulationIntegrity } from '../../engineering/aiAuditEngine';
+import {
+  inspectDwgBinaryToProject,
+  parseBlueprintImageToProject,
+  parseDxfToProject,
+  parseSvgToProject,
+} from '../../engineering/cadLayoutImporter';
+import {
+  createLayoutObjectFromPhotoSpec,
+  extractImageFeaturesInBrowser,
+  generateCustomMachineFromPhoto,
+} from '../../engineering/photoTo3dMachine';
+import { validateProject } from '../../simulation/validator';
 
 interface AiLineArchitectModalProps {
   open: boolean;
@@ -182,6 +197,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const liveSimResult = useAppStore((s) => s.project.lastSimulationResult);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
   const setViewportMode = useAppStore((s) => s.setViewportMode);
+  const setWalkMode3D = useAppStore((s) => s.setWalkMode3D);
   const undo = useAppStore((s) => s.undo);
 
   const isAr = language === 'ar';
@@ -203,6 +219,8 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const [lastBuiltMsgId, setLastBuiltMsgId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const cadInputRef = useRef<HTMLInputElement | null>(null);
+  const machinePhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Load saved Gemini key & cached model list on first mount
   useEffect(() => {
@@ -289,6 +307,195 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   };
 
   const activeModelId = useCustomModel ? customModelId.trim() : selectedModel;
+
+  const handleCadLayoutUpload = async (file: File) => {
+    if (!file || sending) return;
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const userMsg: ConsultantChatMessage = {
+      id: `u_cad_${Date.now()}`,
+      role: 'user',
+      text: isAr
+        ? `📐 رفع مخطط هندسي: "${file.name}" — ارسم المصنع كامل 2D و 3D`
+        : `📐 Uploaded CAD layout: "${file.name}" — reconstruct full 2D & 3D factory`,
+      timestamp: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    setSending(true);
+    setSettingsExpanded(false);
+
+    try {
+      let summary;
+      if (ext === 'dxf') {
+        const text = await file.text();
+        summary = parseDxfToProject(text, file.name);
+      } else if (ext === 'svg') {
+        const text = await file.text();
+        summary = parseSvgToProject(text, file.name);
+      } else if (ext === 'dwg') {
+        const buf = await file.arrayBuffer();
+        summary = inspectDwgBinaryToProject(new Uint8Array(buf), file.name);
+      } else {
+        const feats = await extractImageFeaturesInBrowser(file);
+        summary = await parseBlueprintImageToProject({
+          fileName: file.name,
+          base64Data: feats.base64Data,
+          mimeType: feats.mimeType,
+          userNote: inputText.trim() || undefined,
+          apiKey: mode === 'gemini_api' ? apiKey : undefined,
+          model: activeModelId,
+        });
+      }
+
+      await useAppStore.getState().importProjectJson(JSON.stringify(summary.project));
+      setActiveModule('layout');
+      setViewportMode('split');
+      await useAppStore.getState().runFullShiftSimulation();
+
+      const freshProj = useAppStore.getState().project;
+      const errCnt = validateProject(freshProj).filter((i) => i.severity === 'error').length;
+      const botId = `a_cad_${Date.now()}`;
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: botId,
+          role: 'assistant',
+          text: (isAr ? summary.notesAr : summary.notesEn).join('\n'),
+          timestamp: new Date().toISOString(),
+          builtProjectSummary: {
+            projectName: freshProj.name,
+            stageCount: freshProj.stages.length,
+            workerCount: freshProj.workers.length,
+            validationErrors: errCnt,
+            highlights: isAr ? summary.notesAr : summary.notesEn,
+            engineLabel:
+              summary.format === 'blueprint_image' && mode === 'gemini_api'
+                ? `Gemini Vision (${activeModelId})`
+                : `CAD ${summary.format.toUpperCase()} Importer`,
+          },
+          auditReport: auditProjectAndSimulationIntegrity(freshProj, freshProj.lastSimulationResult),
+        },
+      ]);
+      setLastBuiltMsgId(botId);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_cad_err_${Date.now()}`,
+          role: 'assistant',
+          text: isAr
+            ? `تعذّر قراءة ملف المخطط "${file.name}": ${err instanceof Error ? err.message : 'خطأ غير معروف'}`
+            : `Failed to import "${file.name}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleMachinePhotoUpload = async (file: File) => {
+    if (!file || sending) return;
+    const note = inputText.trim();
+    const userMsg: ConsultantChatMessage = {
+      id: `u_photo_${Date.now()}`,
+      role: 'user',
+      text: isAr
+        ? `📷 رفع صورة ماكينة: "${file.name}"${note ? ` (${note})` : ''} — حوّلها لنموذج 3D وأضفها لخط الإنتاج`
+        : `📷 Uploaded machine photo: "${file.name}"${note ? ` (${note})` : ''} — convert to 3D model and place on line`,
+      timestamp: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, userMsg]);
+    if (note) setInputText('');
+    setSending(true);
+    setSettingsExpanded(false);
+
+    try {
+      const feats = await extractImageFeaturesInBrowser(file);
+      const spec = await generateCustomMachineFromPhoto({
+        fileName: file.name,
+        userNote: note || undefined,
+        imageFeatures: feats,
+        apiKey: mode === 'gemini_api' ? apiKey : undefined,
+        model: activeModelId,
+      });
+
+      let placedModeAr = '';
+      let placedModeEn = '';
+      useAppStore.getState().commitProjectEdit((draft) => {
+        const wantsReplace = /استبدل|بد[ّ]?ل|غي[ّ]?ر|replace|upgrade/i.test(note);
+        const existingMatch = wantsReplace
+          ? draft.layoutObjects.find(
+              (o) =>
+                (o.kind === 'machine' || o.kind === 'workstation') &&
+                (o.category === spec.category ||
+                  (note && o.name.toLowerCase().includes(note.toLowerCase().replace(/استبدل|بدل|replace/gi, '').trim())))
+            )
+          : undefined;
+
+        if (existingMatch) {
+          existingMatch.name = spec.machineName;
+          existingMatch.category = spec.category;
+          existingMatch.geometry.dimensions = { ...spec.dimensions };
+          existingMatch.rendering.color = spec.customModel.primaryColor;
+          existingMatch.customModel = spec.customModel;
+          placedModeAr = `تم تحديث الماكينة "${existingMatch.name}" مباشرة على الخط بنموذج الصورة 3D!`;
+          placedModeEn = `Upgraded "${existingMatch.name}" in-place with the Photo-to-3D model!`;
+        } else {
+          // Place cleanly in an open aisle spot near the production line inside factory bounds
+          const machines = draft.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation');
+          const lastM = machines[machines.length - 1];
+          const px = lastM
+            ? Math.min(draft.factory.lengthM - 2.2, lastM.geometry.position.x + 2.8)
+            : draft.factory.lengthM * 0.5;
+          const pz = lastM
+            ? Math.max(2.2, Math.min(draft.factory.widthM - 2.2, lastM.geometry.position.z - 2.8))
+            : draft.factory.widthM * 0.5;
+          const newObj = createLayoutObjectFromPhotoSpec(spec, { x: Number(px.toFixed(2)), z: Number(pz.toFixed(2)) });
+          draft.layoutObjects.push(newObj);
+          placedModeAr = `تمت إضافة الماكينة الجديدة "${newObj.name}" في الموقع (X=${px.toFixed(1)}م, Z=${pz.toFixed(1)}م) داخل صالة المصنع!`;
+          placedModeEn = `Placed custom 3D machine "${newObj.name}" at (X=${px.toFixed(1)}m, Z=${pz.toFixed(1)}m) on the factory floor!`;
+        }
+      });
+
+      setActiveModule('layout');
+      setViewportMode('3d');
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_photo_${Date.now()}`,
+          role: 'assistant',
+          text: `${isAr ? spec.summaryAr : spec.summaryEn}\n${isAr ? placedModeAr : placedModeEn}`,
+          timestamp: new Date().toISOString(),
+          executedActions: [
+            {
+              id: `act_photo_${Date.now()}`,
+              type: 'add_object',
+              status: 'done',
+              labelAr: `بناء نموذج 3D من الصورة: ${spec.machineName}`,
+              labelEn: `Photo-to-3D Machine: ${spec.machineName}`,
+              detailAr: `${spec.dimensions.length}×${spec.dimensions.width}×${spec.dimensions.height} م (${spec.engineUsed === 'gemini_vision' ? 'Gemini Vision' : 'تحليل بصري فوري'})`,
+              detailEn: `${spec.dimensions.length}×${spec.dimensions.width}×${spec.dimensions.height} m (${spec.engineUsed})`,
+            },
+          ],
+        },
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_photo_err_${Date.now()}`,
+          role: 'assistant',
+          text: isAr
+            ? `تعذّر تحويل صورة الماكينة: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`
+            : `Failed to convert machine photo: ${err instanceof Error ? err.message : 'Unknown error'}`,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const handleSendMessage = async (overrideText?: string) => {
     const text = (overrideText ?? inputText).trim();
@@ -947,6 +1154,18 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                       </button>
                       <button
                         type="button"
+                        onClick={() => {
+                          setActiveModule('layout');
+                          setViewportMode('3d');
+                          setWalkMode3D(true);
+                        }}
+                        className="flex items-center gap-1 rounded bg-amber-600 hover:bg-amber-700 text-white px-2 py-1 text-[10px] font-semibold"
+                      >
+                        <Footprints className="w-3 h-3" />
+                        <span>{isAr ? 'تجوّل داخل المصنع' : 'Walk Inside 3D'}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setActiveModule('decisionLab')}
                         className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-800 dark:text-neutral-100 px-2 py-1 text-[10px] font-semibold"
                       >
@@ -970,7 +1189,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick Action Chips + Continuous Composer */}
+      {/* Quick Action Chips + CAD/Photo Upload Bar + Continuous Composer */}
       <div className="shrink-0 border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2.5 space-y-2">
         <div className="flex flex-wrap gap-1.5">
           {QUICK_CHIPS.map((chip) => (
@@ -989,6 +1208,58 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               {isAr ? chip.labelAr : chip.labelEn}
             </button>
           ))}
+        </div>
+
+        {/* CAD Layout Importer (DXF/DWG/SVG/Blueprint) + Photo-to-3D Machine Uploader */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            ref={cadInputRef}
+            data-testid="ai-upload-cad-input"
+            type="file"
+            accept=".dxf,.dwg,.svg,image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleCadLayoutUpload(f);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="ai-upload-cad-btn"
+            disabled={sending}
+            onClick={() => cadInputRef.current?.click()}
+            className="flex-1 flex items-center justify-center gap-1.5 rounded-md border border-sky-400/70 dark:border-sky-600/70 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 px-2 py-1.5 text-[10px] font-semibold text-sky-800 dark:text-sky-200 transition-colors cursor-pointer"
+            title={isAr ? 'ارفع مخطط AutoCAD (DXF / DWG / SVG) أو صورة مخطط مصنع' : 'Upload CAD layout (DXF / DWG / SVG) or blueprint image'}
+          >
+            <FileUp className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isAr ? 'رفع مخطط (DXF/DWG/SVG)' : 'Upload CAD (DXF/DWG)'}</span>
+          </button>
+
+          <input
+            ref={machinePhotoInputRef}
+            data-testid="ai-upload-machine-photo-input"
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void handleMachinePhotoUpload(f);
+            }}
+          />
+          <button
+            type="button"
+            data-testid="ai-upload-machine-photo-btn"
+            disabled={sending}
+            onClick={() => machinePhotoInputRef.current?.click()}
+            className="flex-1 flex items-center justify-center gap-1.5 rounded-md border border-amber-400/70 dark:border-amber-600/70 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 px-2 py-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200 transition-colors cursor-pointer"
+            title={isAr ? 'صوّر أو ارفع صورة ماكينة لتحويلها لنموذج 3D على الخط' : 'Upload/snap a real machine photo to generate a 3D model on the line'}
+          >
+            <Camera className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isAr ? 'صورة ماكينة ← نموذج 3D' : 'Machine Photo → 3D'}</span>
+          </button>
         </div>
 
         <div className="flex items-end gap-1.5">
