@@ -98,6 +98,56 @@ export default defineConfig(() => {
           }
         },
       },
+      // Serve & bundle LibreDWG WebAssembly binary + PDF.js worker under <base>wasm/
+      // without committing large binary files into git.
+      {
+        name: 'cad-and-pdf-wasm-assets',
+        configureServer(server) {
+          const wasmFile = path.resolve(
+            import.meta.dirname,
+            'node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm'
+          );
+          const pdfWorkerFile = path.resolve(
+            import.meta.dirname,
+            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+          );
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (urlPath.endsWith('/wasm/libredwg-web.wasm') && fs.existsSync(wasmFile)) {
+              res.setHeader('Content-Type', 'application/wasm');
+              fs.createReadStream(wasmFile).pipe(res);
+              return;
+            }
+            if (urlPath.endsWith('/wasm/pdf.worker.min.mjs') && fs.existsSync(pdfWorkerFile)) {
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              fs.createReadStream(pdfWorkerFile).pipe(res);
+              return;
+            }
+            next();
+          });
+        },
+        closeBundle(error?: Error): void {
+          if (error) return;
+          const distWasmDir = path.resolve(import.meta.dirname, 'dist/wasm');
+          const wasmSrc = path.resolve(
+            import.meta.dirname,
+            'node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm'
+          );
+          const pdfWorkerSrc = path.resolve(
+            import.meta.dirname,
+            'node_modules/pdfjs-dist/build/pdf.worker.min.mjs'
+          );
+          if (fs.existsSync(path.resolve(import.meta.dirname, 'dist'))) {
+            fs.mkdirSync(distWasmDir, { recursive: true });
+            if (fs.existsSync(wasmSrc)) {
+              fs.copyFileSync(wasmSrc, path.join(distWasmDir, 'libredwg-web.wasm'));
+            }
+            if (fs.existsSync(pdfWorkerSrc)) {
+              fs.copyFileSync(pdfWorkerSrc, path.join(distWasmDir, 'pdf.worker.min.mjs'));
+            }
+          }
+        },
+      },
     ],
     build: {
       chunkSizeWarningLimit: 900,
@@ -108,6 +158,8 @@ export default defineConfig(() => {
               { name: 'vendor-three', test: /[\\/]node_modules[\\/]three[\\/]/ },
               { name: 'vendor-charts', test: /[\\/]node_modules[\\/]chart\.js[\\/]/ },
               { name: 'vendor-pdf', test: /[\\/]node_modules[\\/](jspdf|html2canvas|canvg|dompurify)[\\/]/ },
+              { name: 'vendor-pdfjs', test: /[\\/]node_modules[\\/]pdfjs-dist[\\/]/ },
+              { name: 'vendor-cad', test: /[\\/]node_modules[\\/]@mlightcad[\\/]/ },
               { name: 'vendor-react', test: /[\\/]node_modules[\\/](react|react-dom|zustand|lucide-react)[\\/]/ },
             ],
           },

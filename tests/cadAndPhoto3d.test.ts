@@ -1,10 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { jsPDF } from 'jspdf';
+import type { DwgDatabase } from '@mlightcad/libredwg-web';
 import {
+  buildProjectFromCadGeometry,
+  decodeAutocadText,
   inspectDwgBinaryToProject,
   parseDxfToProject,
   parseSvgToProject,
 } from '../src/engineering/cadLayoutImporter';
+import {
+  extractGeometryFromDwgDatabase,
+  parseDwgBinaryToProject,
+} from '../src/engineering/dwgRealParser';
+import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
 import {
   createLayoutObjectFromPhotoSpec,
   generateCustomMachineFromPhoto,
@@ -91,7 +100,7 @@ test('SVG & binary DWG CAD importers produce clean 0-error 2D+3D factories', () 
   assert.ok(svgRes.machineCount >= 2);
   assert.equal(validateProject(svgRes.project).filter((i) => i.severity === 'error').length, 0);
 
-  // Simulated binary AutoCAD 2018-2025 DWG header + embedded industrial block names
+  // Legacy synchronous binary DWG inspector backwards compatibility
   const dwgBytes = new TextEncoder().encode(
     'AC1032\x00\x00\x01\x02PRESS_250T\x00WELDER_CELL_1\x00CNC_ROUTER_01\x00PACKING_LINE\x00'
   );
@@ -125,3 +134,180 @@ test('Photo-to-3D Machine engine converts a machine photo & description into a m
   assert.equal(obj.customModel?.archetype, 'press');
   assert.equal(obj.geometry.position.x, 10);
 });
+
+test('Real LibreDWG database extractor decodes millimeter blocks, LINE rectangles, nested deduplication, columns & Arabic Unicode MTEXT', () => {
+  assert.equal(decodeAutocadText('{\\fArial;\\U+0645\\U+0643\\U+0628\\U+0633 100T}'), 'مكبس 100T');
+
+  const mockDb = {
+    header: { INSUNITS: 4 }, // mm
+    tables: {
+      BLOCK_RECORD: {
+        entries: [
+          {
+            name: 'BLK_HYDRAULIC_PRESS',
+            entities: [
+              {
+                type: 'LWPOLYLINE',
+                layer: 'MACHINES',
+                vertices: [
+                  { x: -1200, y: -900 },
+                  { x: 1200, y: -900 },
+                  { x: 1200, y: 900 },
+                  { x: -1200, y: 900 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    },
+    entities: [
+      // Outer hall wall 28m x 16m
+      {
+        type: 'LWPOLYLINE',
+        layer: 'WALLS',
+        vertices: [
+          { x: 0, y: 0 },
+          { x: 28000, y: 0 },
+          { x: 28000, y: 16000 },
+          { x: 0, y: 16000 },
+        ],
+      },
+      // Machine 1 via INSERT block with ATTRIB
+      {
+        type: 'INSERT',
+        layer: 'EQUIPMENT',
+        name: 'BLK_HYDRAULIC_PRESS',
+        insertionPoint: { x: 6000, y: 8000, z: 0 },
+        xScale: 1,
+        yScale: 1,
+        zScale: 1,
+        rotation: 0,
+        attribs: [{ text: '\\U+0645\\U+0643\\U+0628\\U+0633 100T' }],
+      },
+      // Conveyor via LWPOLYLINE
+      {
+        type: 'LWPOLYLINE',
+        layer: 'CONVEYOR',
+        vertices: [
+          { x: 8000, y: 7600 },
+          { x: 11500, y: 7600 },
+          { x: 11500, y: 8400 },
+          { x: 8000, y: 8400 },
+        ],
+      },
+      // Machine 2 drawn strictly out of 4 separate LINE segments (common in AutoCAD!)
+      { type: 'LINE', layer: 'WELDING', startPoint: { x: 12000, y: 7000, z: 0 }, endPoint: { x: 14200, y: 7000, z: 0 } },
+      { type: 'LINE', layer: 'WELDING', startPoint: { x: 14200, y: 7000, z: 0 }, endPoint: { x: 14200, y: 9000, z: 0 } },
+      { type: 'LINE', layer: 'WELDING', startPoint: { x: 14200, y: 9000, z: 0 }, endPoint: { x: 12000, y: 9000, z: 0 } },
+      { type: 'LINE', layer: 'WELDING', startPoint: { x: 12000, y: 9000, z: 0 }, endPoint: { x: 12000, y: 7000, z: 0 } },
+      // Nested inner detail box inside Machine 2 (must be deduplicated, NOT spawned as a 3rd machine!)
+      {
+        type: 'LWPOLYLINE',
+        layer: 'WELDING',
+        vertices: [
+          { x: 12500, y: 7500 },
+          { x: 13500, y: 7500 },
+          { x: 13500, y: 8500 },
+          { x: 12500, y: 8500 },
+        ],
+      },
+      { type: 'MTEXT', layer: 'TEXT', insertionPoint: { x: 13100, y: 8000, z: 0 }, text: 'Spot Welder A1' },
+      // Structural column
+      {
+        type: 'LWPOLYLINE',
+        layer: 'COLUMNS',
+        vertices: [
+          { x: 10000, y: 2000 },
+          { x: 10500, y: 2000 },
+          { x: 10500, y: 2500 },
+          { x: 10000, y: 2500 },
+        ],
+      },
+    ],
+  } as unknown as DwgDatabase;
+
+  const extracted = extractGeometryFromDwgDatabase(mockDb);
+  assert.equal(extracted.detectedUnit, 'mm');
+  assert.equal(extracted.blockCount, 1);
+
+  const summary = buildProjectFromCadGeometry({
+    name: 'RealDwgPlant',
+    rawBoxes: extracted.rawBoxes,
+    rawTexts: extracted.rawTexts,
+    unitScaleToMeters: extracted.unitScaleToMeters,
+    detectedUnit: extracted.detectedUnit,
+    format: 'dwg',
+    invertY: true,
+  });
+
+  assert.equal(summary.machineCount, 2, `Expected exactly 2 deduplicated machines, got ${summary.machineCount}`);
+  assert.equal(summary.conveyorCount, 1, `Expected 1 conveyor, got ${summary.conveyorCount}`);
+  assert.equal(summary.project.factory.columns.length, 1, 'Expected 1 structural column');
+  const names = summary.project.layoutObjects.map((o) => o.name);
+  assert.ok(names.includes('مكبس 100T'), `Expected decoded Arabic label "مكبس 100T", got ${names.join(', ')}`);
+  assert.ok(names.includes('Spot Welder A1'), `Expected "Spot Welder A1", got ${names.join(', ')}`);
+  assert.equal(validateProject(summary.project).filter((i) => i.severity === 'error').length, 0);
+});
+
+test('Real binary DWG parser rejects invalid/corrupt DWG files honestly instead of fabricating fake layouts', async () => {
+  const garbage = new TextEncoder().encode('NOT_A_DWG_FILE_12345').buffer;
+  await assert.rejects(
+    () => parseDwgBinaryToProject({ arrayBuffer: garbage, fileName: 'bad.dwg' }),
+    /AutoCAD DWG/i
+  );
+
+  // Truncated AC1032 header with corrupted binary body should fail cleanly in LibreDWG
+  const corruptDwg = new TextEncoder().encode('AC1032\x00\x00corrupt_payload').buffer;
+  await assert.rejects(
+    () => parseDwgBinaryToProject({ arrayBuffer: corruptDwg, fileName: 'corrupt.dwg' }),
+    /تعذّر فك تشفير|DWG/i
+  );
+});
+
+test('Real PDF layout importer parses an actual vector CAD PDF via PDF.js into a 0-error simulatable 2D+3D factory', async () => {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' }); // 842 x 595 pt
+  doc.setFontSize(10);
+  doc.text('Scale 1:100', 30, 30);
+  // Outer hall wall
+  doc.rect(40, 50, 760, 480);
+  // Machine 1: Hydraulic Press
+  doc.rect(120, 220, 90, 65);
+  doc.text('Hydraulic Press 1', 128, 255);
+  // Belt Conveyor between machines
+  doc.rect(225, 238, 120, 28);
+  doc.text('Belt Conveyor 1', 240, 255);
+  // Machine 2: Spot Welder
+  doc.rect(360, 220, 90, 65);
+  doc.text('Spot Welder 2', 368, 255);
+  // Machine 3: Packing Station
+  doc.rect(500, 220, 90, 65);
+  doc.text('Packing Machine 3', 506, 255);
+
+  const pdfArrayBuffer = doc.output('arraybuffer');
+  const summary = await parsePdfLayoutToProject({
+    arrayBuffer: pdfArrayBuffer,
+    fileName: 'Factory_Floorplan.pdf',
+  });
+
+  assert.equal(summary.format, 'pdf');
+  assert.ok(summary.machineCount >= 3, `Expected >= 3 machines from vector PDF, got ${summary.machineCount}`);
+  assert.ok(summary.conveyorCount >= 1, `Expected >= 1 conveyor from vector PDF, got ${summary.conveyorCount}`);
+  const names = summary.project.layoutObjects.map((o) => o.name);
+  assert.ok(names.some((n) => /Press/i.test(n)), `Expected Press from PDF, got ${names.join(', ')}`);
+  assert.ok(names.some((n) => /Welder/i.test(n)), `Expected Welder from PDF, got ${names.join(', ')}`);
+  assert.equal(validateProject(summary.project).filter((i) => i.severity === 'error').length, 0);
+
+  const sim = new DiscreteEventSimulationEngine(summary.project).runToCompletion();
+  assert.ok(sim.kpis.goodUnits > 50, `PDF imported factory should simulate cleanly, got ${sim.kpis.goodUnits}`);
+});
+
+test('PDF layout importer gives an honest guidance error for blank/scanned PDFs when Gemini API is offline', async () => {
+  const blankDoc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+  const blankBuf = blankDoc.output('arraybuffer');
+  await assert.rejects(
+    () => parsePdfLayoutToProject({ arrayBuffer: blankBuf, fileName: 'Scanned_Drawing.pdf' }),
+    /Scanned PDF|Gemini API/i
+  );
+});
+
