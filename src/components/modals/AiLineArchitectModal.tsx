@@ -43,11 +43,13 @@ import {
 } from '../../engineering/aiAgentController';
 import { auditProjectAndSimulationIntegrity } from '../../engineering/aiAuditEngine';
 import {
-  inspectDwgBinaryToProject,
+  encodeBlueprintImageHighRes,
   parseBlueprintImageToProject,
   parseDxfToProject,
   parseSvgToProject,
 } from '../../engineering/cadLayoutImporter';
+import { parseDwgBinaryToProject } from '../../engineering/dwgRealParser';
+import { parsePdfLayoutToProject } from '../../engineering/pdfLayoutImporter';
 import {
   createLayoutObjectFromPhotoSpec,
   extractImageFeaturesInBrowser,
@@ -311,6 +313,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const handleCadLayoutUpload = async (file: File) => {
     if (!file || sending) return;
     const ext = (file.name.split('.').pop() || '').toLowerCase();
+    const isPdf = ext === 'pdf' || file.type === 'application/pdf';
     const userMsg: ConsultantChatMessage = {
       id: `u_cad_${Date.now()}`,
       role: 'user',
@@ -324,6 +327,23 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
     setSettingsExpanded(false);
 
     try {
+      const activeKey = mode === 'gemini_api' && apiKey.trim() ? apiKey.trim() : undefined;
+      let modelToUse = activeModelId;
+      let modelsForFailover = availableModels.map((m) => m.id);
+      if (activeKey && (!modelToUse || modelsForFailover.length === 0)) {
+        const ver = await verifyGeminiKeyAndListModels(activeKey);
+        if (ver.ok && ver.recommendedModelId) {
+          setAvailableModels(ver.models);
+          modelsForFailover = ver.models.map((m) => m.id);
+          if (!modelToUse) {
+            setSelectedModel(ver.recommendedModelId);
+            modelToUse = ver.recommendedModelId;
+          }
+          setKeyStatus('connected');
+          persistSettings(activeKey, modelToUse, ver.models);
+        }
+      }
+
       let summary;
       if (ext === 'dxf') {
         const text = await file.text();
@@ -333,16 +353,34 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         summary = parseSvgToProject(text, file.name);
       } else if (ext === 'dwg') {
         const buf = await file.arrayBuffer();
-        summary = inspectDwgBinaryToProject(new Uint8Array(buf), file.name);
+        summary = await parseDwgBinaryToProject({
+          arrayBuffer: buf,
+          fileName: file.name,
+          userNote: inputText.trim() || undefined,
+          apiKey: activeKey,
+          model: modelToUse,
+          fallbackModels: modelsForFailover,
+        });
+      } else if (isPdf) {
+        const buf = await file.arrayBuffer();
+        summary = await parsePdfLayoutToProject({
+          arrayBuffer: buf,
+          fileName: file.name,
+          userNote: inputText.trim() || undefined,
+          apiKey: activeKey,
+          model: modelToUse,
+          fallbackModels: modelsForFailover,
+        });
       } else {
-        const feats = await extractImageFeaturesInBrowser(file);
+        const hiRes = await encodeBlueprintImageHighRes(file, 2048);
         summary = await parseBlueprintImageToProject({
           fileName: file.name,
-          base64Data: feats.base64Data,
-          mimeType: feats.mimeType,
+          base64Data: hiRes.base64Data,
+          mimeType: hiRes.mimeType,
           userNote: inputText.trim() || undefined,
-          apiKey: mode === 'gemini_api' ? apiKey : undefined,
-          model: activeModelId,
+          apiKey: activeKey,
+          model: modelToUse,
+          fallbackModels: modelsForFailover,
         });
       }
 
@@ -367,10 +405,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
             workerCount: freshProj.workers.length,
             validationErrors: errCnt,
             highlights: isAr ? summary.notesAr : summary.notesEn,
-            engineLabel:
-              summary.format === 'blueprint_image' && mode === 'gemini_api'
-                ? `Gemini Vision (${activeModelId})`
-                : `CAD ${summary.format.toUpperCase()} Importer`,
+            engineLabel: summary.engineLabel || `CAD ${summary.format.toUpperCase()} Importer`,
           },
           auditReport: auditProjectAndSimulationIntegrity(freshProj, freshProj.lastSimulationResult),
         },
@@ -1216,7 +1251,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
             ref={cadInputRef}
             data-testid="ai-upload-cad-input"
             type="file"
-            accept=".dxf,.dwg,.svg,image/*"
+            accept=".dxf,.dwg,.pdf,.svg,application/pdf,image/*"
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -1230,10 +1265,14 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
             disabled={sending}
             onClick={() => cadInputRef.current?.click()}
             className="flex-1 flex items-center justify-center gap-1.5 rounded-md border border-sky-400/70 dark:border-sky-600/70 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 px-2 py-1.5 text-[10px] font-semibold text-sky-800 dark:text-sky-200 transition-colors cursor-pointer"
-            title={isAr ? 'ارفع مخطط AutoCAD (DXF / DWG / SVG) أو صورة مخطط مصنع' : 'Upload CAD layout (DXF / DWG / SVG) or blueprint image'}
+            title={
+              isAr
+                ? 'ارفع مخطط AutoCAD (DWG / DXF / PDF / SVG) أو صورة مخطط مصنع'
+                : 'Upload CAD layout (DWG / DXF / PDF / SVG) or blueprint image'
+            }
           >
             <FileUp className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{isAr ? 'رفع مخطط (DXF/DWG/SVG)' : 'Upload CAD (DXF/DWG)'}</span>
+            <span className="truncate">{isAr ? 'رفع مخطط (DWG/DXF/PDF)' : 'Upload CAD / PDF'}</span>
           </button>
 
           <input
