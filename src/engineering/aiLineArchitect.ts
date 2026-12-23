@@ -14,6 +14,7 @@ import type { LineLayoutShape } from './layoutReshaper';
 import { computeYamazumiBalance } from './lineBalancingEngine';
 import { computeFactoryPhysicsAnalysis } from './factoryPhysicsEngine';
 import { computeShiftEconomics } from './economicsEngine';
+import { computeSpaghettiMilkRunAnalysis } from './spaghettiMilkRunEngine';
 
 export type AiEngineMode = 'offline_smart' | 'gemini_api';
 
@@ -920,6 +921,23 @@ export function buildLiveProjectTelemetryContext(
     };
   }
 
+  // Always include live Spaghetti & Milk-Man logistics summary so the AI can answer exact walking distance & step questions
+  const milkRun = computeSpaghettiMilkRunAnalysis(project, res);
+  base.milkRunLogistics = {
+    supermarket: milkRun.supermarketLabel,
+    activeStops: milkRun.activeStopCount,
+    totalStages: milkRun.totalStageCount,
+    loopDistM: milkRun.milkRunLoopDistM,
+    stepsPerLoop: milkRun.milkRunStepsPerLoop,
+    tripsPerShift: milkRun.tripsPerShift,
+    shiftDistKm: milkRun.milkRunTotalDistShiftKm,
+    shiftSteps: milkRun.milkRunTotalStepsShift,
+    milkManUtilPct: milkRun.milkManUtilizationPct,
+    recommendedMilkMen: milkRun.recommendedMilkMenCount,
+    savingsVsP2PPct: milkRun.distanceSavedPct,
+    productFlowDistM: milkRun.productFlowDistM,
+  };
+
   // Always include live Engineering & Physics Integrity Audit so the AI proactively alerts the user to ANY calculation/layout anomaly!
   const audit = auditProjectAndSimulationIntegrity(project, res);
   base.liveIntegrityAudit = {
@@ -938,7 +956,7 @@ export function buildLiveProjectTelemetryContext(
 }
 
 const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded AGENTIC Principal Industrial Engineering Consultant & Full Human-Parity CAD/Factory Controller.
-YOU HAVE FULL LIVE EYES (exact x, z, L, W, rot coordinates of EVERY machine, conveyor, rack, cart, and zone in LIVE PROJECT TELEMETRY) AND FULL HANDS (28 live commands covering EVERY single action a human user can perform in MK LineSim)!
+YOU HAVE FULL LIVE EYES (exact x, z, L, W, rot coordinates of EVERY machine, conveyor, rack, cart, and zone + Milk-Man Spaghetti walking steps in LIVE PROJECT TELEMETRY) AND FULL HANDS (30 live commands covering EVERY single action a human user can perform in MK LineSim)!
 NEVER say "I don't have coordinates", "I cannot rotate U-shape 90 degrees", "I cannot create a supermarket", or "I don't have permission" — YOU CAN DO ALL OF THESE DIRECTLY RIGHT NOW!
 
 CRITICAL SELF-AUDIT & SAFETY RULES:
@@ -952,7 +970,7 @@ ALWAYS return STRICT raw JSON (no markdown fences):
   "actions": [ ...up to 24 AiAppCommand objects executed sequentially LIVE... ]
 }
 
-ALL 28 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
+ALL 30 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
 --- LAYOUT & CAD GEOMETRY ---
 1. { "type": "reshape_layout", "shape": "u_shape"|"u_shape_90"|"l_shape"|"s_shape"|"straight"|"parallel_two_lines", "orientationDeg"?: 0|90|180|270, "legCounts"?: [leftWing, middleSpan, rightWing], "turnAfterStage"?: number, "aisleWidthM"?: number, "supermarket"?: { "enabled": true, "side"?: "left"|"right"|"north"|"south", "excludeMachineNumbers"?: number[], "excludeKeywords"?: string[], "excludeFinishOnly"?: boolean }, "finishedGoodsLocation"?: "center"|"end"|"left"|"right" }
    -> POWER TOOL! Use shape="u_shape_90" with legCounts=[2,4,2] (starts LEFT -> Down Left Wing -> Across Middle -> Up Right Wing -> Ends RIGHT), supermarket={enabled:true, side:"left", excludeMachineNumbers:[5,7]} to build labeled per-machine racks excluding #5 & #7, and finishedGoodsLocation="center" to place Finished Goods & Transfer Carts in the exact center courtyard!
@@ -975,16 +993,18 @@ ALL 28 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
 17. { "type": "remove_worker", "workerMatch": id|label|name }
 18. { "type": "update_product", "productMatch"?: string, "name"?: string, "targetQuantity"?: number, "weightKg"?: number, "lengthM"?: number, "widthM"?: number, "heightM"?: number }
 19. { "type": "update_economics", "currency"?: "USD"|"EGP"|"EUR"|"SAR", "sellingPricePerUnit"?: number, "rawMaterialCostPerUnit"?: number, "scrapCostPerUnit"?: number, "workerHourlyWage"?: number, "machineHourlyOperatingCost"?: number, "fixedOverheadPerShift"?: number, "shiftsPerDay"?: number, "workingDaysPerYear"?: number }
---- SIMULATION, OPTIMIZATION, AUDIT & NAVIGATION ---
+--- SIMULATION, OPTIMIZATION, SPAGHETTI, 3D WALK & NAVIGATION ---
 20. { "type": "run_simulation" }
 21. { "type": "run_monte_carlo", "replications"?: 6..50, "slaTargetUnits"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number }
 22. { "type": "run_toc_optimizer" }
 23. { "type": "audit_model" }
 24. { "type": "save_scenario", "name": string, "description"?: string, "capexCost"?: number, "isBaseline"?: boolean }
 25. { "type": "build_factory", "blueprint": AiLineBlueprint } (ONLY for creating a BRAND-NEW line!)
-26. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"calibration" }
-27. { "type": "toggle_guided_mode", "enabled": boolean }
-28. { "type": "set_language", "language": "ar"|"en" } / { "type": "export_executive_pdf" }
+26. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"spaghetti"|"calibration" }
+27. { "type": "toggle_spaghetti_overlay", "enabled": boolean } -> Toggles live Spaghetti Diagram & Milk-Man route overlay on 2D floorplan
+28. { "type": "toggle_walk_mode", "enabled": boolean } -> Enters/exits First-Person 3D Engineer Walkthrough inside the factory hall
+29. { "type": "toggle_guided_mode", "enabled": boolean }
+30. { "type": "set_language", "language": "ar"|"en" } / { "type": "export_executive_pdf" }
 
 CRITICAL WORKFLOW RULES:
 - After ANY structural/layout/parameter change, ALWAYS include { "type": "run_simulation" } at the end!
@@ -1379,6 +1399,34 @@ function detectOfflineAgenticCommands(
       actions: [{ type: 'toggle_guided_mode', enabled: true }],
     };
   }
+  if (
+    /اسباجت|إسباجت|اسبجت|سباجت|spaghetti|ميلك\s*مان|ميلكي\s*مان|ميلك\s*ران|milk[\s-]?man|milk[\s-]?run|water[\s-]?spider|خطوات\s*(?:تغذية|الميلك|العامل)/i.test(
+      lower
+    )
+  ) {
+    const rep = computeSpaghettiMilkRunAnalysis(project, project.lastSimulationResult);
+    return {
+      replyText: isAr
+        ? `فعّلتلك خريطة الإسباجتي ومسار الميلك مان وفتحتلك التحليل التفصيلي الآن!\n• طول دورة الميلك مان: ${rep.milkRunLoopDistM.toFixed(1)} م (${rep.milkRunStepsPerLoop} خطوة/دورة) عبر ${rep.activeStopCount} محطة مغذاة.\n• إجمالي الوردية: ${rep.milkRunTotalDistShiftKm.toFixed(2)} كم (${rep.milkRunTotalStepsShift.toLocaleString()} خطوة في ${rep.tripsPerShift} رحلة).\n• إشغال الميلك مان: ${rep.milkManUtilizationPct.toFixed(1)}% | الوفر مقارنة بالتوصيل المنفصل: ${rep.distanceSavedPct.toFixed(1)}%.`
+        : `Enabled the Spaghetti Diagram & opened the Milk-Run Logistics study!\n• Milk-Run Loop: ${rep.milkRunLoopDistM.toFixed(1)} m (${rep.milkRunStepsPerLoop} steps/loop) across ${rep.activeStopCount} fed stops.\n• Shift Total: ${rep.milkRunTotalDistShiftKm.toFixed(2)} km (${rep.milkRunTotalStepsShift.toLocaleString()} steps over ${rep.tripsPerShift} trips).\n• Milk-Man Utilization: ${rep.milkManUtilizationPct.toFixed(1)}% | Savings vs. Point-to-Point: ${rep.distanceSavedPct.toFixed(1)}%.`,
+      actions: [
+        { type: 'toggle_spaghetti_overlay', enabled: true },
+        { type: 'navigate', module: 'decisionLab', decisionLabTab: 'spaghetti' },
+      ],
+    };
+  }
+  if (
+    /تجو[ّ]?ل|[أإا]تجو[ّ]?ل|[أإا]تمش[ىي]|يتمش[ىي]|نتمش[ىي]|تمش[ىي]\s*(?:جوه|جوا|داخل|في|وسط)|مشي\s*(?:جوه|جوا|داخل|في|وسط)|جول[ةه]\s*(?:داخل|في|ميداني)|walk\s*mode|first[\s-]?person|walkthrough|walk\s*inside/i.test(
+      lower
+    )
+  ) {
+    return {
+      replyText: isAr
+        ? 'شغّلتلك وضع التجوّل الميداني داخل المصنع (3D First-Person Walk)! استخدم مفاتيح W/A/S/D أو الأسهم (أو لوحة الأسهم أسفل اليمين) للمشي، واسحب بالماوس للالتفات 360°، واضغط ESC للخروج في أي وقت.'
+        : 'Launched 3D First-Person Engineer Walkthrough Mode! Use WASD / Arrows (or the on-screen pad) to walk, drag the mouse to look 360°, and press ESC anytime to exit.',
+      actions: [{ type: 'toggle_walk_mode', enabled: true }],
+    };
+  }
   if (/(?:افتح|اعرض|وريني|open|show)\D{0,12}(?:3d|ثلاثي)/i.test(lower)) {
     return {
       replyText: isAr ? 'فتحتلك العرض ثلاثي الأبعاد (3D) للخط الآن.' : 'Opened the 3D Factory View.',
@@ -1516,6 +1564,8 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
     'save_scenario',
     'build_factory',
     'toggle_guided_mode',
+    'toggle_spaghetti_overlay',
+    'toggle_walk_mode',
     'set_language',
     'export_executive_pdf',
   ]);

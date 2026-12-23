@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   DollarSign,
   FileDown,
+  Footprints,
   Gauge,
   Maximize2,
   Minimize2,
@@ -66,6 +67,12 @@ import {
   PlantCalibrationReport,
   runPlantCalibrationAudit,
 } from '../../engineering/calibrationEngine';
+import {
+  computeSpaghettiMilkRunAnalysis,
+  isDefaultMaterialConsumingStage,
+  MilkRunDeliveryMode,
+  SpaghettiRoutingMetric,
+} from '../../engineering/spaghettiMilkRunEngine';
 import { exportExecutiveDecisionPdf } from '../../utils/reportExporter';
 
 Chart.register(
@@ -82,7 +89,7 @@ Chart.register(
   Filler
 );
 
-type DecisionTab = 'monteCarlo' | 'yamazumi' | 'physics' | 'economics' | 'fleet' | 'calibration';
+type DecisionTab = 'monteCarlo' | 'yamazumi' | 'physics' | 'economics' | 'fleet' | 'spaghetti' | 'calibration';
 
 export const DecisionLabModule: React.FC = () => {
   const project = useAppStore((s) => s.project);
@@ -91,6 +98,9 @@ export const DecisionLabModule: React.FC = () => {
   const simWorkerBusy = useAppStore((s) => s.simWorkerBusy);
   const commitProjectEdit = useAppStore((s) => s.commitProjectEdit);
   const setToast = useAppStore((s) => s.setToast);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
+  const setViewportMode = useAppStore((s) => s.setViewportMode);
+  const setSpaghettiOverlayEnabled = useAppStore((s) => s.setSpaghettiOverlayEnabled);
   const theme = useAppStore((s) => s.theme);
   const language = useAppStore((s) => s.language);
   const isFullscreen = useAppStore((s) => s.isFullscreen);
@@ -137,6 +147,20 @@ export const DecisionLabModule: React.FC = () => {
   // Fleet & Intralogistics state
   const [fleetOverrides, setFleetOverrides] = useState<Partial<FleetLogisticsConfig>>({});
 
+  // Spaghetti Diagram & Milk-Man Logistics state
+  const [spaghettiMode, setSpaghettiMode] = useState<MilkRunDeliveryMode>('milk_run_loop');
+  const [spaghettiRouting, setSpaghettiRouting] = useState<SpaghettiRoutingMetric>('manhattan');
+  const [spaghettiUnitsPerTrip, setSpaghettiUnitsPerTrip] = useState(20);
+  const [spaghettiStepLengthM, setSpaghettiStepLengthM] = useState(0.72);
+  const [spaghettiWalkSpeedMps, setSpaghettiWalkSpeedMps] = useState(1.2);
+  const [spaghettiHandlingSec, setSpaghettiHandlingSec] = useState(12);
+  const [spaghettiShowProductFlow, setSpaghettiShowProductFlow] = useState(true);
+  const [spaghettiStageOverrides, setSpaghettiStageOverrides] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setSpaghettiStageOverrides({});
+  }, [project.id]);
+
   // Plant Calibration & Empirical V&V state
   const [calCsvText, setCalCsvText] = useState('');
   const [calReplications, setCalReplications] = useState(12);
@@ -172,6 +196,41 @@ export const DecisionLabModule: React.FC = () => {
   const fleetReport = useMemo(
     () => (result ? computeFleetLogisticsAnalysis(project, result, fleetOverrides) : null),
     [project, result, fleetOverrides]
+  );
+
+  const spaghettiIncludedStageIds = useMemo(() => {
+    return project.stages
+      .filter((st) => {
+        if (spaghettiStageOverrides[st.id] !== undefined) {
+          return spaghettiStageOverrides[st.id];
+        }
+        return isDefaultMaterialConsumingStage(st.name, st.batchMode).consumes;
+      })
+      .map((st) => st.id);
+  }, [project.stages, spaghettiStageOverrides]);
+
+  const spaghettiReport = useMemo(
+    () =>
+      computeSpaghettiMilkRunAnalysis(project, result, {
+        mode: spaghettiMode,
+        routing: spaghettiRouting,
+        unitsPerTrip: spaghettiUnitsPerTrip,
+        stepLengthM: spaghettiStepLengthM,
+        walkingSpeedMps: spaghettiWalkSpeedMps,
+        handlingTimePerStopSec: spaghettiHandlingSec,
+        includedStageIds: spaghettiIncludedStageIds,
+      }),
+    [
+      project,
+      result,
+      spaghettiMode,
+      spaghettiRouting,
+      spaghettiUnitsPerTrip,
+      spaghettiStepLengthM,
+      spaghettiWalkSpeedMps,
+      spaghettiHandlingSec,
+      spaghettiIncludedStageIds,
+    ]
   );
 
   const calibrationRecords: PlantCalibrationRecord[] = project.calibrationHistory || [];
@@ -666,6 +725,7 @@ export const DecisionLabModule: React.FC = () => {
     { id: 'physics', label: isAr ? 'فيزياء المصنع و6 فواقد' : 'Factory Physics & 6 Losses', icon: Gauge },
     { id: 'economics', label: isAr ? 'التكلفة الصناعية وعائد ROI' : 'Unit Cost & CAPEX ROI', icon: DollarSign },
     { id: 'fleet', label: isAr ? 'لوجستيات الرافعات وAGV' : 'Fleet & AGV Logistics', icon: Truck },
+    { id: 'spaghetti', label: isAr ? 'خريطة الإسباجتي والميلك مان' : 'Spaghetti & Milk-Run', icon: Footprints },
     { id: 'calibration', label: isAr ? 'المعايرة الميدانية وشهادة V&V' : 'Plant Calibration & V&V', icon: ShieldCheck },
   ];
 
@@ -731,6 +791,7 @@ export const DecisionLabModule: React.FC = () => {
               <button
                 key={tab.id}
                 type="button"
+                data-testid={`decision-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition-colors ${
                   active
@@ -1909,6 +1970,523 @@ export const DecisionLabModule: React.FC = () => {
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {/* TAB 7: SPAGHETTI DIAGRAM & MILK-MAN LOGISTICS */}
+        {activeTab === 'spaghetti' && (
+          <div className="flex flex-col gap-4">
+            {/* Control Panel */}
+            <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div>
+                  <h3 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                    <Footprints className="w-4 h-4 text-amber-600" />
+                    <span>
+                      {isAr
+                        ? 'خريطة الإسباجتي وقياس مسافة وخطوات الميلك مان (Spaghetti Diagram & Milk-Run)'
+                        : 'Spaghetti Diagram & Milk-Man (Water-Spider) Walking Distance & Step Study'}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 mt-0.5">
+                    {isAr
+                      ? `نقطة الانطلاق: ${spaghettiReport.supermarketLabel} — يتم احتساب مسار تغذية المكونات والخطوات بدقة هندسية (متوسط الخطوة ${spaghettiStepLengthM} م).`
+                      : `Origin: ${spaghettiReport.supermarketLabel} — Measures exact Milk-Man walking path, steps (${spaghettiStepLengthM}m/step), and Milk-Run vs. Point-to-Point savings.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpaghettiOverlayEnabled(true);
+                    setActiveModule('layout');
+                    setViewportMode('2d');
+                  }}
+                  className="flex items-center gap-1.5 rounded bg-amber-600 hover:bg-amber-700 px-3 py-1.5 text-xs font-medium text-white transition-colors"
+                >
+                  <Footprints className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'عرض الخريطة مباشرة على محرر 2D' : 'Show Live Overlay on 2D Floorplan'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'نمط التغذية' : 'Delivery Mode'}</span>
+                  <select
+                    value={spaghettiMode}
+                    onChange={(e) => setSpaghettiMode(e.target.value as MilkRunDeliveryMode)}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5"
+                  >
+                    <option value="milk_run_loop">{isAr ? 'دورة ميلك ران مجمعة (Loop)' : 'Consolidated Milk-Run Loop'}</option>
+                    <option value="point_to_point">{isAr ? 'توصيل منفصل لكل ماكينة (P2P)' : 'Point-to-Point (Per Machine)'}</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'مسار الحركة' : 'Path Metric'}</span>
+                  <select
+                    value={spaghettiRouting}
+                    onChange={(e) => setSpaghettiRouting(e.target.value as SpaghettiRoutingMetric)}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5"
+                  >
+                    <option value="manhattan">{isAr ? 'ممرات متعامدة (Manhattan)' : 'Orthogonal Aisles (Manhattan)'}</option>
+                    <option value="euclidean">{isAr ? 'خط مستقيم (Euclidean)' : 'Direct Line (Euclidean)'}</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'قطعة / رحلة ترولي' : 'Units / Trip'}</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={spaghettiUnitsPerTrip}
+                    onChange={(e) => setSpaghettiUnitsPerTrip(Math.max(1, Number(e.target.value) || 20))}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'طول الخطوة (م)' : 'Step Length (m)'}</span>
+                  <input
+                    type="number"
+                    min={0.4}
+                    max={1.1}
+                    step={0.02}
+                    value={spaghettiStepLengthM}
+                    onChange={(e) => setSpaghettiStepLengthM(Math.max(0.4, Math.min(1.1, Number(e.target.value) || 0.72)))}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'سرعة المشي (م/ث)' : 'Walk Speed (m/s)'}</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={2.2}
+                    step={0.1}
+                    value={spaghettiWalkSpeedMps}
+                    onChange={(e) => setSpaghettiWalkSpeedMps(Math.max(0.5, Math.min(2.2, Number(e.target.value) || 1.2)))}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] text-neutral-500">{isAr ? 'مناولة/محطة (ث)' : 'Drop Time/Stop (s)'}</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={spaghettiHandlingSec}
+                    onChange={(e) => setSpaghettiHandlingSec(Math.max(0, Number(e.target.value) || 0))}
+                    className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {/* Executive KPI Cards */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                <div className="text-[11px] text-neutral-500">
+                  {isAr ? 'طول دورة الميلك مان' : 'Single Cycle Distance'}
+                </div>
+                <div className="mt-1 text-lg font-semibold font-mono-tabular text-amber-700 dark:text-amber-400">
+                  {(spaghettiMode === 'milk_run_loop'
+                    ? spaghettiReport.milkRunLoopDistM
+                    : spaghettiReport.pointToPointCycleDistM
+                  ).toFixed(1)}{' '}
+                  m
+                </div>
+                <div className="text-[10px] text-neutral-500 font-mono-tabular">
+                  {spaghettiMode === 'milk_run_loop'
+                    ? `${spaghettiReport.milkRunStepsPerLoop.toLocaleString()} ${isAr ? 'خطوة/دورة' : 'steps/loop'}`
+                    : `${Math.round(spaghettiReport.pointToPointCycleDistM / spaghettiStepLengthM).toLocaleString()} ${isAr ? 'خطوة/دورة' : 'steps/cycle'}`}
+                  {' · '}
+                  {spaghettiReport.activeStopCount}/{spaghettiReport.totalStageCount}{' '}
+                  {isAr ? 'محطة مغذاة' : 'fed stops'}
+                </div>
+              </div>
+
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                <div className="text-[11px] text-neutral-500">
+                  {isAr ? 'إجمالي خطوات الوردية' : 'Total Shift Steps'}
+                </div>
+                <div className="mt-1 text-lg font-semibold font-mono-tabular text-neutral-900 dark:text-neutral-100">
+                  {spaghettiReport.activeTotalStepsShift.toLocaleString()}
+                </div>
+                <div className="text-[10px] text-neutral-500 font-mono-tabular">
+                  {(spaghettiReport.activeTotalDistShiftM / 1000).toFixed(2)} km · {spaghettiReport.tripsPerShift}{' '}
+                  {isAr ? 'رحلة/وردية' : 'trips/shift'}
+                </div>
+              </div>
+
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                <div className="text-[11px] text-neutral-500">
+                  {isAr ? 'نسبة إشغال الميلك مان' : 'Milk-Man Utilization'}
+                </div>
+                <div
+                  className={`mt-1 text-lg font-semibold font-mono-tabular ${
+                    spaghettiReport.milkManUtilizationPct > 85
+                      ? 'text-red-600 dark:text-red-400'
+                      : spaghettiReport.milkManUtilizationPct > 65
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {spaghettiReport.milkManUtilizationPct.toFixed(1)}%
+                </div>
+                <div className="text-[10px] text-neutral-500">
+                  {isAr
+                    ? `العدد الموصى به: ${spaghettiReport.recommendedMilkMenCount} عامل ميلك مان (${spaghettiReport.milkRunTotalWorkMinShift.toFixed(0)} د)`
+                    : `Recommended: ${spaghettiReport.recommendedMilkMenCount} Milk-Man (${spaghettiReport.milkRunTotalWorkMinShift.toFixed(0)} min)`}
+                </div>
+              </div>
+
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                <div className="text-[11px] text-neutral-500">
+                  {isAr ? 'وفر دورة الـ Milk-Run' : 'Milk-Run Loop Savings'}
+                </div>
+                <div className="mt-1 text-lg font-semibold font-mono-tabular text-emerald-600 dark:text-emerald-400">
+                  {spaghettiReport.distanceSavedPct.toFixed(1)}%
+                </div>
+                <div className="text-[10px] text-neutral-500 font-mono-tabular">
+                  {isAr
+                    ? `يوفر ${spaghettiReport.stepsSavedPerShift.toLocaleString()} خطوة (${(spaghettiReport.distanceSavedByMilkRunM / 1000).toFixed(2)} كم/وردية)`
+                    : `Saves ${spaghettiReport.stepsSavedPerShift.toLocaleString()} steps (${(spaghettiReport.distanceSavedByMilkRunM / 1000).toFixed(2)} km)`}
+                </div>
+              </div>
+
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
+                <div className="text-[11px] text-neutral-500">
+                  {isAr ? 'المسافة السنوية ومسار المنتج' : 'Annual Walk & Product Flow'}
+                </div>
+                <div className="mt-1 text-lg font-semibold font-mono-tabular text-sky-700 dark:text-sky-400">
+                  {spaghettiReport.milkRunAnnualKm.toFixed(0)} km/yr
+                </div>
+                <div className="text-[10px] text-neutral-500 font-mono-tabular">
+                  {isAr
+                    ? `طول مسار المنتج: ${spaghettiReport.productFlowDistM.toFixed(1)} م`
+                    : `Product Spaghetti: ${spaghettiReport.productFlowDistM.toFixed(1)} m`}
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive SVG Factory Spaghetti Diagram */}
+            <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                  <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                    {isAr ? 'مخطط الإسباجتي التفاعلي للصالة' : 'Interactive Factory Floor Spaghetti Diagram'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                    <span className="w-3 h-0.5 bg-amber-600 inline-block" />
+                    {spaghettiMode === 'milk_run_loop'
+                      ? isAr ? 'دورة الميلك مان (تغذية)' : 'Milk-Run Delivery'
+                      : isAr ? 'مسار توصيل منفصل (P2P)' : 'Point-to-Point Trip'}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
+                    <span className="w-3 h-0.5 bg-emerald-600 inline-block border-b border-dashed" />
+                    {isAr ? 'عودة للسوبرماركت' : 'Return to Supermarket'}
+                  </span>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-indigo-600 dark:text-indigo-400">
+                    <input
+                      type="checkbox"
+                      checked={spaghettiShowProductFlow}
+                      onChange={(e) => setSpaghettiShowProductFlow(e.target.checked)}
+                    />
+                    <span>{isAr ? 'إظهار مسار تدفق المنتج' : 'Show Product Flow'}</span>
+                  </label>
+                </div>
+                <span className="text-[11px] text-neutral-500 font-mono-tabular">
+                  {project.factory.lengthM}m × {project.factory.widthM}m
+                </span>
+              </div>
+
+              <div className="w-full overflow-hidden rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950">
+                <svg
+                  data-testid="spaghetti-svg-diagram"
+                  viewBox={`-1.5 -1.5 ${project.factory.lengthM + 3} ${project.factory.widthM + 3}`}
+                  className="w-full max-h-[430px] block"
+                >
+                  <defs>
+                    <marker id="lab-arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#D97706" />
+                    </marker>
+                    <marker id="lab-arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#EA580C" />
+                    </marker>
+                    <marker id="lab-arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10B981" />
+                    </marker>
+                    <marker id="lab-arrow-indigo" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto">
+                      <path d="M 0 1 L 10 5 L 0 9 z" fill="#6366F1" />
+                    </marker>
+                  </defs>
+
+                  {/* Factory floor */}
+                  <rect
+                    x={0}
+                    y={0}
+                    width={project.factory.lengthM}
+                    height={project.factory.widthM}
+                    fill={theme === 'dark' ? '#0f172a' : '#ffffff'}
+                    stroke="#64748b"
+                    strokeWidth={0.14}
+                  />
+
+                  {/* Zones */}
+                  {project.factory.zones.map((z) => (
+                    <g key={z.id}>
+                      <rect
+                        x={z.position.x - z.dimensions.length / 2}
+                        y={z.position.z - z.dimensions.width / 2}
+                        width={z.dimensions.length}
+                        height={z.dimensions.width}
+                        fill={z.color || '#cbd5e1'}
+                        fillOpacity={0.14}
+                        stroke={z.color || '#94a3b8'}
+                        strokeWidth={0.08}
+                        strokeDasharray="0.3 0.2"
+                      />
+                      <text
+                        x={z.position.x}
+                        y={z.position.z - z.dimensions.width / 2 + 0.45}
+                        textAnchor="middle"
+                        fontSize={0.34}
+                        fill="#64748b"
+                      >
+                        {z.name}
+                      </text>
+                    </g>
+                  ))}
+
+                  {/* Layout Objects */}
+                  {project.layoutObjects.map((obj) => (
+                    <g
+                      key={obj.id}
+                      transform={`translate(${obj.geometry.position.x}, ${obj.geometry.position.z}) rotate(${obj.geometry.rotationDeg || 0})`}
+                    >
+                      <rect
+                        x={-obj.geometry.dimensions.length / 2}
+                        y={-obj.geometry.dimensions.width / 2}
+                        width={obj.geometry.dimensions.length}
+                        height={obj.geometry.dimensions.width}
+                        rx={0.08}
+                        fill={
+                          obj.kind === 'conveyor'
+                            ? '#cbd5e1'
+                            : obj.kind === 'storage'
+                            ? '#bbf7d0'
+                            : '#e2e8f0'
+                        }
+                        fillOpacity={theme === 'dark' ? 0.35 : 0.85}
+                        stroke="#475569"
+                        strokeWidth={0.07}
+                      />
+                      {obj.kind !== 'conveyor' && (
+                        <text
+                          y={0.08}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fontSize={0.28}
+                          fill={theme === 'dark' ? '#e2e8f0' : '#1e293b'}
+                        >
+                          {obj.name.length > 16 ? `${obj.name.slice(0, 15)}…` : obj.name}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+
+                  {/* Product Flow Spaghetti */}
+                  {spaghettiShowProductFlow &&
+                    spaghettiReport.productFlowSegments.map((seg) => (
+                      <polyline
+                        key={seg.id}
+                        points={seg.points.map((p) => `${p.x},${p.z}`).join(' ')}
+                        fill="none"
+                        stroke="#6366F1"
+                        strokeOpacity={0.55}
+                        strokeWidth={0.12}
+                        strokeDasharray="0.35 0.22"
+                        markerEnd="url(#lab-arrow-indigo)"
+                      />
+                    ))}
+
+                  {/* Active Milk-Man Spaghetti Routes */}
+                  {(spaghettiMode === 'milk_run_loop'
+                    ? spaghettiReport.milkRunSegments
+                    : spaghettiReport.pointToPointSegments
+                  ).map((seg) => {
+                    const isReturn = seg.kind === 'return_to_supermarket';
+                    const isP2P = seg.kind === 'point_to_point';
+                    const mid = seg.points[Math.floor(seg.points.length / 2)] || seg.points[0];
+                    return (
+                      <g key={seg.id}>
+                        <polyline
+                          points={seg.points.map((p) => `${p.x},${p.z}`).join(' ')}
+                          fill="none"
+                          stroke={isReturn ? '#10B981' : isP2P ? '#EA580C' : '#D97706'}
+                          strokeOpacity={0.9}
+                          strokeWidth={isP2P ? 0.14 : 0.19}
+                          strokeDasharray={isReturn ? '0.45 0.25' : undefined}
+                          strokeLinejoin="round"
+                          markerEnd={
+                            isReturn
+                              ? 'url(#lab-arrow-emerald)'
+                              : isP2P
+                              ? 'url(#lab-arrow-red)'
+                              : 'url(#lab-arrow-amber)'
+                          }
+                        />
+                        {seg.distanceM >= 1 && mid && (
+                          <g transform={`translate(${mid.x}, ${mid.z - 0.18})`}>
+                            <rect
+                              x={-0.78}
+                              y={-0.22}
+                              width={1.56}
+                              height={0.4}
+                              rx={0.08}
+                              fill={theme === 'dark' ? '#0f172a' : '#ffffff'}
+                              fillOpacity={0.94}
+                              stroke={isReturn ? '#10B981' : '#D97706'}
+                              strokeWidth={0.05}
+                            />
+                            <text
+                              y={0.03}
+                              textAnchor="middle"
+                              dominantBaseline="middle"
+                              fontSize={0.24}
+                              fontWeight={700}
+                              fill={isReturn ? '#059669' : '#B45309'}
+                            >
+                              {seg.distanceM.toFixed(1)}m · {seg.steps}st
+                            </text>
+                          </g>
+                        )}
+                      </g>
+                    );
+                  })}
+
+                  {/* Supermarket Origin Badge */}
+                  <g transform={`translate(${spaghettiReport.supermarketPos.x}, ${spaghettiReport.supermarketPos.z})`}>
+                    <circle r={0.62} fill="#10B981" fillOpacity={0.22} stroke="#059669" strokeWidth={0.09} />
+                    <circle r={0.36} fill="#059669" stroke="#FFFFFF" strokeWidth={0.07} />
+                    <text y={0.03} textAnchor="middle" dominantBaseline="middle" fontSize={0.26} fontWeight={800} fill="#FFFFFF">
+                      SM
+                    </text>
+                  </g>
+
+                  {/* Numbered Stops */}
+                  {spaghettiReport.stops
+                    .filter((st) => st.included)
+                    .map((st) => (
+                      <g key={`lab_stop_${st.stageId}`} transform={`translate(${st.stationPos.x}, ${st.stationPos.z - 0.55})`}>
+                        <circle r={0.35} fill="#D97706" stroke="#FFFFFF" strokeWidth={0.07} />
+                        <text y={0.03} textAnchor="middle" dominantBaseline="middle" fontSize={0.27} fontWeight={800} fill="#FFFFFF">
+                          {st.stopOrder}
+                        </text>
+                      </g>
+                    ))}
+                </svg>
+              </div>
+            </div>
+
+            {/* Per-Stage Feeding Matrix & Step Breakdown Table */}
+            <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 overflow-x-auto">
+              <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    {isAr
+                      ? 'تفصيل تغذية المكونات والخطوات لكل مرحلة (حدد المراحل التي تتلقى مكونات من الميلك مان)'
+                      : 'Per-Stage Component Feeding & Milk-Man Step Breakdown'}
+                  </h4>
+                  <p className="text-[11px] text-neutral-500">
+                    {isAr
+                      ? 'يستثني النظام تلقائياً مراحل التكميل بدون خامات جديدة (مثل لحام 5 و7) ويمكنك تعديل أي مرحلة يدوياً.'
+                      : 'Automatically excludes finish-only/no-sheet stages (e.g., Welder 5 & 7); toggle any checkbox to customize.'}
+                  </p>
+                </div>
+                <span className="text-[11px] font-mono-tabular text-neutral-500">
+                  {isAr
+                    ? `الأبعد: ${spaghettiReport.farthestStageName} (${spaghettiReport.farthestStageDistM.toFixed(1)} م)`
+                    : `Farthest: ${spaghettiReport.farthestStageName} (${spaghettiReport.farthestStageDistM.toFixed(1)} m)`}
+                </span>
+              </div>
+              <table className="w-full text-start text-xs font-mono-tabular">
+                <thead className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 text-[11px] text-neutral-500">
+                  <tr>
+                    <th className="px-3 py-2 text-center">{isAr ? 'مغذّاة؟' : 'Fed?'}</th>
+                    <th className="px-3 py-2 text-center">#</th>
+                    <th className="px-3 py-2 text-start">{isAr ? 'المرحلة' : 'Stage'}</th>
+                    <th className="px-3 py-2 text-start">{isAr ? 'مصدر المكونات' : 'Source'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'المسافة ذهاب (م)' : 'One-Way (m)'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'ضلع الدورة (م)' : 'Loop Leg (m)'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'خطوات/رحلة' : 'Steps/Trip'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'خطوات/وردية' : 'Steps/Shift'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'متر/وردية' : 'Meters/Shift'}</th>
+                    <th className="px-3 py-2 text-end">{isAr ? 'الحصة %' : 'Share %'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {spaghettiReport.stops.map((st) => (
+                    <tr
+                      key={st.stageId}
+                      className={`border-b border-neutral-100 dark:border-neutral-800/60 ${
+                        !st.included ? 'opacity-55' : ''
+                      }`}
+                    >
+                      <td className="px-3 py-2 text-center">
+                        <input
+                          type="checkbox"
+                          checked={st.included}
+                          onChange={(e) =>
+                            setSpaghettiStageOverrides((prev) => ({
+                              ...prev,
+                              [st.stageId]: e.target.checked,
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="px-3 py-2 text-center font-semibold">
+                        {st.included ? (
+                          <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-600 text-[10px] text-white">
+                            {st.stopOrder}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-sans">
+                        <div className="font-medium text-neutral-900 dark:text-neutral-100">
+                          {st.stageCode} · {st.stageName}
+                        </div>
+                        <div className="text-[10px] text-neutral-500">
+                          {isAr ? st.autoReasonAr : st.autoReasonEn}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 font-sans text-[11px] text-neutral-600 dark:text-neutral-300">
+                        {st.rackName || spaghettiReport.supermarketLabel}
+                      </td>
+                      <td className="px-3 py-2 text-end">{st.distFromSupermarketM.toFixed(1)}</td>
+                      <td className="px-3 py-2 text-end">{st.included ? st.legDistInLoopM.toFixed(1) : '—'}</td>
+                      <td className="px-3 py-2 text-end">
+                        {st.included
+                          ? spaghettiMode === 'milk_run_loop'
+                            ? st.stepsPerTripLoop
+                            : st.stepsPerTripP2P
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-2 text-end font-semibold text-amber-700 dark:text-amber-400">
+                        {st.included ? st.stepsPerShiftActive.toLocaleString() : '0'}
+                      </td>
+                      <td className="px-3 py-2 text-end">{st.included ? st.metersPerShiftActive.toFixed(0) : '0'}</td>
+                      <td className="px-3 py-2 text-end">{st.included ? `${st.workloadSharePct.toFixed(1)}%` : '0%'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>

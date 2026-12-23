@@ -725,11 +725,13 @@ export function compileBlueprintToProject(raw: AiLineBlueprint): ProjectData {
       const convLen = Math.max(0, Number(cur.conveyorAfterLengthM) || 0);
 
       if (convLen > 0) {
+        const safeConvLen = Math.max(convLen, Number((prodL + 0.35).toFixed(2)));
+        const safeConvWidth = Math.max(0.75, Number((prodW + 0.25).toFixed(2)));
         const convId = `conv_${i + 1}_${i + 2}`;
         const fromRight = fromObj.geometry.position.x + fromObj.geometry.dimensions.length / 2;
         const toLeft = toObj.geometry.position.x - toObj.geometry.dimensions.length / 2;
         const convCenterX = Number(((fromRight + toLeft) / 2).toFixed(2));
-        const physCap = Math.max(2, 1 + Math.floor(Math.max(0, convLen - prodL) / (prodL + 0.15)));
+        const physCap = Math.max(2, 1 + Math.floor(Math.max(0, safeConvLen - prodL) / (prodL + 0.15)));
 
         objects.push({
           id: convId,
@@ -741,7 +743,7 @@ export function compileBlueprintToProject(raw: AiLineBlueprint): ProjectData {
           connectedToIds: [toObj.id],
           geometry: {
             position: { x: convCenterX, y: 0, z: lineZ },
-            dimensions: { length: convLen, width: 0.75, height: 0.85 },
+            dimensions: { length: safeConvLen, width: safeConvWidth, height: 0.85 },
             rotationDeg: 0,
             clearanceM: 0.2,
           },

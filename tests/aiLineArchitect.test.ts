@@ -12,6 +12,8 @@ import { AiExecutorBridge, executeAiCommands } from '../src/engineering/aiAgentC
 import { reshapeLayoutInPlace } from '../src/engineering/layoutReshaper';
 import { auditProjectAndSimulationIntegrity } from '../src/engineering/aiAuditEngine';
 import { compileBlueprintToProject } from '../src/engineering/aiBlueprintCompiler';
+import { computeSpaghettiMilkRunAnalysis } from '../src/engineering/spaghettiMilkRunEngine';
+import { autoFixProjectIssues } from '../src/simulation/autoWire';
 import { validateProject } from '../src/simulation/validator';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
 import type { MonteCarloReport } from '../src/engineering/monteCarloEngine';
@@ -480,6 +482,132 @@ test('AI executes exact 90°-rotated 2-4-2 U-cell + Left Supermarket (excluding 
   );
   assert.equal(crudExec.logs.filter((l) => l.status === 'error').length, 0, `CRUD errors: ${JSON.stringify(crudExec.logs)}`);
   assert.equal(liveProject.factory.zones.some((z) => z.name === 'QC Corner'), false);
+});
+
+test('Supercharged autoFixProjectIssues heals conveyor-product fit, out-of-bounds, orphaned routes, invalid shifts, understaffing, and overlaps in 1 pass', () => {
+  const bp = parsePromptOfflineToBlueprint('خط تجميع غسالات أوتوماتيك 600 وحدة في 8 ساعات 5 مراحل أبعاد 1.1x0.9x1.0 متر');
+  const compiled = compileBlueprintToProject(bp);
+  // Compiler itself must already size conveyors wide enough for 0.9m wide product
+  assert.equal(
+    validateProject(compiled).filter((i) => i.severity === 'error').length,
+    0,
+    'Compiler should produce 0 validation errors even for wide products'
+  );
+
+  // Deliberately break EVERY major error class in the project
+  const broken = structuredClone(compiled);
+  // 1. Narrow conveyor below product width (CONVEYOR_PRODUCT_FIT_ERROR) & invalid speed
+  const conv = broken.layoutObjects.find((o) => o.kind === 'conveyor');
+  if (conv) {
+    conv.geometry.dimensions.width = 0.4;
+    conv.geometry.dimensions.length = 0.3;
+    conv.operations.speedMps = 0;
+  }
+  // 2. Push a machine far outside factory hall bounds
+  const m0 = broken.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation')!;
+  const m1 = broken.layoutObjects.find((o) => (o.kind === 'machine' || o.kind === 'workstation') && o.id !== m0.id)!;
+  m0.geometry.position.x = broken.factory.lengthM + 12;
+  m0.geometry.position.z = broken.factory.widthM + 8;
+  // 3. Stack two objects directly on top of each other (overlap)
+  m1.geometry.position.x = 6;
+  m1.geometry.position.z = 6;
+  const rack = broken.layoutObjects.find((o) => o.id !== m0.id && o.id !== m1.id);
+  if (rack) {
+    rack.geometry.position.x = 6;
+    rack.geometry.position.z = 6;
+  }
+  // 4. Orphaned stage references on product route & entryStageIds
+  broken.products[0].routeStageIds.push('non_existent_stage_999');
+  broken.products[0].entryStageIds = ['non_existent_stage_999'];
+  // 5. Invalid worker shiftId & understaffed stage
+  if (broken.workers[0]) {
+    broken.workers[0].shiftId = 'shift_does_not_exist';
+  }
+  broken.stages[0].requiredWorkers = 4;
+  broken.stages[0].processingTimeSec = 0;
+  broken.stages[0].loadingTimeSec = 0;
+  broken.stages[0].unloadingTimeSec = 0;
+
+  const beforeIssues = validateProject(broken);
+  assert.ok(beforeIssues.filter((i) => i.severity === 'error').length >= 3, 'Deliberately broken project must have multiple errors');
+
+  const healed = autoFixProjectIssues(broken);
+  const afterIssues = validateProject(healed);
+  const afterErrors = afterIssues.filter((i) => i.severity === 'error');
+  assert.equal(afterErrors.length, 0, `Expected 0 errors after 1-pass autoFixProjectIssues, got: ${JSON.stringify(afterErrors)}`);
+});
+
+test('Spaghetti & Milk-Run engine measures exact walking distance, steps, Milk-Run savings, and auto-excludes finish-only welders 5 & 7', () => {
+  const prompt =
+    'عندي خط لحام لكابينة ميكروويف ٢٨ لتر، بيتكون من ١ تناية واحدة للصاج، ٧ ماكينات لحام جنب بعض بينهم سير أوتوماتيك طوله ٣ متر، و في الآخر مرحلة فينش صنفرة الكبائن، و المنتج النهائي بيترص في عربيات ٤٠ كابينة. قوة إنتاجه ١٠٠٠ كابينة في اليوم في وردية ١٢ ساعة، كل مرحلة فيها صاج جديد ماعدا ماكينة ٥ و ٧ دول تكميل لحام بدون صاج.';
+  const bp = parsePromptOfflineToBlueprint(prompt);
+  const proj = compileBlueprintToProject(bp);
+  reshapeLayoutInPlace(proj, {
+    shape: 'u_shape_90',
+    legCounts: [2, 4, 2],
+    supermarket: { enabled: true, side: 'left', excludeMachineNumbers: [5, 7], excludeFinishOnly: true },
+    finishedGoodsLocation: 'center',
+  });
+
+  const sim = new DiscreteEventSimulationEngine(proj).runToCompletion();
+  const report = computeSpaghettiMilkRunAnalysis(proj, sim, {
+    unitsPerTrip: 20,
+    stepLengthM: 0.72,
+    routing: 'manhattan',
+  });
+
+  // Welder 5 & Welder 7 (plus cart loading) should be auto-excluded
+  const welder5 = report.stops.find((s) => /welder\s*5|لحام\s*5/i.test(s.stageName));
+  const welder7 = report.stops.find((s) => /welder\s*7|لحام\s*7/i.test(s.stageName));
+  assert.ok(welder5 && !welder5.included, 'Welder 5 (finish-only) must default to excluded');
+  assert.ok(welder7 && !welder7.included, 'Welder 7 (finish-only) must default to excluded');
+
+  assert.ok(report.activeStopCount >= 6, `Expected >= 6 active Milk-Man stops, got ${report.activeStopCount}`);
+  assert.ok(report.milkRunLoopDistM > 15, 'Milk-Run loop distance should be realistic (> 15m)');
+  assert.ok(report.milkRunStepsPerLoop > 20, 'Milk-Run steps per loop should be > 20');
+  assert.ok(report.milkRunTotalStepsShift > 500, 'Shift steps should reflect full-shift trips');
+  assert.ok(
+    report.milkRunLoopDistM < report.pointToPointCycleDistM,
+    'Consolidated Milk-Run loop must be shorter than Point-to-Point round trips'
+  );
+  assert.ok(report.distanceSavedPct > 15, `Expected Milk-Run savings > 15%, got ${report.distanceSavedPct}%`);
+  assert.ok(report.milkRunAnnualKm > 100, 'Annual walking distance should be positive');
+  assert.ok(report.milkRunSegments.length === report.activeStopCount + 1, 'Loop must include return leg to Supermarket');
+});
+
+test('Offline AI Consultant responds to Arabic Spaghetti/Milk-Man and 3D Factory Walkthrough commands with live actions', async () => {
+  const bp = parsePromptOfflineToBlueprint('خط تجميع 4 مراحل 500 وحدة في 8 ساعات');
+  const proj = compileBlueprintToProject(bp);
+
+  const spaghettiTurn = await chatWithIndustrialConsultant({
+    userMessage: 'اعرض خريطة الاسباجتي واحسب خطوات الميلك مان',
+    history: [],
+    project: proj,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: true,
+  });
+  assert.ok(
+    spaghettiTurn.actions?.some((a) => a.type === 'toggle_spaghetti_overlay' && a.enabled === true),
+    'Should emit toggle_spaghetti_overlay'
+  );
+  assert.ok(
+    spaghettiTurn.actions?.some((a) => a.type === 'navigate' && a.decisionLabTab === 'spaghetti'),
+    'Should navigate to Decision Lab spaghetti tab'
+  );
+
+  const walkTurn = await chatWithIndustrialConsultant({
+    userMessage: 'عاوز أتمشى جوه صالة المصنع 3D',
+    history: [],
+    project: proj,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: true,
+  });
+  assert.ok(
+    walkTurn.actions?.some((a) => a.type === 'toggle_walk_mode' && a.enabled === true),
+    'Should emit toggle_walk_mode'
+  );
 });
 
 

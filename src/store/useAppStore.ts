@@ -32,6 +32,7 @@ import type { TocOptimizationReport } from '../engineering/lineBalancingEngine';
 export type DecisionLabTabId =
   | 'monteCarlo'
   | 'yamazumi'
+  | 'spaghetti'
   | 'physics'
   | 'economics'
   | 'fleet'
@@ -99,6 +100,8 @@ interface AppState {
   measureMode: boolean;
   isFullscreen: boolean;
   heatmapOverlayEnabled: boolean;
+  spaghettiOverlayEnabled: boolean;
+  walkMode3D: boolean;
   layersVisible: Record<string, boolean>;
 
   theme: AppTheme;
@@ -146,6 +149,10 @@ interface AppState {
   setFullscreen: (on: boolean) => void;
   setHeatmapOverlayEnabled: (on: boolean) => void;
   toggleHeatmapOverlay: () => void;
+  setSpaghettiOverlayEnabled: (on: boolean) => void;
+  toggleSpaghettiOverlay: () => void;
+  setWalkMode3D: (on: boolean) => void;
+  toggleWalkMode3D: () => void;
   toggleLayerVisibility: (layer: string) => void;
 
   // Selection & clipboard
@@ -269,6 +276,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   measureMode: false,
   isFullscreen: false,
   heatmapOverlayEnabled: false,
+  spaghettiOverlayEnabled: false,
+  walkMode3D: false,
   layersVisible: {
     zones: true,
     columns: true,
@@ -403,6 +412,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setFullscreen: (isFullscreen) => set({ isFullscreen }),
   setHeatmapOverlayEnabled: (heatmapOverlayEnabled) => set({ heatmapOverlayEnabled }),
   toggleHeatmapOverlay: () => set((s) => ({ heatmapOverlayEnabled: !s.heatmapOverlayEnabled })),
+  setSpaghettiOverlayEnabled: (spaghettiOverlayEnabled) => set({ spaghettiOverlayEnabled }),
+  toggleSpaghettiOverlay: () => set((s) => ({ spaghettiOverlayEnabled: !s.spaghettiOverlayEnabled })),
+  setWalkMode3D: (walkMode3D) => set({ walkMode3D }),
+  toggleWalkMode3D: () => set((s) => ({ walkMode3D: !s.walkMode3D })),
   toggleLayerVisibility: (layer) =>
     set((s) => ({
       layersVisible: { ...s.layersVisible, [layer]: !s.layersVisible[layer] },
