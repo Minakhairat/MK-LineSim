@@ -3,21 +3,20 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Building2,
   Check,
-  Compass,
   Crosshair,
+  Eye,
   Flag,
   Footprints,
   Hand,
   MapPin,
+  Maximize2,
+  Minimize2,
   MousePointer2,
   Play,
   RotateCcw,
+  SlidersHorizontal,
   Square,
   Timer,
   Volume2,
@@ -101,6 +100,7 @@ interface WalkHudStats {
 type WalkToolMode = 'hands' | 'laser' | 'stopwatch';
 
 export const Workspace3D: React.FC = () => {
+  const rootContainerRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
 
   const project = useAppStore((s) => s.project);
@@ -138,6 +138,8 @@ export const Workspace3D: React.FC = () => {
   });
 
   const [walkTool, setWalkTool] = useState<WalkToolMode>('hands');
+  const [walkMenuOpen, setWalkMenuOpen] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [freeMouseLook, setFreeMouseLook] = useState(true);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [grabbedLabel, setGrabbedLabel] = useState<string | null>(null);
@@ -155,6 +157,7 @@ export const Workspace3D: React.FC = () => {
     laps: number[];
   }>({ running: false, elapsedSec: 0, laps: [] });
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [lookKnob, setLookKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   // Refs for stable WebGL loop
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -196,12 +199,37 @@ export const Workspace3D: React.FC = () => {
   freeMouseLookRef.current = freeMouseLook;
   const stopwatchRunningRef = useRef<boolean>(stopwatch.running);
   stopwatchRunningRef.current = stopwatch.running;
-  const joystickVecRef = useRef<{ x: number; y: number; active: boolean; centerX: number; centerY: number }>({
+  const joystickVecRef = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    active: boolean;
+    centerX: number;
+    centerY: number;
+    moved: boolean;
+  }>({
+    pointerId: -1,
     x: 0,
     y: 0,
     active: false,
     centerX: 0,
     centerY: 0,
+    moved: false,
+  });
+  const lookPadRef = useRef<{
+    pointerId: number;
+    active: boolean;
+    centerX: number;
+    centerY: number;
+    lastX: number;
+    lastY: number;
+  }>({
+    pointerId: -1,
+    active: false,
+    centerX: 0,
+    centerY: 0,
+    lastX: 0,
+    lastY: 0,
   });
 
   // First-person walkthrough live state (mutated inside animation loop for zero React overhead)
@@ -366,6 +394,7 @@ export const Workspace3D: React.FC = () => {
     let dragOffsetX = 0;
     let dragOffsetZ = 0;
     let didDragMove = false;
+    let canvasLookPointerId = -1;
 
     const updatePointer = (ev: PointerEvent) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -387,14 +416,22 @@ export const Workspace3D: React.FC = () => {
     const onPointerLockChange = () => {
       setPointerLocked(document.pointerLockElement === renderer.domElement);
     };
+    const onFullscreenChange = () => {
+      setNativeFullscreen(Boolean(document.fullscreenElement));
+    };
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('fullscreenchange', onFullscreenChange);
 
     const onPointerDown = (ev: PointerEvent) => {
       if (storeRef.current.walkMode3D) {
         if (storeRef.current.walkAudioEnabled) {
           audio.start();
         }
-        if (ev.button === 0) {
+        if (ev.pointerId === joystickVecRef.current.pointerId || ev.pointerId === lookPadRef.current.pointerId) {
+          return;
+        }
+        if (ev.button === 0 || ev.pointerType === 'touch') {
+          canvasLookPointerId = ev.pointerId;
           walkRef.current.lookDragging = true;
           walkRef.current.lastMouseX = ev.clientX;
           walkRef.current.lastMouseY = ev.clientY;
@@ -450,18 +487,22 @@ export const Workspace3D: React.FC = () => {
 
     const onPointerMove = (ev: PointerEvent) => {
       if (storeRef.current.walkMode3D) {
+        // Ignore pointers captured by the Left Walk Joystick or Right Look Pad
+        if (ev.pointerId === joystickVecRef.current.pointerId || ev.pointerId === lookPadRef.current.pointerId) {
+          return;
+        }
         const w = walkRef.current;
         if (document.pointerLockElement === renderer.domElement) {
           // True FPS Pointer Lock: move mouse freely left/right/up/down without clicking!
           w.yaw -= ev.movementX * 0.0028;
           w.pitch = Math.max(-1.18, Math.min(1.18, w.pitch - ev.movementY * 0.0024));
-        } else if (w.lookDragging) {
+        } else if (w.lookDragging && (canvasLookPointerId === -1 || ev.pointerId === canvasLookPointerId)) {
           const dx = ev.clientX - w.lastMouseX;
           const dy = ev.clientY - w.lastMouseY;
           w.lastMouseX = ev.clientX;
           w.lastMouseY = ev.clientY;
-          w.yaw -= dx * 0.0045;
-          w.pitch = Math.max(-1.18, Math.min(1.18, w.pitch - dy * 0.0038));
+          w.yaw -= dx * 0.0052;
+          w.pitch = Math.max(-1.18, Math.min(1.18, w.pitch - dy * 0.0042));
         } else if (freeMouseLookRef.current && ev.pointerType === 'mouse') {
           // Free Hover Look: move mouse over the 3D viewport to look around WITHOUT holding click!
           const rect = renderer.domElement.getBoundingClientRect();
@@ -523,9 +564,10 @@ export const Workspace3D: React.FC = () => {
       }
     };
 
-    const onPointerUp = () => {
-      if (walkRef.current.lookDragging) {
+    const onPointerUp = (ev: PointerEvent) => {
+      if (walkRef.current.lookDragging && (canvasLookPointerId === -1 || ev.pointerId === canvasLookPointerId)) {
         walkRef.current.lookDragging = false;
+        canvasLookPointerId = -1;
       }
       if (draggingId) {
         draggingId = null;
@@ -850,6 +892,7 @@ export const Workspace3D: React.FC = () => {
       clearTimeout(frameId);
       ro.disconnect();
       document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
@@ -1234,8 +1277,12 @@ export const Workspace3D: React.FC = () => {
       handleClearLaser();
       setWalkTool('hands');
       setStopwatch((prev) => ({ ...prev, running: false }));
+      setWalkMenuOpen(false);
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
+      }
+      if (document.fullscreenElement) {
+        void document.exitFullscreen?.().catch(() => {});
       }
       walkRef.current.keys = {
         forward: false,
@@ -1249,10 +1296,14 @@ export const Workspace3D: React.FC = () => {
       walkRef.current.lookDragging = false;
       walkRef.current.lastMouseX = -1;
       walkRef.current.lastMouseY = -1;
+      joystickVecRef.current.pointerId = -1;
       joystickVecRef.current.active = false;
       joystickVecRef.current.x = 0;
       joystickVecRef.current.y = 0;
+      lookPadRef.current.pointerId = -1;
+      lookPadRef.current.active = false;
       setJoystickKnob({ x: 0, y: 0 });
+      setLookKnob({ x: 0, y: 0 });
       controls.enabled = true;
       cam.fov = 46;
       cam.updateProjectionMatrix();
@@ -1804,28 +1855,53 @@ export const Workspace3D: React.FC = () => {
     placeEngineerAt(sx, sz, firstObj ? firstObj.geometry.position.x : cx, firstObj ? firstObj.geometry.position.z : cz);
   };
 
-  const setVirtualKey = (key: keyof typeof walkRef.current.keys, down: boolean) => {
-    walkRef.current.keys[key] = down;
+  // True OS/Browser 100% Fullscreen toggle for the 3D viewport
+  const toggleNativeFullscreen = () => {
+    const el = rootContainerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {});
+    } else if (el.requestFullscreen) {
+      void el.requestFullscreen().catch(() => {});
+    } else if (el.webkitRequestFullscreen) {
+      void el.webkitRequestFullscreen().catch(() => {});
+    }
   };
 
-  // Virtual Analog Joystick pointer handlers (PUBG/mobile game style 360° movement + outer-ring sprint)
+  const handleEnterOrExitWalk = () => {
+    const next = !walkMode3D;
+    setWalkMode3D(next);
+    if (next) {
+      // Request native 100% browser fullscreen automatically on mobile/touch or user tap for pure 100% screen
+      const el = rootContainerRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> }) | null;
+      if (el && window.innerWidth < 1024 && !document.fullscreenElement) {
+        if (el.requestFullscreen) void el.requestFullscreen().catch(() => {});
+        else if (el.webkitRequestFullscreen) void el.webkitRequestFullscreen().catch(() => {});
+      }
+    }
+  };
+
+  // LEFT Virtual Analog Walk Joystick (independent pointerId for true multi-touch!)
   const handleJoystickDown = (ev: React.PointerEvent<HTMLDivElement>) => {
     ev.stopPropagation();
     ev.currentTarget.setPointerCapture(ev.pointerId);
     const rect = ev.currentTarget.getBoundingClientRect();
+    joystickVecRef.current.pointerId = ev.pointerId;
     joystickVecRef.current.active = true;
+    joystickVecRef.current.moved = false;
     joystickVecRef.current.centerX = rect.left + rect.width / 2;
     joystickVecRef.current.centerY = rect.top + rect.height / 2;
     if (walkAudioEnabled) audioRef.current?.start();
   };
 
   const handleJoystickMove = (ev: React.PointerEvent<HTMLDivElement>) => {
-    if (!joystickVecRef.current.active) return;
+    if (!joystickVecRef.current.active || ev.pointerId !== joystickVecRef.current.pointerId) return;
     ev.stopPropagation();
-    const maxR = 32;
+    const maxR = 38;
     const dx = ev.clientX - joystickVecRef.current.centerX;
     const dy = ev.clientY - joystickVecRef.current.centerY;
     const dist = Math.hypot(dx, dy);
+    if (dist > 4) joystickVecRef.current.moved = true;
     const clampedDist = Math.min(maxR, dist);
     const angle = Math.atan2(dy, dx);
     const kx = Math.cos(angle) * clampedDist;
@@ -1836,11 +1912,63 @@ export const Workspace3D: React.FC = () => {
   };
 
   const handleJoystickUp = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (ev.pointerId !== joystickVecRef.current.pointerId) return;
     ev.stopPropagation();
+    const wasTap = !joystickVecRef.current.moved;
+    joystickVecRef.current.pointerId = -1;
     joystickVecRef.current.active = false;
     joystickVecRef.current.x = 0;
     joystickVecRef.current.y = 0;
     setJoystickKnob({ x: 0, y: 0 });
+    // Quick tap on the walk pad nudges 1 step forward so quick taps also feel responsive
+    if (wasTap) {
+      nudgeWalkStep(1, 0, 0);
+    }
+  };
+
+  // RIGHT 360° View Rotation / Look Pad (independent pointerId so user can walk & look simultaneously!)
+  const handleLookPadDown = (ev: React.PointerEvent<HTMLDivElement>) => {
+    ev.stopPropagation();
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+    const rect = ev.currentTarget.getBoundingClientRect();
+    lookPadRef.current.pointerId = ev.pointerId;
+    lookPadRef.current.active = true;
+    lookPadRef.current.centerX = rect.left + rect.width / 2;
+    lookPadRef.current.centerY = rect.top + rect.height / 2;
+    lookPadRef.current.lastX = ev.clientX;
+    lookPadRef.current.lastY = ev.clientY;
+    if (walkAudioEnabled) audioRef.current?.start();
+  };
+
+  const handleLookPadMove = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (!lookPadRef.current.active || ev.pointerId !== lookPadRef.current.pointerId) return;
+    ev.stopPropagation();
+    const dx = ev.clientX - lookPadRef.current.lastX;
+    const dy = ev.clientY - lookPadRef.current.lastY;
+    lookPadRef.current.lastX = ev.clientX;
+    lookPadRef.current.lastY = ev.clientY;
+
+    // Smooth camera rotation (horizontal yaw + vertical pitch)
+    const w = walkRef.current;
+    w.yaw -= dx * 0.0085;
+    w.pitch = Math.max(-1.15, Math.min(1.15, w.pitch - dy * 0.0065));
+
+    // Visual thumb feedback inside the circular Look Pad
+    const maxR = 34;
+    const ox = ev.clientX - lookPadRef.current.centerX;
+    const oy = ev.clientY - lookPadRef.current.centerY;
+    const d = Math.hypot(ox, oy);
+    const cd = Math.min(maxR, d);
+    const ang = Math.atan2(oy, ox);
+    setLookKnob({ x: Math.cos(ang) * cd, y: Math.sin(ang) * cd });
+  };
+
+  const handleLookPadUp = (ev: React.PointerEvent<HTMLDivElement>) => {
+    if (ev.pointerId !== lookPadRef.current.pointerId) return;
+    ev.stopPropagation();
+    lookPadRef.current.pointerId = -1;
+    lookPadRef.current.active = false;
+    setLookKnob({ x: 0, y: 0 });
   };
 
   const avgLapSec =
@@ -1849,443 +1977,480 @@ export const Workspace3D: React.FC = () => {
       : null;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-slate-200 dark:bg-neutral-950 touch-none">
+    <div
+      ref={rootContainerRef}
+      data-walk-fullscreen={walkMode3D ? 'true' : 'false'}
+      className={
+        walkMode3D
+          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] overflow-hidden bg-neutral-950 touch-none select-none'
+          : 'relative w-full h-full overflow-hidden bg-slate-200 dark:bg-neutral-950 touch-none'
+      }
+    >
       <div
         ref={mountRef}
         className={`w-full h-full touch-none ${walkMode3D ? 'cursor-crosshair' : ''}`}
       />
 
-      {/* Top-left viewport badge */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-center gap-2 rounded bg-neutral-900/80 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono-tabular text-neutral-100 max-w-[45%] truncate">
-        <span>{walkMode3D ? (isAr ? 'جولة المهندس 3D' : '3D Gemba Walk') : t.labels.viewport3d}</span>
-        <span aria-hidden="true">·</span>
-        <span>{walkMode3D ? (pointerLocked ? 'FPS Lock' : freeMouseLook ? 'Free Look' : `Eye ${EYE_HEIGHT_M}m`) : t.camera[cameraPreset]}</span>
-      </div>
+      {/* NORMAL 3D MODE OVERLAYS (hidden when inside immersive Walk Mode) */}
+      {!walkMode3D && (
+        <>
+          <div className="pointer-events-none absolute top-3 left-3 z-10 flex items-center gap-2 rounded bg-neutral-900/80 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono-tabular text-neutral-100 max-w-[45%] truncate">
+            <span>{t.labels.viewport3d}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t.camera[cameraPreset]}</span>
+          </div>
 
-      {/* Top-right: Factory Environment Building Selector + Walk Mode Toggle */}
-      <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]">
-        <div className="flex items-center gap-1 rounded-md bg-neutral-900/85 border border-neutral-700 px-2 py-1 text-[11px] text-neutral-100 shadow">
-          <Building2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <select
-            data-testid="factory-env-select"
-            value={factoryEnvironment}
-            onChange={(e) => setFactoryEnvironment(e.target.value as FactoryEnvironmentTheme)}
-            className="bg-transparent text-[11px] font-medium text-neutral-100 outline-none cursor-pointer"
-          >
-            <option value="industrial_hangar" className="bg-neutral-900 text-neutral-100">
-              {isAr ? 'هانجر صناعي' : 'Steel Hangar'}
-            </option>
-            <option value="modern_cleanroom" className="bg-neutral-900 text-neutral-100">
-              {isAr ? 'مبنى صناعي حديث' : 'Modern Building'}
-            </option>
-            <option value="open_daylight" className="bg-neutral-900 text-neutral-100">
-              {isAr ? 'سماء مفتوحة' : 'Open Daylight'}
-            </option>
-            <option value="night_shift" className="bg-neutral-900 text-neutral-100">
-              {isAr ? 'وردية ليلية' : 'Night Shift'}
-            </option>
-          </select>
-        </div>
+          <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]">
+            <div className="flex items-center gap-1 rounded-md bg-neutral-900/85 border border-neutral-700 px-2 py-1 text-[11px] text-neutral-100 shadow">
+              <Building2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <select
+                data-testid="factory-env-select"
+                value={factoryEnvironment}
+                onChange={(e) => setFactoryEnvironment(e.target.value as FactoryEnvironmentTheme)}
+                className="bg-transparent text-[11px] font-medium text-neutral-100 outline-none cursor-pointer"
+              >
+                <option value="industrial_hangar" className="bg-neutral-900 text-neutral-100">
+                  {isAr ? 'هانجر صناعي' : 'Steel Hangar'}
+                </option>
+                <option value="modern_cleanroom" className="bg-neutral-900 text-neutral-100">
+                  {isAr ? 'مبنى صناعي حديث' : 'Modern Building'}
+                </option>
+                <option value="open_daylight" className="bg-neutral-900 text-neutral-100">
+                  {isAr ? 'سماء مفتوحة' : 'Open Daylight'}
+                </option>
+                <option value="night_shift" className="bg-neutral-900 text-neutral-100">
+                  {isAr ? 'وردية ليلية' : 'Night Shift'}
+                </option>
+              </select>
+            </div>
 
-        <button
-          type="button"
-          data-testid="toggle-walk-3d"
-          onClick={() => setWalkMode3D(!walkMode3D)}
-          className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-semibold shadow-md transition-all ${
-            walkMode3D
-              ? 'bg-red-600 hover:bg-red-700 text-white'
-              : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-          }`}
-        >
-          {walkMode3D ? <X className="w-3.5 h-3.5" /> : <Footprints className="w-3.5 h-3.5" />}
-          <span>
-            {walkMode3D
-              ? isAr ? 'خروج (ESC)' : 'Exit (ESC)'
-              : isAr ? 'تجوّل داخل المصنع' : 'Walk Inside Factory'}
-          </span>
-        </button>
-      </div>
+            <button
+              type="button"
+              data-testid="toggle-walk-3d"
+              onClick={handleEnterOrExitWalk}
+              className="flex items-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white shadow-md transition-all"
+            >
+              <Footprints className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تجوّل داخل المصنع' : 'Walk Inside Factory'}</span>
+            </button>
+          </div>
+        </>
+      )}
 
-      {/* Center FPS Crosshair & Contextual Prompt */}
+      {/* IMMERSIVE 100% FULLSCREEN FIRST-PERSON GAME UI (ZERO CLUTTER — dir="ltr" so Left=Walk, Right=Look ALWAYS!) */}
       {walkMode3D && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center">
-          <div
-            className={`relative flex items-center justify-center ${
-              walkTool === 'laser' ? 'text-red-500' : grabbedLabel ? 'text-amber-400' : 'text-white/85'
-            }`}
-          >
-            <Crosshair className="w-5 h-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]" />
-          </div>
-          {walkTool === 'laser' && walkStats.laserLiveDistM !== null && (
-            <div className="mt-1 rounded bg-red-600/90 px-2 py-0.5 text-[11px] font-mono-tabular font-bold text-white shadow">
-              {walkStats.laserLiveDistM.toFixed(2)} m
-            </div>
-          )}
-          {grabbedLabel && (
-            <div className="mt-1 rounded bg-amber-600/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow">
-              {isAr ? `في يدك: ${grabbedLabel} (E للوضع)` : `Holding: ${grabbedLabel} (Press E to drop)`}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Floating 3D Laser Distance Meter Panel */}
-      {walkMode3D && walkTool === 'laser' && (
-        <div
-          data-testid="walk-laser-panel"
-          className="absolute top-14 left-3 z-20 flex flex-col gap-1.5 rounded-xl bg-neutral-950/92 border border-red-500/60 px-3 py-2.5 text-[11px] text-neutral-100 shadow-xl backdrop-blur max-w-[260px]"
-        >
-          <div className="flex items-center justify-between gap-2 font-semibold text-red-400">
-            <span className="inline-flex items-center gap-1">
-              <Crosshair className="w-3.5 h-3.5" />
-              {isAr ? 'متر الليزر 3D' : '3D Laser Meter'}
-            </span>
-            <span className="font-mono-tabular text-white">
-              {walkStats.laserLiveDistM !== null ? `${walkStats.laserLiveDistM.toFixed(2)}m` : '--'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="walk-btn-laser-mark"
-              onClick={handleLaserMark}
-              className="flex-1 rounded bg-red-600 hover:bg-red-700 px-2 py-1 text-[11px] font-semibold text-white"
-            >
-              {!laserMeasure.pointA || laserMeasure.pointB
-                ? isAr ? 'تثبيت نقطة A (Space)' : 'Mark Point A (Space)'
-                : isAr ? 'تثبيت نقطة B (Space)' : 'Mark Point B (Space)'}
-            </button>
-            <button
-              type="button"
-              onClick={handleClearLaser}
-              className="rounded bg-neutral-800 hover:bg-neutral-700 px-2 py-1 text-[10px] text-neutral-300"
-            >
-              {isAr ? 'مسح' : 'Clear'}
-            </button>
-          </div>
-          {laserMeasure.distM !== null ? (
-            <div data-testid="walk-laser-result" className="rounded bg-neutral-900 border border-emerald-500/40 px-2 py-1.5 font-mono-tabular">
-              <div className="text-sm font-bold text-emerald-400">
-                {laserMeasure.distM.toFixed(2)} m
-              </div>
-              <div className="text-[10px] text-neutral-400">
-                ΔX: {laserMeasure.dx.toFixed(2)}m · ΔZ: {laserMeasure.dz.toFixed(2)}m · ΔY: {laserMeasure.dy.toFixed(2)}m
-              </div>
-            </div>
-          ) : laserMeasure.pointA ? (
-            <div className="text-[10px] text-amber-300">
-              {isAr ? 'تم تثبيت نقطة A — وجّه الليزر واضغط Space لتثبيت B' : 'Point A locked — aim & press Space for B'}
-            </div>
-          ) : null}
-        </div>
-      )}
-
-      {/* Floating Time-Study Stopwatch Panel */}
-      {walkMode3D && walkTool === 'stopwatch' && (
-        <div
-          data-testid="walk-stopwatch-panel"
-          className="absolute top-14 left-3 z-20 flex flex-col gap-1.5 rounded-xl bg-neutral-950/92 border border-emerald-500/60 px-3 py-2.5 text-[11px] text-neutral-100 shadow-xl backdrop-blur max-w-[270px]"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1 font-semibold text-emerald-400">
-              <Timer className="w-3.5 h-3.5" />
-              {isAr ? 'قياس زمن المرحلة' : 'Stage Time-Study'}
-            </span>
-            <span className="text-[10px] text-neutral-400 truncate max-w-[130px]">
-              {walkStats.nearestStageName || project.stages[0]?.name || '—'}
-            </span>
-          </div>
-          <div className="flex items-baseline justify-between rounded bg-neutral-900 px-2.5 py-1.5 font-mono-tabular">
-            <span data-testid="walk-stopwatch-display" className="text-xl font-bold text-emerald-300">
-              {stopwatch.elapsedSec.toFixed(1)}s
-            </span>
-            {avgLapSec !== null && (
-              <span className="text-[10px] text-amber-300">
-                {isAr ? `متوسط: ${avgLapSec.toFixed(1)}ث (${stopwatch.laps.length})` : `Avg: ${avgLapSec.toFixed(1)}s (${stopwatch.laps.length})`}
+        <div data-testid="walk-hud-3d" dir="ltr" className="pointer-events-none absolute inset-0 z-20">
+          {/* Ultra-Slim Top Floating Bar */}
+          <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
+            {/* Top-Left: Minimal 1-line steps pill */}
+            <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-black/45 border border-white/15 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm">
+              <span data-testid="walk-steps-counter" className="font-semibold text-amber-300">
+                {walkStats.distanceM.toFixed(1)}m · {walkStats.steps} {isAr ? 'خطوة' : 'st'}
               </span>
+              {walkStats.nearestName && (
+                <span className="hidden sm:inline-flex items-center gap-1 text-neutral-200 border-l border-white/20 pl-2 max-w-[180px] truncate">
+                  <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+                  <span className="truncate">{walkStats.nearestName}</span>
+                </span>
+              )}
+            </div>
+
+            {/* Top-Right: 3 compact icon buttons (Tools Menu, 100% Fullscreen, Exit) */}
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="walk-btn-tools-menu"
+                onClick={() => setWalkMenuOpen((v) => !v)}
+                title={isAr ? 'إعدادات الجولة والمبنى والأصوات' : 'Walk Settings, Building & Teleports'}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-sm transition-colors ${
+                  walkMenuOpen
+                    ? 'bg-emerald-600/90 border-emerald-300 text-white'
+                    : 'bg-black/45 border-white/20 text-white hover:bg-black/70'
+                }`}
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                data-testid="walk-btn-fullscreen"
+                onClick={toggleNativeFullscreen}
+                title={isAr ? 'ملء الشاشة 100%' : '100% Fullscreen'}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/45 border border-white/20 text-white hover:bg-black/70 backdrop-blur-sm"
+              >
+                {nativeFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-walk-3d"
+                onClick={handleEnterOrExitWalk}
+                title={isAr ? 'خروج من التجول (ESC)' : 'Exit Walk (ESC)'}
+                className="flex h-9 items-center gap-1 rounded-full bg-red-600/90 hover:bg-red-700 px-3 text-xs font-bold text-white shadow-lg"
+              >
+                <X className="w-4 h-4" />
+                <span className="hidden sm:inline">{isAr ? 'خروج' : 'Exit'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Collapsible Options Drawer (ONLY opens when user taps top-right settings icon!) */}
+          {walkMenuOpen && (
+            <div
+              data-testid="walk-options-popover"
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="pointer-events-auto absolute top-14 right-3 z-30 w-64 max-w-[82vw] flex flex-col gap-2.5 rounded-xl bg-neutral-950/92 border border-white/15 p-3 text-[11px] text-neutral-100 shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-amber-300 flex items-center gap-1">
+                  <Building2 className="w-3.5 h-3.5" />
+                  {isAr ? 'خلفية ومبنى المصنع' : 'Factory Environment'}
+                </span>
+                <select
+                  data-testid="factory-env-select"
+                  value={factoryEnvironment}
+                  onChange={(e) => setFactoryEnvironment(e.target.value as FactoryEnvironmentTheme)}
+                  className="rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-[11px] text-white outline-none"
+                >
+                  <option value="industrial_hangar">{isAr ? 'هانجر صناعي' : 'Steel Hangar'}</option>
+                  <option value="modern_cleanroom">{isAr ? 'مبنى حديث' : 'Modern Building'}</option>
+                  <option value="open_daylight">{isAr ? 'سماء مفتوحة' : 'Open Daylight'}</option>
+                  <option value="night_shift">{isAr ? 'وردية ليلية' : 'Night Shift'}</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[10px] text-neutral-400 w-full">{isAr ? 'انتقال سريع:' : 'Teleport:'}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('start');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-emerald-700 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'بداية الخط' : 'Start'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('bottleneck');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-red-700 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'نقطة الخنق' : 'Bottleneck'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('supermarket');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-amber-700 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'السوبرماركت' : 'Supermarket'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTeleport('center');
+                    setWalkMenuOpen(false);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-sky-700 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'المنتصف' : 'Center'}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setFreeMouseLook((v) => !v)}
+                  className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold ${
+                    freeMouseLook ? 'bg-violet-600 text-white' : 'bg-neutral-800 text-neutral-300'
+                  }`}
+                >
+                  <MousePointer2 className="w-3 h-3" />
+                  <span>{isAr ? 'ماوس حر (PC)' : 'Free Look (PC)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioRef.current?.start();
+                    audioRef.current?.playAirScrewdriver(0.8);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-sky-700 px-2 py-1 text-[10px] text-sky-300"
+                >
+                  {isAr ? 'مفك هواء' : 'Air Gun'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioRef.current?.start();
+                    audioRef.current?.playForkliftHorn(0.8);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-amber-700 px-2 py-1 text-[10px] text-amber-300"
+                >
+                  {isAr ? 'كلارك' : 'Horn'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioRef.current?.start();
+                    audioRef.current?.playHydraulicPress(0.85);
+                  }}
+                  className="rounded bg-neutral-800 hover:bg-red-700 px-2 py-1 text-[10px] text-red-300"
+                >
+                  {isAr ? 'مكبس' : 'Press'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Minimal Center Crosshair (NO blocking banners!) */}
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+            <Crosshair
+              className={`w-5 h-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
+                walkTool === 'laser' ? 'text-red-500' : grabbedLabel ? 'text-amber-400' : 'text-white/75'
+              }`}
+            />
+            {walkTool === 'laser' && walkStats.laserLiveDistM !== null && (
+              <div className="mt-1 rounded-full bg-red-600/85 px-2 py-0.5 text-[10px] font-mono-tabular font-bold text-white">
+                {walkStats.laserLiveDistM.toFixed(2)}m
+              </div>
+            )}
+            {grabbedLabel && (
+              <div className="mt-1 rounded-full bg-amber-600/85 px-2 py-0.5 text-[10px] font-semibold text-white">
+                {grabbedLabel}
+              </div>
             )}
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="walk-btn-sw-start"
-              onClick={handleStopwatchToggle}
-              className={`flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-white ${
-                stopwatch.running ? 'bg-amber-600 hover:bg-amber-700' : 'bg-emerald-600 hover:bg-emerald-700'
-              }`}
-            >
-              {stopwatch.running ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-              <span>{stopwatch.running ? (isAr ? 'إيقاف' : 'Pause') : isAr ? 'ابدأ' : 'Start'}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="walk-btn-sw-lap"
-              onClick={handleStopwatchLap}
-              className="flex items-center gap-1 rounded bg-sky-600 hover:bg-sky-700 px-2 py-1 text-[11px] font-semibold text-white"
-            >
-              <Flag className="w-3 h-3" />
-              <span>{isAr ? 'دورة' : 'Lap'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStopwatch({ running: false, elapsedSec: 0, laps: [] })}
-              className="rounded bg-neutral-800 hover:bg-neutral-700 p-1 text-neutral-300"
-              title={isAr ? 'تصفير' : 'Reset'}
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          {(stopwatch.laps.length > 0 || stopwatch.elapsedSec > 0.5) && (
-            <button
-              type="button"
-              onClick={handleApplyStopwatchToStage}
-              className="flex items-center justify-center gap-1 rounded bg-emerald-700/90 hover:bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white"
-            >
-              <Check className="w-3 h-3" />
-              <span>{isAr ? 'اعتماد الزمن للمرحلة القريبة' : 'Apply Cycle Time to Nearest Stage'}</span>
-            </button>
-          )}
-        </div>
-      )}
 
-      {/* First-Person VR-Ready Game-Style Gemba Walkthrough HUD */}
-      {walkMode3D && (
-        <div
-          data-testid="walk-hud-3d"
-          className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-20 flex flex-wrap items-end justify-between gap-2 max-w-full"
-        >
-          {/* Left: Mobile Game-Style Virtual Analog Joystick */}
-          <div className="pointer-events-auto flex items-center gap-2">
+          {/* Compact Floating Laser Meter Readout (ONLY when Laser active) */}
+          {walkTool === 'laser' && (
+            <div
+              data-testid="walk-laser-panel"
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="pointer-events-auto absolute top-14 left-3 z-20 flex flex-col gap-1.5 rounded-xl bg-black/70 border border-red-500/60 px-2.5 py-2 text-[11px] text-white shadow-xl backdrop-blur-md max-w-[225px]"
+            >
+              <div className="flex items-center justify-between gap-2 font-semibold text-red-400">
+                <span>{isAr ? 'متر الليزر' : 'Laser'}</span>
+                <span className="font-mono-tabular text-white">
+                  {walkStats.laserLiveDistM !== null ? `${walkStats.laserLiveDistM.toFixed(2)}m` : '--'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWalkTool('hands')}
+                  className="text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="walk-btn-laser-mark"
+                  onClick={handleLaserMark}
+                  className="flex-1 rounded bg-red-600 hover:bg-red-700 px-2 py-1 text-[10px] font-bold text-white"
+                >
+                  {!laserMeasure.pointA || laserMeasure.pointB
+                    ? isAr ? 'نقطة A' : 'Mark A'
+                    : isAr ? 'نقطة B' : 'Mark B'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearLaser}
+                  className="rounded bg-white/15 hover:bg-white/25 px-2 py-1 text-[10px]"
+                >
+                  {isAr ? 'مسح' : 'Clear'}
+                </button>
+              </div>
+              {laserMeasure.distM !== null && (
+                <div data-testid="walk-laser-result" className="rounded bg-black/50 border border-emerald-400/40 px-2 py-1 font-mono-tabular">
+                  <div className="text-sm font-bold text-emerald-400">{laserMeasure.distM.toFixed(2)} m</div>
+                  <div className="text-[9px] text-neutral-300">
+                    ΔX:{laserMeasure.dx.toFixed(1)} · ΔZ:{laserMeasure.dz.toFixed(1)} · ΔY:{laserMeasure.dy.toFixed(1)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Compact Floating Stopwatch Panel (ONLY when Timer active) */}
+          {walkTool === 'stopwatch' && (
+            <div
+              data-testid="walk-stopwatch-panel"
+              dir={isAr ? 'rtl' : 'ltr'}
+              className="pointer-events-auto absolute top-14 left-3 z-20 flex flex-col gap-1.5 rounded-xl bg-black/70 border border-emerald-500/60 px-2.5 py-2 text-[11px] text-white shadow-xl backdrop-blur-md max-w-[235px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-emerald-400 truncate max-w-[165px]">
+                  {walkStats.nearestStageName || project.stages[0]?.name || (isAr ? 'المرحلة' : 'Stage')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setWalkTool('hands')}
+                  className="text-neutral-400 hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex items-baseline justify-between rounded bg-black/50 px-2 py-1 font-mono-tabular">
+                <span data-testid="walk-stopwatch-display" className="text-lg font-bold text-emerald-300">
+                  {stopwatch.elapsedSec.toFixed(1)}s
+                </span>
+                {avgLapSec !== null && (
+                  <span className="text-[10px] text-amber-300">
+                    {avgLapSec.toFixed(1)}s ({stopwatch.laps.length})
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="walk-btn-sw-start"
+                  onClick={handleStopwatchToggle}
+                  className={`flex-1 flex items-center justify-center gap-1 rounded px-2 py-1 text-[10px] font-bold text-white ${
+                    stopwatch.running ? 'bg-amber-600' : 'bg-emerald-600'
+                  }`}
+                >
+                  {stopwatch.running ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                  <span>{stopwatch.running ? (isAr ? 'إيقاف' : 'Pause') : isAr ? 'ابدأ' : 'Start'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="walk-btn-sw-lap"
+                  onClick={handleStopwatchLap}
+                  className="rounded bg-sky-600 px-2 py-1 text-[10px] font-bold text-white"
+                >
+                  <Flag className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStopwatch({ running: false, elapsedSec: 0, laps: [] })}
+                  className="rounded bg-white/15 p-1 text-white"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                </button>
+              </div>
+              {(stopwatch.laps.length > 0 || stopwatch.elapsedSec > 0.5) && (
+                <button
+                  type="button"
+                  onClick={handleApplyStopwatchToStage}
+                  className="flex items-center justify-center gap-1 rounded bg-emerald-600/90 hover:bg-emerald-500 px-2 py-1 text-[10px] font-bold text-white"
+                >
+                  <Check className="w-3 h-3" />
+                  <span>{isAr ? 'اعتماد للمرحلة' : 'Apply to Stage'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* BOTTOM-LEFT (ALWAYS PHYSICAL LEFT): Virtual Walk Joystick */}
+          <div className="pointer-events-auto absolute bottom-5 left-4 flex flex-col items-center gap-1">
             <div
               data-testid="walk-joystick"
               onPointerDown={handleJoystickDown}
               onPointerMove={handleJoystickMove}
               onPointerUp={handleJoystickUp}
               onPointerCancel={handleJoystickUp}
-              title={isAr ? 'عصا تحكم الحركة (اسحب في أي اتجاه للمشي والركض)' : 'Analog Walk Joystick (Drag 360°)'}
-              className="relative flex h-20 w-20 items-center justify-center rounded-full bg-neutral-950/75 border-2 border-emerald-500/60 shadow-xl backdrop-blur select-none touch-none cursor-grab active:cursor-grabbing"
+              className="relative flex h-28 w-28 sm:h-24 sm:w-24 items-center justify-center rounded-full bg-black/30 border-2 border-emerald-400/55 shadow-xl backdrop-blur-[2px] select-none touch-none cursor-grab active:cursor-grabbing"
             >
-              <div className="pointer-events-none absolute inset-2 rounded-full border border-dashed border-white/20" />
+              <span className="pointer-events-none absolute top-1.5 text-[10px] text-white/55">▲</span>
+              <span className="pointer-events-none absolute bottom-1.5 text-[10px] text-white/55">▼</span>
+              <span className="pointer-events-none absolute left-2 text-[10px] text-white/55">◄</span>
+              <span className="pointer-events-none absolute right-2 text-[10px] text-white/55">►</span>
               <div
                 style={{ transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` }}
-                className="pointer-events-none flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/90 shadow-lg border border-white/50 text-[9px] font-bold text-white"
+                className="pointer-events-none flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-emerald-500/85 shadow-lg border-2 border-white/70 text-[10px] font-bold text-white"
               >
-                MOVE
+                {isAr ? 'مشي' : 'WALK'}
               </div>
             </div>
           </div>
 
-          {/* Center: Responsive Telemetry + Engineer Tools Dock (Hands Grab, Laser, Stopwatch, Audio, Free Look, Teleports) */}
-          <div className="pointer-events-auto flex-1 min-w-[220px] max-w-md flex flex-col gap-1.5 rounded-xl bg-neutral-950/90 border border-emerald-500/40 px-3 py-2 text-[11px] text-neutral-100 shadow-xl backdrop-blur">
-            {/* Row 1: Position, Heading, Steps & Nearest Machine */}
-            <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[10px]">
-              <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
-                <Compass className="w-3 h-3" />
-                {walkStats.headingDeg}°
-              </span>
-              <span>
-                X:<strong>{walkStats.x.toFixed(1)}</strong> Z:<strong>{walkStats.z.toFixed(1)}</strong>
-              </span>
-              <span data-testid="walk-steps-counter" className="text-amber-300 font-semibold">
-                {walkStats.distanceM.toFixed(1)}m ({walkStats.steps} {isAr ? 'خطوة' : 'steps'})
-              </span>
-              {walkStats.nearestName && (
-                <span className="inline-flex items-center gap-1 text-neutral-300 truncate max-w-[160px]">
-                  <MapPin className="w-3 h-3 text-amber-400 shrink-0" />
-                  <strong className="truncate">{walkStats.nearestName}</strong> ({walkStats.nearestDistM}m)
-                </span>
-              )}
-            </div>
-
-            {/* Row 2: Engineer Action Tool Dock (Grab, Laser, Stopwatch, Audio, Free Mouse Look) */}
-            <div className="flex flex-wrap items-center gap-1">
+          {/* BOTTOM-RIGHT (ALWAYS PHYSICAL RIGHT): Compact Icon Tools + 360° View Rotation Pad */}
+          <div className="pointer-events-auto absolute bottom-5 right-4 flex flex-col items-end gap-2.5">
+            {/* Compact translucent icon-only game action buttons (NO blocking text!) */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 data-testid="walk-btn-grab"
                 onClick={handleGrabToggle}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                title={grabbedLabel ? (isAr ? 'وضع المكون [E]' : 'Drop [E]') : isAr ? 'إمساك مكون [E]' : 'Grab [E]'}
+                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
                   grabbedLabel
-                    ? 'bg-amber-600 text-white'
-                    : 'bg-neutral-800 hover:bg-amber-700 text-neutral-100'
+                    ? 'bg-amber-500/90 border-amber-200 text-white scale-105'
+                    : 'bg-black/45 border-white/25 text-white hover:bg-amber-600/80'
                 }`}
               >
-                <Hand className="w-3 h-3" />
-                <span>{grabbedLabel ? (isAr ? 'وضع [E]' : 'Drop [E]') : isAr ? 'إمساك [E]' : 'Grab [E]'}</span>
+                <Hand className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
                 data-testid="walk-btn-laser"
                 onClick={() => setWalkTool((p) => (p === 'laser' ? 'hands' : 'laser'))}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                title={isAr ? 'متر ليزر 3D [L]' : 'Laser Meter [L]'}
+                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
                   walkTool === 'laser'
-                    ? 'bg-red-600 text-white'
-                    : 'bg-neutral-800 hover:bg-red-700 text-neutral-100'
+                    ? 'bg-red-600/90 border-red-200 text-white scale-105'
+                    : 'bg-black/45 border-white/25 text-white hover:bg-red-600/80'
                 }`}
               >
-                <Crosshair className="w-3 h-3" />
-                <span>{isAr ? 'متر ليزر [L]' : 'Laser [L]'}</span>
+                <Crosshair className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
                 data-testid="walk-btn-stopwatch"
                 onClick={() => setWalkTool((p) => (p === 'stopwatch' ? 'hands' : 'stopwatch'))}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                title={isAr ? 'قياس الزمن [T]' : 'Stopwatch [T]'}
+                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
                   walkTool === 'stopwatch'
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-neutral-800 hover:bg-emerald-700 text-neutral-100'
+                    ? 'bg-emerald-600/90 border-emerald-200 text-white scale-105'
+                    : 'bg-black/45 border-white/25 text-white hover:bg-emerald-600/80'
                 }`}
               >
-                <Timer className="w-3 h-3" />
-                <span>{isAr ? 'زمن [T]' : 'Timer [T]'}</span>
+                <Timer className="w-4 h-4" />
               </button>
 
               <button
                 type="button"
                 data-testid="walk-btn-audio"
                 onClick={toggleWalkAudio}
-                title={isAr ? 'تفعيل/كتم أصوات المصنع الواقعية' : 'Toggle realistic factory audio'}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
+                title={isAr ? 'أصوات المصنع' : 'Factory Sound'}
+                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
                   walkAudioEnabled
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-neutral-800 text-neutral-400'
+                    ? 'bg-sky-600/85 border-sky-200 text-white'
+                    : 'bg-black/45 border-white/25 text-neutral-400'
                 }`}
               >
-                {walkAudioEnabled ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
-                <span>{isAr ? 'الصوت' : 'SFX'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setFreeMouseLook((v) => !v)}
-                title={isAr ? 'تحريك النظر بحركة الماوس بدون ضغط' : 'Free mouse look without clicking'}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold transition-colors ${
-                  freeMouseLook
-                    ? 'bg-violet-600 text-white'
-                    : 'bg-neutral-800 text-neutral-400'
-                }`}
-              >
-                <MousePointer2 className="w-3 h-3" />
-                <span>{isAr ? 'ماوس حر' : 'Free Look'}</span>
+                {walkAudioEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
               </button>
             </div>
 
-            {/* Row 3: Quick Teleports + Live Factory Sound Test Triggers */}
-            <div className="flex flex-wrap items-center gap-1 text-[10px]">
-              <button
-                type="button"
-                onClick={() => handleTeleport('start')}
-                className="rounded bg-neutral-800 hover:bg-emerald-700 px-1.5 py-0.5 text-neutral-200"
-              >
-                {isAr ? 'بداية الخط' : 'Start'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTeleport('bottleneck')}
-                className="rounded bg-neutral-800 hover:bg-red-700 px-1.5 py-0.5 text-neutral-200"
-              >
-                {isAr ? 'الخنق' : 'Bottleneck'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleTeleport('supermarket')}
-                className="rounded bg-neutral-800 hover:bg-amber-700 px-1.5 py-0.5 text-neutral-200"
-              >
-                {isAr ? 'سوبرماركت' : 'Supermarket'}
-              </button>
-              {walkAudioEnabled && (
-                <>
-                  <span className="text-neutral-600">|</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioRef.current?.start();
-                      audioRef.current?.playAirScrewdriver(0.8);
-                    }}
-                    className="rounded bg-neutral-800/90 hover:bg-sky-700 px-1.5 py-0.5 text-sky-300"
-                    title={isAr ? 'صوت مفك هواء' : 'Air Screwdriver SFX'}
-                  >
-                    {isAr ? 'مفك هواء' : 'Air Gun'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioRef.current?.start();
-                      audioRef.current?.playForkliftHorn(0.8);
-                    }}
-                    className="rounded bg-neutral-800/90 hover:bg-amber-700 px-1.5 py-0.5 text-amber-300"
-                    title={isAr ? 'كلاكس كلارك ديزل' : 'Forklift Horn SFX'}
-                  >
-                    {isAr ? 'كلارك' : 'Horn'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioRef.current?.start();
-                      audioRef.current?.playHydraulicPress(0.85);
-                    }}
-                    className="rounded bg-neutral-800/90 hover:bg-red-700 px-1.5 py-0.5 text-red-300"
-                    title={isAr ? 'صوت مكبس' : 'Press Stamp SFX'}
-                  >
-                    {isAr ? 'مكبس' : 'Press'}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Right: Compact D-Pad for quick steps & turning */}
-          <div className="pointer-events-auto flex flex-col items-center gap-1 rounded-xl bg-neutral-950/88 border border-neutral-700/80 p-1.5 shadow-xl backdrop-blur">
-            <button
-              type="button"
-              data-testid="walk-btn-forward"
-              onClick={() => nudgeWalkStep(1, 0, 0)}
-              onPointerDown={() => setVirtualKey('forward', true)}
-              onPointerUp={() => setVirtualKey('forward', false)}
-              onPointerLeave={() => setVirtualKey('forward', false)}
-              title={isAr ? 'تقدم للأمام (W)' : 'Walk Forward (W)'}
-              className="flex h-7 w-7 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+            {/* Dedicated 360° Look / Camera Rotation Thumb Pad on the RIGHT */}
+            <div
+              data-testid="walk-look-pad"
+              onPointerDown={handleLookPadDown}
+              onPointerMove={handleLookPadMove}
+              onPointerUp={handleLookPadUp}
+              onPointerCancel={handleLookPadUp}
+              className="relative flex h-28 w-28 sm:h-24 sm:w-24 items-center justify-center rounded-full bg-black/30 border-2 border-sky-400/55 shadow-xl backdrop-blur-[2px] select-none touch-none cursor-grab active:cursor-grabbing"
             >
-              <ArrowUp className="w-3.5 h-3.5" />
-            </button>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                data-testid="walk-btn-left"
-                onClick={() => nudgeWalkStep(0, 0, 1)}
-                onPointerDown={() => setVirtualKey('turnLeft', true)}
-                onPointerUp={() => setVirtualKey('turnLeft', false)}
-                onPointerLeave={() => setVirtualKey('turnLeft', false)}
-                title={isAr ? 'التفات يسار (Q / ←)' : 'Turn Left (Q / ←)'}
-                className="flex h-7 w-7 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
+              <span className="pointer-events-none absolute top-1.5 text-[10px] text-white/55">▲</span>
+              <span className="pointer-events-none absolute bottom-1.5 text-[10px] text-white/55">▼</span>
+              <span className="pointer-events-none absolute left-2 text-[10px] text-white/55">↺</span>
+              <span className="pointer-events-none absolute right-2 text-[10px] text-white/55">↻</span>
+              <div
+                style={{ transform: `translate(${lookKnob.x}px, ${lookKnob.y}px)` }}
+                className="pointer-events-none flex h-11 w-11 sm:h-9 sm:w-9 flex-col items-center justify-center rounded-full bg-sky-500/85 shadow-lg border-2 border-white/70 text-[9px] font-bold text-white leading-tight"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="walk-btn-back"
-                onClick={() => nudgeWalkStep(-1, 0, 0)}
-                onPointerDown={() => setVirtualKey('backward', true)}
-                onPointerUp={() => setVirtualKey('backward', false)}
-                onPointerLeave={() => setVirtualKey('backward', false)}
-                title={isAr ? 'رجوع للخلف (S)' : 'Walk Backward (S)'}
-                className="flex h-7 w-7 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                data-testid="walk-btn-right"
-                onClick={() => nudgeWalkStep(0, 0, -1)}
-                onPointerDown={() => setVirtualKey('turnRight', true)}
-                onPointerUp={() => setVirtualKey('turnRight', false)}
-                onPointerLeave={() => setVirtualKey('turnRight', false)}
-                title={isAr ? 'التفات يمين (→)' : 'Turn Right (→)'}
-                className="flex h-7 w-7 items-center justify-center rounded bg-neutral-800 hover:bg-emerald-600 active:bg-emerald-500 text-white"
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+                <Eye className="w-3.5 h-3.5" />
+                <span>{isAr ? 'رؤية' : 'LOOK'}</span>
+              </div>
             </div>
           </div>
         </div>
