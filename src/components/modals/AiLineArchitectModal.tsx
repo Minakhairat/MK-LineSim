@@ -384,10 +384,29 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         });
       }
 
-      await useAppStore.getState().importProjectJson(JSON.stringify(summary.project));
+      let importedOk = await useAppStore.getState().importProjectJson(JSON.stringify(summary.project));
+      if (!importedOk && summary.project.factory.blueprintUnderlay) {
+        // Retry once without the raster blueprint underlay if browser storage quota was tight
+        const lightProject = {
+          ...summary.project,
+          factory: { ...summary.project.factory, blueprintUnderlay: undefined },
+        };
+        importedOk = await useAppStore.getState().importProjectJson(JSON.stringify(lightProject));
+      }
+      if (!importedOk) {
+        throw new Error(
+          isAr
+            ? 'تعذّر حفظ المصنع المستورد في قاعدة بيانات المتصفح (قد تكون المساحة ممتلئة). احذف مشاريع قديمة وجرّب مرة أخرى.'
+            : 'Failed to save imported factory to browser storage (quota may be full). Remove old projects and retry.'
+        );
+      }
       setActiveModule('layout');
       setViewportMode('split');
-      await useAppStore.getState().runFullShiftSimulation();
+      try {
+        await useAppStore.getState().runFullShiftSimulation();
+      } catch {
+        // Non-fatal on pure architectural floorplans without active production routing
+      }
 
       const freshProj = useAppStore.getState().project;
       const errCnt = validateProject(freshProj).filter((i) => i.severity === 'error').length;
@@ -634,8 +653,23 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
         let builtSummary: ConsultantChatMessage['builtProjectSummary'] | undefined;
         if (execRes.builtProject) {
-          const { project: builtProj, blueprint: builtBp, validationErrors } = execRes.builtProject;
-          const hl = summarizeHighlights(builtBp, builtProj);
+          const {
+            project: builtProj,
+            blueprint: builtBp,
+            highlightsAr,
+            highlightsEn,
+            validationErrors,
+          } = execRes.builtProject;
+          const hl = builtBp
+            ? summarizeHighlights(builtBp, builtProj)
+            : {
+                ar: highlightsAr || [
+                  `صالة المصنع: ${builtProj.factory.lengthM}م × ${builtProj.factory.widthM}م · ${builtProj.layoutObjects.length} عنصر · ${builtProj.factory.zones.length} منطقة`,
+                ],
+                en: highlightsEn || [
+                  `Factory hall: ${builtProj.factory.lengthM}m × ${builtProj.factory.widthM}m · ${builtProj.layoutObjects.length} objects · ${builtProj.factory.zones.length} zones`,
+                ],
+              };
           builtSummary = {
             projectName: builtProj.name,
             stageCount: builtProj.stages.length,
