@@ -292,6 +292,20 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
       columns: Array.isArray(factory.columns) ? factory.columns : [],
       openings: Array.isArray(factory.openings) ? factory.openings : [],
       zones: Array.isArray(factory.zones) ? factory.zones : [],
+      ...(factory.blueprintUnderlay &&
+      typeof factory.blueprintUnderlay === 'object' &&
+      typeof (factory.blueprintUnderlay as Record<string, unknown>).dataUrl === 'string' &&
+      String((factory.blueprintUnderlay as Record<string, unknown>).dataUrl).startsWith('data:image/')
+        ? {
+            blueprintUnderlay: {
+              dataUrl: String((factory.blueprintUnderlay as Record<string, unknown>).dataUrl),
+              opacity: Number.isFinite(Number((factory.blueprintUnderlay as Record<string, unknown>).opacity))
+                ? Math.max(0.05, Math.min(1, Number((factory.blueprintUnderlay as Record<string, unknown>).opacity)))
+                : 0.34,
+              visible: (factory.blueprintUnderlay as Record<string, unknown>).visible !== false,
+            },
+          }
+        : {}),
     },
     productionLines: Array.isArray(obj.productionLines) ? obj.productionLines : [],
     layoutObjects: Array.isArray(obj.layoutObjects)

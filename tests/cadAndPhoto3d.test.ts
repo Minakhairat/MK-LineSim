@@ -10,6 +10,7 @@ import {
   inspectDwgBinaryToProject,
   mergeNearbyCadTexts,
   parseDxfToProject,
+  parsePossiblyTruncatedLayoutJson,
   parseSvgToProject,
 } from '../src/engineering/cadLayoutImporter';
 import {
@@ -25,6 +26,12 @@ import {
   createLayoutObjectFromPhotoSpec,
   generateCustomMachineFromPhoto,
 } from '../src/engineering/photoTo3dMachine';
+import {
+  parsePossiblyTruncatedConsultantJson,
+  tryParseLargeMultiDeptPromptOffline,
+} from '../src/engineering/aiLineArchitect';
+import { executeAiCommands } from '../src/engineering/aiAgentController';
+import { migrateProjectSchema } from '../src/storage/indexedDb';
 import { validateProject } from '../src/simulation/validator';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
 import { createMegaFactoryReferenceProject } from '../src/data/megaFactoryReferenceProject';
@@ -631,6 +638,133 @@ test('CAD semantic importer classifies Epoxy line as 3D painting_equipment (Epox
     'Epoxy line must classify as painting_equipment so 3D Epoxy Curing Oven renders'
   );
 });
+
+test('migrateProjectSchema preserves factory.blueprintUnderlay across JSON import and IndexedDB reload', () => {
+  const mega = createMegaFactoryReferenceProject();
+  mega.factory.blueprintUnderlay = {
+    dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+    opacity: 0.4,
+    visible: true,
+  };
+  const migrated = migrateProjectSchema(JSON.parse(JSON.stringify(mega)));
+  assert.ok(migrated.factory.blueprintUnderlay, 'blueprintUnderlay must survive migrateProjectSchema');
+  assert.equal(migrated.factory.blueprintUnderlay?.dataUrl, 'data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+  assert.equal(migrated.factory.blueprintUnderlay?.opacity, 0.4);
+  assert.equal(migrated.factory.blueprintUnderlay?.visible, true);
+});
+
+test('Truncated Gemini Vision & Consultant JSON salvage recovers all completed items on massive factories instead of failing JSON.parse', () => {
+  const truncatedVision = `{
+    "factoryName": "Mega Plant 250m",
+    "lengthM": 250,
+    "widthM": 150,
+    "items": [
+      {"label":"Raw Warehouse","layer":"zone_raw","cx":25,"cy":75,"w":34,"h":50},
+      {"label":"Mc 1400T","layer":"injection","cx":70,"cy":40,"w":3.4,"h":9.5},
+      {"label":"Air cooler line 1","layer":"conveyor","cx":150,"cy":60,"w":36,"h":2.4},
+      {"label":"Truncated Machi`;
+  const recVision = parsePossiblyTruncatedLayoutJson(truncatedVision);
+  assert.ok(recVision, 'Should salvage truncated Vision JSON');
+  assert.equal(recVision?.factoryName, 'Mega Plant 250m');
+  assert.equal(recVision?.lengthM, 250);
+  assert.equal(recVision?.items?.length, 3, 'Must recover all 3 completed items');
+
+  const truncatedConsultant = `{
+    "reply": "تم بناء مخطط المصنع الكبير بالكامل",
+    "actions": [
+      {
+        "type": "build_master_plan",
+        "factoryName": "Plant 200m",
+        "lengthM": 200,
+        "widthM": 120,
+        "items": [
+          {"label":"Press 1","layer":"press","cx":40,"cy":50,"w":2.8,"h":2.0},
+          {"label":"Epoxy Oven","layer":"paint","cx":100,"cy":50,"w":24,"h":3.4},
+          {"label":"Cut Off`;
+  const recCons = parsePossiblyTruncatedConsultantJson(truncatedConsultant);
+  assert.ok(recCons, 'Should salvage truncated build_master_plan Consultant JSON');
+  assert.equal(recCons?.reply, 'تم بناء مخطط المصنع الكبير بالكامل');
+  assert.ok(Array.isArray(recCons?.actions) && recCons!.actions!.length >= 1);
+  const mpAction = recCons!.actions![0] as { type: string; items: unknown[] };
+  assert.equal(mpAction.type, 'build_master_plan');
+  assert.equal(mpAction.items.length, 2);
+});
+
+test('Large multi-department CAD factory clamps long edge conveyors & warehouses by rotated half-extents (0 perimeter errors)', () => {
+  const boxes = [
+    // 36m conveyor near left wall & 34m warehouse near right wall + 30 machines (>24 triggers isLargeMultiDept)
+    { cx: 4, cy: 10, w: 36, h: 2.4, rotationDeg: 0, layer: 'conveyor', label: 'Assembly Line 1', source: 'vision_ai' as const },
+    { cx: 198, cy: 118, w: 34, h: 24, rotationDeg: 0, layer: 'zone_fg', label: 'Finished Goods WH', source: 'vision_ai' as const },
+    ...Array.from({ length: 28 }, (_, i) => ({
+      cx: 20 + (i % 7) * 22,
+      cy: 30 + Math.floor(i / 7) * 20,
+      w: 3.0,
+      h: 7.5,
+      rotationDeg: 90,
+      layer: 'injection',
+      label: `Mc ${400 + (i % 4) * 200}T #${i + 1}`,
+      source: 'vision_ai' as const,
+    })),
+  ];
+  const summary = buildProjectFromCadGeometry({
+    name: 'HugeEdgeClampTest',
+    rawBoxes: boxes,
+    rawTexts: [],
+    unitScaleToMeters: 1,
+    detectedUnit: 'm',
+    format: 'blueprint_image',
+    invertY: false,
+    explicitHallDims: { lengthM: 200, widthM: 120 },
+  });
+  const errors = validateProject(summary.project).filter((i) => i.severity === 'error');
+  assert.equal(
+    errors.length,
+    0,
+    `Mega multi-department factory must have 0 perimeter/validation errors, got: ${errors.map((e) => e.message).join('; ')}`
+  );
+  assert.equal(summary.machineCount, 28);
+});
+
+test('AI Mega-Factory offline parser + build_master_plan executor builds an entire 180x110m Arabic multi-department plant with 0 errors', async () => {
+  const prompt =
+    'عاوز ابني مخطط مصنع كبير 180×110 متر فيه عنبر حقن 8 ماكينات، 4 مكابس، 6 ماكينات لحام، خط دهان إيبوكسي، 3 خطوط تجميع، مخزن خامات، مخزن منتج تام، ومبنى إداري';
+  const parsed = tryParseLargeMultiDeptPromptOffline(prompt, true);
+  assert.ok(parsed, 'Offline mega-factory parser must recognize large multi-department Arabic prompt');
+  assert.equal(parsed!.actions[0].type, 'build_master_plan');
+
+  let activeProj = createMegaFactoryReferenceProject();
+  const res = await executeAiCommands(parsed!.actions, {
+    getProject: () => activeProj,
+    getLanguage: () => 'ar',
+    setActiveModule: () => {},
+    setViewportMode: () => {},
+    setDecisionLabTab: () => {},
+    setLatestMonteCarloReport: () => {},
+    setLatestTocReport: () => {},
+    setGuidedModeOpen: () => {},
+    setLanguage: () => {},
+    commitProjectEdit: (updater) => updater(activeProj),
+    importProjectJson: async (raw) => {
+      activeProj = migrateProjectSchema(JSON.parse(raw));
+      return true;
+    },
+    runFullShiftSimulation: async () => {
+      const sim = new DiscreteEventSimulationEngine(activeProj).runToCompletion();
+      activeProj.lastSimulationResult = sim;
+      return sim;
+    },
+    addScenario: () => {},
+  });
+
+  assert.ok(res.builtProject, 'executeAiCommands must populate builtProject for build_master_plan');
+  assert.equal(res.builtProject?.validationErrors, 0, 'Mega-factory master plan must have 0 validation errors');
+  assert.equal(activeProj.factory.lengthM, 180);
+  assert.equal(activeProj.factory.widthM, 110);
+  assert.ok(activeProj.layoutObjects.length >= 20, `Expected >=20 objects, got ${activeProj.layoutObjects.length}`);
+  assert.ok(activeProj.factory.zones.length >= 3, `Expected >=3 zones, got ${activeProj.factory.zones.length}`);
+  assert.ok((res.latestSimResult?.kpis.goodUnits ?? 0) > 100, 'Mega-factory DES simulation should succeed cleanly');
+});
+
 
 
 

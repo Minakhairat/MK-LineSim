@@ -301,10 +301,16 @@ export function buildSemanticBoxesFromCadTexts(
       continue;
     }
 
-    // 2. Production / Assembly Conveyor Lines (Microwave line 1/2, Air cooler line 1/2/3, SDA line 1, Epoxy line, Extrusion line)
-    if (/\b(?:microwave|air\s*cooler|sda|epoxy|extrusion|assembly|packing|production)\s+line\b/i.test(low)) {
-      const isLongAssembly = /microwave|air\s*cooler|sda/i.test(low);
-      const lenM = isLongAssembly ? 32 : /epoxy/i.test(low) ? 18 : 12;
+    // 2. Production / Assembly Conveyor Lines (Arabic & English multi-department lines)
+    if (
+      /\b(?:microwave|air\s*cooler|sda|epoxy|extrusion|assembly|packing|packaging|production|welding|paint(?:ing)?|filling|bottling|sorting|main)\s+line\b|خط\s*(?:إنتاج|انتاج|تجميع|لحام|دهان|تعبئة|تغليف|فرز|إيبوكسي|ايبوكسي)/i.test(
+        low
+      )
+    ) {
+      const isLongAssembly = /microwave|air\s*cooler|sda|assembly|production|filling|bottling|تجميع|إنتاج|انتاج|تعبئة/i.test(
+        low
+      );
+      const lenM = isLongAssembly ? 32 : /epoxy|paint|دهان|إيبوكسي|ايبوكسي/i.test(low) ? 18 : 14;
       const widM = isLongAssembly ? 2.4 : 2.0;
       boxes.push({
         cx: t.x,
@@ -312,21 +318,24 @@ export function buildSemanticBoxesFromCadTexts(
         w: lenM / scale,
         h: widM / scale,
         rotationDeg: 0,
-        layer: 'CONVEYOR_LINE',
+        layer: /epoxy|paint|دهان|إيبوكسي|ايبوكسي/i.test(low) ? 'EPOXY_LINE' : 'CONVEYOR_LINE',
         label,
         source: 'semantic_text',
       });
       continue;
     }
 
-    // 3. Large Warehouses / Mezzanines / CKD / Supermarkets / Offices / Workshops / Utility Rooms
+    // 3. Large Warehouses / Mezzanines / CKD / Supermarkets / Offices / Workshops / Utility Rooms / Departments
     if (
-      /\b(?:warehouse|super\s*market|supermarket|ckd|mezzanine|workshop|rest\s*room|data\s*entry|office|admin|clarks?\s*room|cooling\s*towers?|mixing\s*area|production\s*s\.?v|sda\s+finished)\b|مخزن|ميزانين|سوبرماركت|مكاتب|مكتب|صالة|إدارة|تعبئة/i.test(
+      /\b(?:warehouse|super\s*market|supermarket|ckd|mezzanine|workshop|rest\s*room|data\s*entry|office|admin|clarks?\s*room|cooling\s*towers?|mixing\s*area|production\s*s\.?v|sda\s+finished|storage|receiving|dispatch|shipping|loading\s*bay|qc\s*area|lab(?:oratory)?)\b|مخزن|مستودع|ميزانين|سوبرماركت|مكاتب|مكتب|صالة|عنبر|إدارة|ادارة|شحن|استلام|تعبئة|ورشة/i.test(
         low
       )
     ) {
-      const isMegaBay = /warehouse|ckd|ميزانين/i.test(low) && !/plastic/i.test(low);
-      const isMediumZone = /super\s*market|supermarket|مكاتب|workshop|mixing\s*area|plastic\s*warehouse|sda\s*finished|cooling\s*towers/i.test(low);
+      const isMegaBay = /warehouse|ckd|ميزانين|مستودع|عنبر/i.test(low) && !/plastic/i.test(low);
+      const isMediumZone =
+        /super\s*market|supermarket|مكاتب|workshop|mixing\s*area|plastic\s*warehouse|sda\s*finished|cooling\s*towers|storage|dispatch|receiving|مخزن|صالة|ورشة/i.test(
+          low
+        );
       const lenM = isMegaBay ? 34 : isMediumZone ? 16 : 9;
       const widM = isMegaBay ? 24 : isMediumZone ? 10 : 7;
       boxes.push({
@@ -848,11 +857,11 @@ export function buildProjectFromCadGeometry(params: {
   }
 
   const hallLengthM = params.explicitHallDims
-    ? Math.max(12, Math.min(450, Math.ceil(params.explicitHallDims.lengthM)))
-    : Math.max(16, Math.min(450, Math.ceil(rawSpanXM + marginM * 2)));
+    ? Math.max(12, Math.min(600, Math.ceil(params.explicitHallDims.lengthM)))
+    : Math.max(16, Math.min(600, Math.ceil(rawSpanXM + marginM * 2)));
   const hallWidthM = params.explicitHallDims
-    ? Math.max(10, Math.min(260, Math.ceil(params.explicitHallDims.widthM)))
-    : Math.max(12, Math.min(260, Math.ceil(rawSpanYM + marginM * 2)));
+    ? Math.max(10, Math.min(400, Math.ceil(params.explicitHallDims.widthM)))
+    : Math.max(12, Math.min(400, Math.ceil(rawSpanYM + marginM * 2)));
 
   // Uniform fit-scale so oversized CAD drawings scale proportionally instead of clamping onto walls
   const useDirectHallCoords =
@@ -926,28 +935,34 @@ export function buildProjectFromCadGeometry(params: {
   let convIdx = 1;
   let rackIdx = 1;
 
-  for (const item of boxesWithLabels.slice(0, 180)) {
+  for (const item of boxesWithLabels.slice(0, 400)) {
     const cls = classifyCadItem(item.label || '', item.layer, item.bwM, item.bhM);
     if (cls.isColumn) {
+      const colW = Math.max(0.3, Math.min(1.0, Number(item.bwM.toFixed(2))));
+      const colD = Math.max(0.3, Math.min(1.0, Number(item.bhM.toFixed(2))));
       columns.push({
         id: uid('col'),
         label: item.label || `C${columns.length + 1}`,
-        x: Number(item.bxM.toFixed(2)),
-        z: Number(item.bzM.toFixed(2)),
-        width: Math.max(0.3, Math.min(1.0, Number(item.bwM.toFixed(2)))),
-        depth: Math.max(0.3, Math.min(1.0, Number(item.bhM.toFixed(2)))),
+        x: Number(Math.max(colW / 2 + 0.2, Math.min(hallLengthM - colW / 2 - 0.2, item.bxM)).toFixed(2)),
+        z: Number(Math.max(colD / 2 + 0.2, Math.min(hallWidthM - colD / 2 - 0.2, item.bzM)).toFixed(2)),
+        width: colW,
+        depth: colD,
       });
       continue;
     }
     if (cls.isZone) {
+      const zLen = Math.max(2, Math.min(hallLengthM - 1.2, Number(item.bwM.toFixed(2))));
+      const zWid = Math.max(2, Math.min(hallWidthM - 1.2, Number(item.bhM.toFixed(2))));
+      const zx = Math.max(zLen / 2 + 0.3, Math.min(hallLengthM - zLen / 2 - 0.3, item.bxM));
+      const zz = Math.max(zWid / 2 + 0.3, Math.min(hallWidthM - zWid / 2 - 0.3, item.bzM));
       zones.push({
         id: uid('zone'),
         name: item.label || `CAD Zone ${zones.length + 1}`,
         type: cls.zoneType || 'safety',
-        position: { x: Number(item.bxM.toFixed(2)), y: 0, z: Number(item.bzM.toFixed(2)) },
+        position: { x: Number(zx.toFixed(2)), y: 0, z: Number(zz.toFixed(2)) },
         dimensions: {
-          length: Math.max(2, Number(item.bwM.toFixed(2))),
-          width: Math.max(2, Number(item.bhM.toFixed(2))),
+          length: zLen,
+          width: zWid,
         },
         rotationDeg: 0,
         color:
@@ -969,9 +984,22 @@ export function buildProjectFromCadGeometry(params: {
     }
 
     const isVert = item.bhM > item.bwM * 1.15;
-    const lenM = Math.max(0.6, Math.min(48, Number((isVert ? item.bhM : item.bwM).toFixed(2))));
-    const widM = Math.max(0.5, Math.min(18, Number((isVert ? item.bwM : item.bhM).toFixed(2))));
+    const rawLen = Math.max(0.6, Math.min(64, Number((isVert ? item.bhM : item.bwM).toFixed(2))));
+    const rawWid = Math.max(0.5, Math.min(24, Number((isVert ? item.bwM : item.bhM).toFixed(2))));
     const rotDeg = item.rotationDeg || (isVert ? 90 : 0);
+    const rad = (rotDeg * Math.PI) / 180;
+    const absCos = Math.abs(Math.cos(rad));
+    const absSin = Math.abs(Math.sin(rad));
+
+    // Clamp dimensions if a single object somehow exceeds the hall size, then clamp center by rotated half-extents
+    const maxAllowedLen = Math.max(1.2, hallLengthM - 1.0);
+    const maxAllowedWid = Math.max(1.0, hallWidthM - 1.0);
+    const lenM = Number(Math.min(rawLen, absCos >= absSin ? maxAllowedLen : maxAllowedWid).toFixed(2));
+    const widM = Number(Math.min(rawWid, absCos >= absSin ? maxAllowedWid : maxAllowedLen).toFixed(2));
+    const halfX = (lenM * absCos + widM * absSin) / 2;
+    const halfZ = (lenM * absSin + widM * absCos) / 2;
+    const safeX = Number(Math.max(halfX + 0.25, Math.min(hallLengthM - halfX - 0.25, item.bxM)).toFixed(2));
+    const safeZ = Number(Math.max(halfZ + 0.25, Math.min(hallWidthM - halfZ - 0.25, item.bzM)).toFixed(2));
 
     const objName =
       item.label ||
@@ -989,7 +1017,7 @@ export function buildProjectFromCadGeometry(params: {
       templateId: `cad_${cls.category}`,
       connectedToIds: [],
       geometry: {
-        position: { x: Number(item.bxM.toFixed(2)), y: 0, z: Number(item.bzM.toFixed(2)) },
+        position: { x: safeX, y: 0, z: safeZ },
         dimensions: { length: lenM, width: widM, height: cls.heightM },
         rotationDeg: rotDeg,
         clearanceM: cls.kind === 'conveyor' ? 0.1 : 0.45,
@@ -1002,7 +1030,7 @@ export function buildProjectFromCadGeometry(params: {
         capacity: cls.kind === 'conveyor' ? Math.max(2, Math.round(lenM / 0.9)) : 1,
         availability: 0.97,
         requiredOperators: cls.kind === 'machine' || cls.kind === 'workstation' ? 1 : 0,
-        speedMps: cls.kind === 'conveyor' ? 0.22 : undefined,
+        speedMps: cls.kind === 'conveyor' ? (lenM > 10 ? 0.55 : 0.25) : undefined,
         productSpacingM: cls.kind === 'conveyor' ? 0.75 : undefined,
         direction: cls.kind === 'conveyor' ? 1 : undefined,
         mtbfSec: 18000,
@@ -1024,7 +1052,7 @@ export function buildProjectFromCadGeometry(params: {
     };
     layoutObjects.push(obj);
     if (cls.kind === 'machine' || cls.kind === 'workstation') {
-      machineItems.push({ obj, cx: item.bxM, cz: item.bzM });
+      machineItems.push({ obj, cx: safeX, cz: safeZ });
     }
   }
 
@@ -1094,9 +1122,10 @@ export function buildProjectFromCadGeometry(params: {
   const workers: WorkerDefinition[] = [];
   const defaultShiftId = base.simulationConfig.shifts[0]?.id || 'shift_1';
 
-  // For mega multi-department plants (>24 machines), keep ALL machines on the 2D/3D floor
-  // while wiring a clean primary simulation subset (<=24 stages) to avoid cross-factory spaghetti arrows.
-  const isLargeMultiDept = machineItems.length > 24;
+  // For mega multi-department plants (>24 machines or >=90m hall), keep ALL machines on the 2D/3D floor
+  // while wiring a clean primary simulation subset (<=20 stages) to avoid cross-factory spaghetti arrows.
+  const isLargeMultiDept =
+    machineItems.length > 24 || (Math.max(hallLengthM, hallWidthM) >= 90 && machineItems.length >= 10);
   const stageCandidates = isLargeMultiDept ? machineItems.slice(0, 20) : machineItems;
 
   stageCandidates.forEach((m, idx) => {
@@ -1150,7 +1179,7 @@ export function buildProjectFromCadGeometry(params: {
     });
   });
 
-  // Wire consecutive stage machines (only connect across nearby conveyors/neighbors to keep large layouts clean)
+  // Wire consecutive stage machines (only splice short inter-machine conveyors, never hijack 30m+ parallel assembly lines!)
   const conveyors = layoutObjects.filter((o) => o.kind === 'conveyor');
   for (let i = 0; i < stageCandidates.length - 1; i++) {
     const a = stageCandidates[i];
@@ -1162,7 +1191,9 @@ export function buildProjectFromCadGeometry(params: {
     const nearbyConv = conveyors.find(
       (c) =>
         c.connectedToIds.length === 0 &&
-        Math.hypot(c.geometry.position.x - midX, c.geometry.position.z - midZ) <= Math.max(2.5, span * 0.45)
+        c.geometry.dimensions.length <= Math.max(8, span * 1.15) &&
+        Math.hypot(c.geometry.position.x - midX, c.geometry.position.z - midZ) <=
+          Math.min(8, Math.max(2.5, span * 0.4))
     );
     if (nearbyConv) {
       a.obj.connectedToIds.push(nearbyConv.id);
@@ -1553,8 +1584,94 @@ export interface GeminiVisionLayoutPayload {
 }
 
 /**
- * Shared high-accuracy Gemini Vision / Multimodal PDF & Blueprint extractor with automatic model failover.
- * Supports image/png, image/jpeg, image/webp, AND native application/pdf inlineData.
+ * Parses Gemini Vision layout JSON — and if a massive multi-department factory response was truncated
+ * mid-array due to output token limits, salvages every completed item object cleanly instead of throwing!
+ */
+export function parsePossiblyTruncatedLayoutJson(rawText: string): GeminiVisionLayoutPayload | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const firstBrace = cleaned.indexOf('{');
+  if (firstBrace < 0) return null;
+
+  // Fast path: valid complete JSON
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as GeminiVisionLayoutPayload;
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      // Fall through to truncated-array recovery
+    }
+  }
+
+  // Recovery path: extract header metadata + all completed `{...}` objects inside `"items": [...]`
+  const slice = cleaned.slice(firstBrace);
+  const nameMatch = slice.match(/"factoryName"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const lenMatch = slice.match(/"lengthM"\s*:\s*(\d+(?:\.\d+)?)/);
+  const widMatch = slice.match(/"widthM"\s*:\s*(\d+(?:\.\d+)?)/);
+  const itemsKeyIdx = slice.search(/"items"\s*:\s*\[/);
+  if (itemsKeyIdx < 0) return null;
+
+  const arrStart = slice.indexOf('[', itemsKeyIdx);
+  if (arrStart < 0) return null;
+
+  const recoveredItems: NonNullable<GeminiVisionLayoutPayload['items']> = [];
+  let inStr = false;
+  let escape = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = arrStart + 1; i < slice.length; i++) {
+    const ch = slice[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (ch === '\\' && inStr) {
+      escape = true;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0 && objStart >= 0) {
+        try {
+          const item = JSON.parse(slice.slice(objStart, i + 1)) as NonNullable<
+            GeminiVisionLayoutPayload['items']
+          >[number];
+          if (item && typeof item === 'object') recoveredItems.push(item);
+        } catch {
+          // Skip malformed single item
+        }
+        objStart = -1;
+      }
+    } else if (ch === ']' && depth === 0) {
+      break;
+    }
+  }
+
+  if (recoveredItems.length === 0) return null;
+  return {
+    factoryName: nameMatch ? nameMatch[1].replace(/\\"/g, '"') : undefined,
+    lengthM: lenMatch ? Number(lenMatch[1]) : undefined,
+    widthM: widMatch ? Number(widMatch[1]) : undefined,
+    items: recoveredItems,
+  };
+}
+
+/**
+ * Shared high-accuracy Gemini Vision / Multimodal PDF & Blueprint extractor with automatic model failover,
+ * high maxOutputTokens (65536) for massive multi-department factories, and truncated-JSON recovery.
  */
 export async function callGeminiLayoutVision(params: {
   apiKey: string;
@@ -1598,14 +1715,26 @@ export async function callGeminiLayoutVision(params: {
         }
       }
 
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts }],
-          generationConfig: { temperature: 0.15, responseMimeType: 'application/json' },
-        }),
-      });
+      const sendWithTokens = (maxTokens: number) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts }],
+            generationConfig: {
+              temperature: 0.15,
+              maxOutputTokens: maxTokens,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+      const preferredMaxTokens = /1\.5|2\.0-flash-lite/i.test(modelId) ? 8192 : 65536;
+      let resp = await sendWithTokens(preferredMaxTokens);
+      // If a model rejects 65536 maxOutputTokens with HTTP 400, retry cleanly with 8192
+      if (resp.status === 400 && preferredMaxTokens > 8192) {
+        resp = await sendWithTokens(8192);
+      }
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
@@ -1630,15 +1759,7 @@ export async function callGeminiLayoutVision(params: {
         .map((p) => p.text || '')
         .join('\n')
         .trim();
-      const cleaned = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/```$/i, '')
-        .trim();
-      const firstBrace = cleaned.indexOf('{');
-      const lastBrace = cleaned.lastIndexOf('}');
-      const jsonStr = firstBrace >= 0 && lastBrace > firstBrace ? cleaned.slice(firstBrace, lastBrace + 1) : cleaned;
-      const parsed = JSON.parse(jsonStr) as GeminiVisionLayoutPayload;
+      const parsed = parsePossiblyTruncatedLayoutJson(rawText);
 
       if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
         return { ok: true, data: parsed, modelUsed: modelId };

@@ -32,6 +32,17 @@ import {
   computeStationSidePlacement,
 } from './conveyorWorkerAssignment';
 import { exportExecutiveDecisionPdf } from '../utils/reportExporter';
+import { RawCadBox, buildProjectFromCadGeometry } from './cadLayoutImporter';
+
+export interface AiMasterPlanItem {
+  label: string;
+  layer: string;
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  rotationDeg?: number;
+}
 
 export type AiAppCommand =
   | {
@@ -236,6 +247,16 @@ export type AiAppCommand =
       blueprint: AiLineBlueprint;
     }
   | {
+      type: 'build_master_plan';
+      factoryName: string;
+      lengthM: number;
+      widthM: number;
+      heightM?: number;
+      industryType?: string;
+      description?: string;
+      items: AiMasterPlanItem[];
+    }
+  | {
       type: 'toggle_guided_mode';
       enabled: boolean;
     }
@@ -292,7 +313,9 @@ export interface AiExecutionBatchResult {
   auditReport: EngineeringAuditReport;
   builtProject?: {
     project: ProjectData;
-    blueprint: AiLineBlueprint;
+    blueprint?: AiLineBlueprint;
+    highlightsAr?: string[];
+    highlightsEn?: string[];
     validationErrors: number;
   };
 }
@@ -435,6 +458,73 @@ export async function executeAiCommands(
           status: 'done',
           detailAr: `${compiled.stages.length} مرحلة · ${compiled.workers.length} عامل · ${errCnt} أخطاء`,
           detailEn: `${compiled.stages.length} stages · ${compiled.workers.length} workers · ${errCnt} errors`,
+        });
+      } else if (cmd.type === 'build_master_plan') {
+        const hallL = Math.max(16, Math.min(600, Math.round(Number(cmd.lengthM) || 80)));
+        const hallW = Math.max(12, Math.min(400, Math.round(Number(cmd.widthM) || 50)));
+        const planName = (cmd.factoryName || 'AI Mega Factory Master Plan').trim();
+        const entry = pushLog({
+          id: logId,
+          type: cmd.type,
+          status: 'running',
+          labelAr: `بناء مخطط المصنع الكبير (${hallL}م × ${hallW}م): ${planName}`,
+          labelEn: `Build mega-factory master plan (${hallL}m × ${hallW}m): ${planName}`,
+        });
+
+        const rawBoxes: RawCadBox[] = (Array.isArray(cmd.items) ? cmd.items : [])
+          .filter((it) => it && Number.isFinite(Number(it.cx)) && Number.isFinite(Number(it.cy)))
+          .slice(0, 400)
+          .map((it) => ({
+            cx: Number(it.cx),
+            cy: Number(it.cy),
+            w: Math.max(0.6, Number(it.w) || 2.2),
+            h: Math.max(0.5, Number(it.h) || 1.6),
+            rotationDeg: Number.isFinite(Number(it.rotationDeg)) ? Number(it.rotationDeg) : 0,
+            layer: String(it.layer || 'machine'),
+            label: String(it.label || '').trim(),
+            source: 'vision_ai' as const,
+          }));
+
+        if (rawBoxes.length === 0) {
+          throw new Error('Master plan items array is empty.');
+        }
+
+        const summary = buildProjectFromCadGeometry({
+          name: planName,
+          rawBoxes,
+          rawTexts: [],
+          unitScaleToMeters: 1,
+          detectedUnit: 'm',
+          format: 'blueprint_image',
+          invertY: false,
+          explicitHallDims: { lengthM: hallL, widthM: hallW },
+          engineLabel: 'AI Master-Plan Architect',
+        });
+
+        const compiled = summary.project;
+        if (cmd.heightM && Number(cmd.heightM) >= 4) {
+          compiled.factory.heightM = Math.min(24, Number(cmd.heightM));
+        }
+        if (cmd.industryType) compiled.industryType = cmd.industryType;
+        if (cmd.description) compiled.description = cmd.description;
+
+        const issues = validateProject(compiled);
+        const errCnt = issues.filter((x) => x.severity === 'error').length;
+        const ok = await bridge.importProjectJson(JSON.stringify(compiled));
+        if (!ok) throw new Error('Failed to import mega-factory master plan project.');
+        builtProject = {
+          project: compiled,
+          highlightsAr: summary.notesAr,
+          highlightsEn: summary.notesEn,
+          validationErrors: errCnt,
+        };
+        bridge.setActiveModule('layout');
+        bridge.setViewportMode('split');
+        await yieldFrame(100);
+        updateLog(entry, {
+          status: 'done',
+          detailAr: `${compiled.factory.lengthM}×${compiled.factory.widthM}م · ${compiled.layoutObjects.length} عنصر · ${compiled.factory.zones.length} منطقة · ${errCnt} أخطاء`,
+          detailEn: `${compiled.factory.lengthM}×${compiled.factory.widthM}m · ${compiled.layoutObjects.length} objects · ${compiled.factory.zones.length} zones · ${errCnt} errors`,
         });
       } else if (cmd.type === 'run_simulation') {
         const entry = pushLog({

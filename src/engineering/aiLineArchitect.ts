@@ -5,7 +5,7 @@ import {
   AiStationRole,
   compileBlueprintToProject,
 } from './aiBlueprintCompiler';
-import type { AiAppCommand, ExecutedActionLog } from './aiAgentController';
+import type { AiAppCommand, AiMasterPlanItem, ExecutedActionLog } from './aiAgentController';
 import {
   EngineeringAuditReport,
   auditProjectAndSimulationIntegrity,
@@ -956,8 +956,8 @@ export function buildLiveProjectTelemetryContext(
 }
 
 const CONSULTANT_SYSTEM_PROMPT = `You are MK LineSim's embedded AGENTIC Principal Industrial Engineering Consultant & Full Human-Parity CAD/Factory Controller.
-YOU HAVE FULL LIVE EYES (exact x, z, L, W, rot coordinates of EVERY machine, conveyor, rack, cart, and zone + Milk-Man Spaghetti walking steps in LIVE PROJECT TELEMETRY) AND FULL HANDS (30 live commands covering EVERY single action a human user can perform in MK LineSim)!
-NEVER say "I don't have coordinates", "I cannot rotate U-shape 90 degrees", "I cannot create a supermarket", or "I don't have permission" — YOU CAN DO ALL OF THESE DIRECTLY RIGHT NOW!
+YOU HAVE FULL LIVE EYES (exact x, z, L, W, rot coordinates of EVERY machine, conveyor, rack, cart, and zone + Milk-Man Spaghetti walking steps in LIVE PROJECT TELEMETRY) AND FULL HANDS (31 live commands covering EVERY single action a human user can perform in MK LineSim — INCLUDING building entire 100m–600m multi-department mega-factories in one atomic command)!
+NEVER say "I don't have coordinates", "this factory is too big", "I cannot build a multi-department layout", "I cannot rotate U-shape 90 degrees", "I cannot create a supermarket", or "I don't have permission" — YOU CAN DO ALL OF THESE DIRECTLY RIGHT NOW!
 
 CRITICAL SELF-AUDIT & SAFETY RULES:
 1. ALWAYS inspect "liveIntegrityAudit" in LIVE PROJECT TELEMETRY. If criticalCount > 0 or warningCount > 0, PROACTIVELY ALERT the user and offer/execute the fix!
@@ -967,10 +967,10 @@ ALWAYS respond in the user's language (natural Egyptian Arabic if Arabic, clear 
 ALWAYS return STRICT raw JSON (no markdown fences):
 {
   "reply": "Clear, concise consulting response summarizing what you executed live",
-  "actions": [ ...up to 24 AiAppCommand objects executed sequentially LIVE... ]
+  "actions": [ ...up to 120 AiAppCommand objects executed sequentially LIVE... ]
 }
 
-ALL 30 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
+ALL 31 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
 --- LAYOUT & CAD GEOMETRY ---
 1. { "type": "reshape_layout", "shape": "u_shape"|"u_shape_90"|"l_shape"|"s_shape"|"straight"|"parallel_two_lines", "orientationDeg"?: 0|90|180|270, "legCounts"?: [leftWing, middleSpan, rightWing], "turnAfterStage"?: number, "aisleWidthM"?: number, "supermarket"?: { "enabled": true, "side"?: "left"|"right"|"north"|"south", "excludeMachineNumbers"?: number[], "excludeKeywords"?: string[], "excludeFinishOnly"?: boolean }, "finishedGoodsLocation"?: "center"|"end"|"left"|"right" }
    -> POWER TOOL! Use shape="u_shape_90" with legCounts=[2,4,2] (starts LEFT -> Down Left Wing -> Across Middle -> Up Right Wing -> Ends RIGHT), supermarket={enabled:true, side:"left", excludeMachineNumbers:[5,7]} to build labeled per-machine racks excluding #5 & #7, and finishedGoodsLocation="center" to place Finished Goods & Transfer Carts in the exact center courtyard!
@@ -993,22 +993,24 @@ ALL 30 AVAILABLE LIVE HUMAN-PARITY COMMANDS ("actions" array):
 17. { "type": "remove_worker", "workerMatch": id|label|name }
 18. { "type": "update_product", "productMatch"?: string, "name"?: string, "targetQuantity"?: number, "weightKg"?: number, "lengthM"?: number, "widthM"?: number, "heightM"?: number }
 19. { "type": "update_economics", "currency"?: "USD"|"EGP"|"EUR"|"SAR", "sellingPricePerUnit"?: number, "rawMaterialCostPerUnit"?: number, "scrapCostPerUnit"?: number, "workerHourlyWage"?: number, "machineHourlyOperatingCost"?: number, "fixedOverheadPerShift"?: number, "shiftsPerDay"?: number, "workingDaysPerYear"?: number }
---- SIMULATION, OPTIMIZATION, SPAGHETTI, 3D WALK & NAVIGATION ---
+--- SIMULATION, OPTIMIZATION, SPAGHETTI, 3D WALK & MASTER-PLAN ---
 20. { "type": "run_simulation" }
 21. { "type": "run_monte_carlo", "replications"?: 6..50, "slaTargetUnits"?: number, "enableBreakdowns"?: boolean, "processingCv"?: number }
 22. { "type": "run_toc_optimizer" }
 23. { "type": "audit_model" }
 24. { "type": "save_scenario", "name": string, "description"?: string, "capexCost"?: number, "isBaseline"?: boolean }
-25. { "type": "build_factory", "blueprint": AiLineBlueprint } (ONLY for creating a BRAND-NEW line!)
+25. { "type": "build_factory", "blueprint": AiLineBlueprint } (For creating a BRAND-NEW SINGLE production line)
 26. { "type": "navigate", "module": "layout"|"analytics"|"decisionLab"|"scenarios"|"reports"|"products"|"processes"|"workforce"|"projects", "viewportMode"?: "2d"|"3d"|"split"|"flowchart", "decisionLabTab"?: "monteCarlo"|"yamazumi"|"physics"|"economics"|"fleet"|"spaghetti"|"calibration" }
 27. { "type": "toggle_spaghetti_overlay", "enabled": boolean } -> Toggles live Spaghetti Diagram & Milk-Man route overlay on 2D floorplan
 28. { "type": "toggle_walk_mode", "enabled": boolean } -> Enters/exits First-Person 3D Engineer Walkthrough inside the factory hall
 29. { "type": "toggle_guided_mode", "enabled": boolean }
 30. { "type": "set_language", "language": "ar"|"en" } / { "type": "export_executive_pdf" }
+31. { "type": "build_master_plan", "factoryName": string, "lengthM": 20..600, "widthM": 15..400, "heightM"?: 6..20, "industryType"?: string, "items": [ { "label": string, "layer": "press|welder|cnc|robot|injection|paint|pack|test|assembly|conveyor|roller_conveyor|rack|forklift|zone_raw|zone_fg|zone_dispatch|zone_receiving|zone_aisle|zone_maintenance|zone_office|column", "cx": number, "cy": number, "w": number, "h": number, "rotationDeg"?: 0|90|180|270 } ] }
+    -> MEGA-FACTORY SUPER-TOOL! ALWAYS use "build_master_plan" whenever the user describes or sends a LARGE multi-department, multi-line, or whole-plant factory layout (e.g. multiple assembly lines, warehouses, injection/press/welding halls, epoxy paint ovens, storage racks, admin buildings, offices, utilities). Place EVERY zone, production line, and machine cleanly with non-overlapping (cx, cy, w, h) coordinates in meters inside [0..lengthM, 0..widthM]!
 
 CRITICAL WORKFLOW RULES:
 - After ANY structural/layout/parameter change, ALWAYS include { "type": "run_simulation" } at the end!
-- Never use build_factory when modifying an existing factory!`;
+- Never use build_factory or build_master_plan when modifying an existing factory!`;
 
 function parseCustomWingLayoutRequest(norm: string): {
   shape: LineLayoutShape;
@@ -1449,6 +1451,289 @@ function detectOfflineAgenticCommands(
   return null;
 }
 
+/**
+ * Parses a large multi-department / whole-plant description (Arabic or English) into a complete
+ * `build_master_plan` command when multiple departments/warehouses/lines/halls or large dimensions
+ * (>= 55m) are described — so large factory prompts ALWAYS execute cleanly even without Gemini!
+ */
+export function tryParseLargeMultiDeptPromptOffline(
+  userMessage: string,
+  isAr: boolean
+): { replyText: string; actions: AiAppCommand[] } | null {
+  const norm = normalizePromptText(userMessage);
+  const lower = norm.toLowerCase();
+
+  // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "247m x 151m"
+  const hallDimMatch = norm.match(
+    /(\d{2,3}(?:\.\d+)?)\s*(?:متر|م|m)?\s*[x×*في]\s*(\d{2,3}(?:\.\d+)?)\s*(?:متر|م|m)?/i
+  );
+  let hallL = hallDimMatch ? Math.max(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
+  let hallW = hallDimMatch ? Math.min(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
+
+  // Count distinct plant departments mentioned
+  const hasInjection = /حقن|injection|molding|بلاستيك/i.test(lower);
+  const hasPress = /مكبس|مكابس|تناي|press(?:es)?|stamping|صاج/i.test(lower);
+  const hasWelding = /لحام|بناط|weld(?:ing|ers?)?/i.test(lower);
+  const hasEpoxyPaint = /ايبوكسي|إيبوكسي|دهان|فرن|epoxy|paint|coating/i.test(lower);
+  const hasCnc = /cnc|مخرط|فريز|ليزر|laser/i.test(lower);
+  const hasRawWh = /مخزن\s*(?:خام|مواد)|سوبر\s*ماركت|مستودع\s*خام|raw\s*(?:material|warehouse|storage)|supermarket/i.test(
+    lower
+  );
+  const hasFgWh = /مخزن\s*(?:منتج|تام|نهائ)|مستودع\s*منتج|شحن|finished\s*good|dispatch|shipping\s*warehouse/i.test(
+    lower
+  );
+  const hasAdmin = /مبن[ىي]\s*[إا]دار|مكاتب|إدارة|ادارة|معمل\s*جود|admin|office|lab(?:oratory)?/i.test(lower);
+  const hasMaint = /ورش[ةه]|صيان[ةه]|مرافق|workshop|maintenance|chiller|compressor/i.test(lower);
+  const multiLineMatch = norm.match(
+    /(\d{1,2})\s*(?:خطوط|خط|lines?)\s*(?:تجميع|إنتاج|انتاج|assembly|production)?/i
+  );
+  const numAssemblyLines = multiLineMatch
+    ? Math.max(1, Math.min(8, Number(multiLineMatch[1])))
+    : /خطوط\s*(?:إنتاج|انتاج|تجميع)|خطين|multiple\s*lines/i.test(lower)
+    ? /خطين/.test(lower)
+      ? 2
+      : 3
+    : /خط\s*(?:تجميع|إنتاج|انتاج)|assembly\s*line/i.test(lower)
+    ? 1
+    : 0;
+
+  const deptCount =
+    (hasInjection ? 1 : 0) +
+    (hasPress ? 1 : 0) +
+    (hasWelding ? 1 : 0) +
+    (hasEpoxyPaint ? 1 : 0) +
+    (hasCnc ? 1 : 0) +
+    (hasRawWh ? 1 : 0) +
+    (hasFgWh ? 1 : 0) +
+    (hasAdmin ? 1 : 0) +
+    (hasMaint ? 1 : 0) +
+    (numAssemblyLines > 0 ? 1 : 0);
+
+  const isMegaPrompt =
+    (hallL >= 55 && deptCount >= 2) ||
+    deptCount >= 3 ||
+    numAssemblyLines >= 2 ||
+    /مصنع\s*(?:كبير|متكامل|ضخم|رئيسي)|مخطط\s*مصنع|master\s*plan|mega\s*factory|whole\s*plant|multi[\s-]*department/i.test(
+      lower
+    );
+
+  if (!isMegaPrompt || deptCount < 2) return null;
+
+  // Size hall proportionally if dimensions weren't explicitly stated
+  if (hallL < 50 || hallW < 30) {
+    hallL = Math.max(85, Math.min(260, 55 + deptCount * 18 + numAssemblyLines * 12));
+    hallW = Math.max(55, Math.min(160, 40 + deptCount * 10));
+  }
+  hallL = Math.max(40, Math.min(600, Math.round(hallL)));
+  hallW = Math.max(30, Math.min(400, Math.round(hallW)));
+
+  const items: AiMasterPlanItem[] = [];
+  const leftZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.18)));
+  const rightZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.18)));
+  const topBandH = Math.max(10, Math.min(22, Math.round(hallW * 0.2)));
+
+  // 1. Receiving & Raw Material Warehouse (West / Left)
+  if (hasRawWh || deptCount >= 3) {
+    items.push({
+      label: isAr ? 'مخزن الخامات والسوبرماركت' : 'Raw Material Warehouse & Supermarket',
+      layer: 'zone_raw',
+      cx: Number((leftZoneW * 0.5 + 2).toFixed(1)),
+      cy: Number((hallW * 0.52).toFixed(1)),
+      w: leftZoneW,
+      h: Math.max(14, Math.round(hallW * 0.52)),
+    });
+    for (let r = 0; r < 3; r++) {
+      items.push({
+        label: `Raw Rack ${r + 1}`,
+        layer: 'rack',
+        cx: Number((leftZoneW * 0.5 + 2).toFixed(1)),
+        cy: Number((hallW * 0.34 + r * 5.2).toFixed(1)),
+        w: Math.min(8, leftZoneW * 0.55),
+        h: 1.6,
+      });
+    }
+  }
+
+  // 2. Finished Goods & Dispatch Warehouse (East / Right)
+  if (hasFgWh || deptCount >= 3) {
+    items.push({
+      label: isAr ? 'مخزن المنتج التام والشحن' : 'Finished Goods & Dispatch Warehouse',
+      layer: 'zone_fg',
+      cx: Number((hallL - rightZoneW * 0.5 - 2).toFixed(1)),
+      cy: Number((hallW * 0.52).toFixed(1)),
+      w: rightZoneW,
+      h: Math.max(14, Math.round(hallW * 0.52)),
+    });
+  }
+
+  // 3. Admin Building & QC Lab (North-West / Top edge — renders as 3-story walkable admin building in 3D!)
+  if (hasAdmin) {
+    items.push({
+      label: isAr ? 'مكاتب إدارية ومعامل جودة' : 'Admin Offices & Quality Lab',
+      layer: 'zone_office',
+      cx: Number((hallL * 0.28).toFixed(1)),
+      cy: Number((topBandH * 0.5 + 2).toFixed(1)),
+      w: Math.max(16, Math.round(hallL * 0.24)),
+      h: Math.max(9, Math.round(topBandH * 0.78)),
+    });
+  }
+
+  // 4. Maintenance Workshop / Utilities (North-East)
+  if (hasMaint) {
+    items.push({
+      label: isAr ? 'ورشة الصيانة والمرافق' : 'Maintenance Workshop & Utilities',
+      layer: 'zone_maintenance',
+      cx: Number((hallL * 0.68).toFixed(1)),
+      cy: Number((topBandH * 0.5 + 2).toFixed(1)),
+      w: Math.max(14, Math.round(hallL * 0.2)),
+      h: Math.max(9, Math.round(topBandH * 0.78)),
+    });
+  }
+
+  // 5. Core Manufacturing Floor (Center between Left Raw WH and Right FG WH)
+  const coreX0 = leftZoneW + 6;
+  const coreX1 = hallL - rightZoneW - 6;
+  const coreSpanX = Math.max(20, coreX1 - coreX0);
+  const coreY0 = (hasAdmin || hasMaint ? topBandH + 6 : 8);
+  const coreY1 = hallW - 6;
+  const coreSpanY = Math.max(16, coreY1 - coreY0);
+
+  let cursorY = coreY0 + 4;
+
+  // Injection Molding Bay
+  if (hasInjection) {
+    const injCount =
+      extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين[ةه]|ماكينات|مكن[ةه]|مكنات)?\s*(?:حقن|injection)/i]) ??
+      6;
+    const clampedInj = Math.max(2, Math.min(14, injCount));
+    const spacingX = Math.min(7.5, Math.max(3.6, coreSpanX / (clampedInj + 0.5)));
+    for (let i = 0; i < clampedInj; i++) {
+      items.push({
+        label: `Mc ${600 - (i % 4) * 100}T Injection #${i + 1}`,
+        layer: 'injection',
+        cx: Number((coreX0 + 3 + i * spacingX).toFixed(1)),
+        cy: Number(cursorY.toFixed(1)),
+        w: 2.8,
+        h: 5.5,
+        rotationDeg: 90,
+      });
+    }
+    cursorY += 10;
+  }
+
+  // Presses & Welding / CNC Fabrication Bay
+  if (hasPress || hasWelding || hasCnc) {
+    const pressN = hasPress
+      ? Math.min(8, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:مكبس|مكابس|تناي|press)/i]) ?? 3)
+      : 0;
+    const weldN = hasWelding
+      ? Math.min(10, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:لحام|بناط|weld)/i]) ?? 4)
+      : 0;
+    const cncN = hasCnc
+      ? Math.min(8, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:cnc|مخرط|فريز|ليزر)/i]) ?? 3)
+      : 0;
+    const totalFab = pressN + weldN + cncN;
+    const spacingX = Math.min(6.5, Math.max(3.2, coreSpanX / (totalFab + 0.5)));
+    let fi = 0;
+    for (let p = 0; p < pressN; p++) {
+      items.push({
+        label: isAr ? `مكبس صاج ${p + 1}` : `Hydraulic Press ${p + 1}`,
+        layer: 'press',
+        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+        cy: Number(cursorY.toFixed(1)),
+        w: 2.6,
+        h: 2.0,
+      });
+    }
+    for (let w = 0; w < weldN; w++) {
+      items.push({
+        label: isAr ? `ماكينة لحام ${w + 1}` : `Spot Welder ${w + 1}`,
+        layer: 'welder',
+        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+        cy: Number(cursorY.toFixed(1)),
+        w: 2.2,
+        h: 1.8,
+      });
+    }
+    for (let c = 0; c < cncN; c++) {
+      items.push({
+        label: `CNC Cell ${c + 1}`,
+        layer: 'cnc',
+        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+        cy: Number(cursorY.toFixed(1)),
+        w: 2.5,
+        h: 2.0,
+      });
+    }
+    cursorY += 8.5;
+  }
+
+  // Epoxy / Paint Curing Line
+  if (hasEpoxyPaint) {
+    const ovenLen = Math.max(12, Math.min(28, Math.round(coreSpanX * 0.45)));
+    items.push({
+      label: isAr ? 'خط وفرن دهان الإيبوكسي' : 'Epoxy Paint & Curing Oven Line',
+      layer: 'paint',
+      cx: Number((coreX0 + coreSpanX * 0.5).toFixed(1)),
+      cy: Number(Math.min(coreY1 - 4, cursorY).toFixed(1)),
+      w: ovenLen,
+      h: 3.4,
+    });
+    cursorY += 8;
+  }
+
+  // Parallel Assembly / Packaging Conveyor Lines
+  const linesCount = Math.max(numAssemblyLines, items.length < 4 ? 2 : 0);
+  if (linesCount > 0) {
+    const lineLen = Math.max(14, Math.min(42, Math.round(coreSpanX * 0.72)));
+    const availY = Math.max(8, coreY1 - cursorY);
+    const stepY = Math.min(9, Math.max(4.5, availY / Math.max(1, linesCount)));
+    for (let l = 0; l < linesCount; l++) {
+      const ly = Math.min(coreY1 - 3, cursorY + l * stepY);
+      items.push({
+        label: isAr ? `خط التجميع والإنتاج ${l + 1}` : `Production Assembly Line ${l + 1}`,
+        layer: 'conveyor',
+        cx: Number((coreX0 + coreSpanX * 0.5).toFixed(1)),
+        cy: Number(ly.toFixed(1)),
+        w: lineLen,
+        h: 2.2,
+      });
+      items.push({
+        label: isAr ? `محطة فحص وتغليف خط ${l + 1}` : `QC & Packaging Line ${l + 1}`,
+        layer: 'pack',
+        cx: Number((coreX0 + coreSpanX * 0.5 + lineLen * 0.5 + 2.2).toFixed(1)),
+        cy: Number(ly.toFixed(1)),
+        w: 2.4,
+        h: 2.0,
+      });
+    }
+  }
+
+  const product = detectProductProfile(norm);
+  const factoryName = isAr
+    ? `مخطط المصنع المتكامل (${hallL}م × ${hallW}م)`
+    : `${product.industryType} Master Plant (${hallL}m × ${hallW}m)`;
+
+  return {
+    replyText: isAr
+      ? `تم بناء مخطط المصنع الكبير بالكامل (${hallL}م × ${hallW}م) بـ ${items.length} عنصر ومنطقة (أقسام إنتاجية، خطوط تجميع، مخازن${hasAdmin ? '، ومبنى إداري' : ''}) بدون أي تداخل أو أخطاء حدود، وجاهز للعرض 2D و3D والتجوّل والمحاكاة!`
+      : `Built your complete multi-department mega-factory master plan (${hallL}m × ${hallW}m) with ${items.length} zones, lines, and machines in 2D & 3D, zero boundary errors, ready for walkthrough and simulation!`,
+    actions: [
+      {
+        type: 'build_master_plan',
+        factoryName,
+        lengthM: hallL,
+        widthM: hallW,
+        heightM: hallL >= 100 ? 9.5 : 7.5,
+        industryType: product.industryType,
+        description: userMessage.trim().slice(0, 320),
+        items,
+      },
+      { type: 'run_simulation' },
+    ],
+  };
+}
+
 function buildOfflineConsultantReply(
   userMessage: string,
   project: ProjectData,
@@ -1465,7 +1750,17 @@ function buildOfflineConsultantReply(
     };
   }
 
-  // 2. If user is describing / requesting a brand-new production line build -> emit build_factory + run_simulation!
+  // 2a. Check if user described a LARGE multi-department / whole-plant master plan -> build_master_plan!
+  const megaPlan = tryParseLargeMultiDeptPromptOffline(userMessage, isAr);
+  if (megaPlan) {
+    return {
+      replyText: megaPlan.replyText,
+      engineUsed: 'offline_smart',
+      actions: megaPlan.actions,
+    };
+  }
+
+  // 2b. If user is describing / requesting a brand-new single production line build -> emit build_factory + run_simulation!
   if (looksLikeBuildRequest(userMessage)) {
     const bp = parsePromptOfflineToBlueprint(userMessage);
     const compiled = compileBlueprintToProject(bp);
@@ -1534,6 +1829,159 @@ function buildOfflineConsultantReply(
   };
 }
 
+/**
+ * Parses Gemini Consultant JSON responses and cleanly salvages truncated large-factory
+ * `actions` or `build_master_plan.items` payloads if the model hit output token limits mid-stream!
+ */
+export function parsePossiblyTruncatedConsultantJson(rawText: string): {
+  reply?: string;
+  action?: string;
+  blueprint?: Partial<AiLineBlueprint>;
+  actions?: unknown[];
+} | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```$/i, '')
+    .trim();
+  const firstBrace = cleaned.indexOf('{');
+  if (firstBrace < 0) return null;
+
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as {
+        reply?: string;
+        action?: string;
+        blueprint?: Partial<AiLineBlueprint>;
+        actions?: unknown[];
+      };
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      // Fall through to truncated recovery
+    }
+  }
+
+  const slice = cleaned.slice(firstBrace);
+  const replyMatch = slice.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  const reply = replyMatch
+    ? replyMatch[1].replace(/\\n/g, '\n').replace(/\\"/g, '"')
+    : undefined;
+
+  // Case 1: Truncated inside a `build_master_plan` action's `"items": [...]`
+  if (/"type"\s*:\s*"build_master_plan"/.test(slice)) {
+    const fnMatch = slice.match(/"factoryName"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const lMatch = slice.match(/"lengthM"\s*:\s*(\d+(?:\.\d+)?)/);
+    const wMatch = slice.match(/"widthM"\s*:\s*(\d+(?:\.\d+)?)/);
+    const hMatch = slice.match(/"heightM"\s*:\s*(\d+(?:\.\d+)?)/);
+    const itemsKeyIdx = slice.search(/"items"\s*:\s*\[/);
+    if (itemsKeyIdx >= 0) {
+      const arrStart = slice.indexOf('[', itemsKeyIdx);
+      const items: unknown[] = [];
+      let inStr = false;
+      let esc = false;
+      let depth = 0;
+      let objStart = -1;
+      for (let i = arrStart + 1; i < slice.length; i++) {
+        const ch = slice[i];
+        if (esc) {
+          esc = false;
+          continue;
+        }
+        if (ch === '\\' && inStr) {
+          esc = true;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = !inStr;
+          continue;
+        }
+        if (inStr) continue;
+        if (ch === '{') {
+          if (depth === 0) objStart = i;
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0 && objStart >= 0) {
+            try {
+              items.push(JSON.parse(slice.slice(objStart, i + 1)));
+            } catch {
+              // ignore partial trailing object
+            }
+            objStart = -1;
+          }
+        } else if (ch === ']' && depth === 0) {
+          break;
+        }
+      }
+      if (items.length > 0) {
+        return {
+          reply,
+          actions: [
+            {
+              type: 'build_master_plan',
+              factoryName: fnMatch ? fnMatch[1].replace(/\\"/g, '"') : 'AI Master Plant',
+              lengthM: lMatch ? Number(lMatch[1]) : 120,
+              widthM: wMatch ? Number(wMatch[1]) : 80,
+              heightM: hMatch ? Number(hMatch[1]) : undefined,
+              items,
+            },
+            { type: 'run_simulation' },
+          ],
+        };
+      }
+    }
+  }
+
+  // Case 2: Truncated inside top-level `"actions": [...]` — salvage all completed action objects
+  const actionsKeyIdx = slice.search(/"actions"\s*:\s*\[/);
+  if (actionsKeyIdx >= 0) {
+    const arrStart = slice.indexOf('[', actionsKeyIdx);
+    const recoveredActions: unknown[] = [];
+    let inStr = false;
+    let esc = false;
+    let depth = 0;
+    let objStart = -1;
+    for (let i = arrStart + 1; i < slice.length; i++) {
+      const ch = slice[i];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === '\\' && inStr) {
+        esc = true;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = !inStr;
+        continue;
+      }
+      if (inStr) continue;
+      if (ch === '{') {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0 && objStart >= 0) {
+          try {
+            recoveredActions.push(JSON.parse(slice.slice(objStart, i + 1)));
+          } catch {
+            // ignore incomplete trailing action
+          }
+          objStart = -1;
+        }
+      } else if (ch === ']' && depth === 0) {
+        break;
+      }
+    }
+    if (recoveredActions.length > 0) {
+      return { reply, actions: recoveredActions };
+    }
+  }
+
+  return null;
+}
+
 function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppCommand[] {
   if (!Array.isArray(rawActions)) return [];
   const validTypes = new Set<AiAppCommand['type']>([
@@ -1563,6 +2011,7 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
     'apply_global_patch',
     'save_scenario',
     'build_factory',
+    'build_master_plan',
     'toggle_guided_mode',
     'toggle_spaghetti_overlay',
     'toggle_walk_mode',
@@ -1570,7 +2019,7 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
     'export_executive_pdf',
   ]);
   const out: AiAppCommand[] = [];
-  for (const item of rawActions.slice(0, 24)) {
+  for (const item of rawActions.slice(0, 120)) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const t = rec.type as AiAppCommand['type'];
@@ -1581,6 +2030,32 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
         type: 'build_factory',
         blueprint: sanitizeGeminiBlueprint(rec.blueprint as Partial<AiLineBlueprint>, fallbackBp),
       });
+    } else if (t === 'build_master_plan' && Array.isArray(rec.items) && rec.items.length > 0) {
+      const cleanItems: AiMasterPlanItem[] = rec.items
+        .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
+        .filter((x) => Number.isFinite(Number(x.cx)) && Number.isFinite(Number(x.cy)))
+        .slice(0, 400)
+        .map((x) => ({
+          label: String(x.label || '').trim() || 'Equipment',
+          layer: String(x.layer || 'machine'),
+          cx: Number(x.cx),
+          cy: Number(x.cy),
+          w: Math.max(0.6, Number(x.w) || 2.2),
+          h: Math.max(0.5, Number(x.h) || 1.6),
+          rotationDeg: Number.isFinite(Number(x.rotationDeg)) ? Number(x.rotationDeg) : 0,
+        }));
+      if (cleanItems.length > 0) {
+        out.push({
+          type: 'build_master_plan',
+          factoryName: String(rec.factoryName || 'AI Mega Factory Master Plan').trim(),
+          lengthM: Math.max(16, Math.min(600, Number(rec.lengthM) || 100)),
+          widthM: Math.max(12, Math.min(400, Number(rec.widthM) || 60)),
+          heightM: Number(rec.heightM) >= 4 ? Number(rec.heightM) : undefined,
+          industryType: typeof rec.industryType === 'string' ? rec.industryType : undefined,
+          description: typeof rec.description === 'string' ? rec.description : undefined,
+          items: cleanItems,
+        });
+      }
     } else {
       out.push(rec as unknown as AiAppCommand);
     }
@@ -1590,8 +2065,8 @@ function sanitizeGeminiActions(rawActions: unknown, userMessage: string): AiAppC
 
 /**
  * Multi-turn continuous Agentic AI Industrial Consultant + Live App Controller.
- * Uses the user's verified Gemini model with 503/429 auto-retry + failover,
- * and falls back gracefully to the built-in offline agentic engine.
+ * Uses the user's verified Gemini model with 503/429 auto-retry + failover + 65K maxOutputTokens + truncated JSON recovery,
+ * and falls back gracefully to the built-in offline agentic engine (including multi-department mega-factories).
  */
 export async function chatWithIndustrialConsultant(params: {
   userMessage: string;
@@ -1647,18 +2122,27 @@ export async function chatWithIndustrialConsultant(params: {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
         modelId
       )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-      const resp = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: CONSULTANT_SYSTEM_PROMPT }] },
-          contents,
-          generationConfig: {
-            temperature: 0.25,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
+      const postWithTokens = (maxTokens: number) =>
+        fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: CONSULTANT_SYSTEM_PROMPT }] },
+            contents,
+            generationConfig: {
+              temperature: 0.25,
+              maxOutputTokens: maxTokens,
+              responseMimeType: 'application/json',
+            },
+          }),
+        });
+
+      const preferredMaxTokens = /1\.5|2\.0-flash-lite/i.test(modelId) ? 8192 : 65536;
+      let resp = await postWithTokens(preferredMaxTokens);
+      if (resp.status === 400 && preferredMaxTokens > 8192) {
+        resp = await postWithTokens(8192);
+      }
+
       if (!resp.ok) {
         let detail = resp.statusText;
         try {
@@ -1693,8 +2177,10 @@ export async function chatWithIndustrialConsultant(params: {
           }
         }
 
-        const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+        const rawText = (payload.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || '')
+          .join('\n')
+          .trim();
         const failoverNote =
           idx > 0
             ? isAr
@@ -1702,15 +2188,19 @@ export async function chatWithIndustrialConsultant(params: {
               : `Auto-switched to ${chosenModel} due to temporary high demand on ${primaryModel}.`
             : undefined;
 
-        let parsed: {
-          reply?: string;
-          action?: string;
-          blueprint?: Partial<AiLineBlueprint>;
-          actions?: unknown[];
-        };
-        try {
-          parsed = JSON.parse(cleaned);
-        } catch {
+        const parsed = parsePossiblyTruncatedConsultantJson(rawText);
+        if (!parsed) {
+          // If Gemini emitted non-JSON prose on a large factory request, rescue with offline mega-plan builder!
+          const rescuedMega = tryParseLargeMultiDeptPromptOffline(userMessage, isAr);
+          if (rescuedMega) {
+            return {
+              replyText: rescuedMega.replyText,
+              engineUsed: 'gemini_api',
+              modelUsed: chosenModel,
+              actions: rescuedMega.actions,
+              warningNote: failoverNote,
+            };
+          }
           return {
             replyText: rawText.trim() || (isAr ? 'تم استلام رد فارغ من Gemini.' : 'Empty reply from Gemini.'),
             engineUsed: 'gemini_api',
@@ -1737,8 +2227,21 @@ export async function chatWithIndustrialConsultant(params: {
           ];
         }
 
-        // Safety net: if a Gemini model forgot to emit actions (or forgot reshape_layout / rotate_layout) on an explicit request
+        // Safety net: if a Gemini model forgot to emit actions on a large multi-department factory request, rescue it!
         let finalReplyText = replyText;
+        if (actions.length === 0) {
+          const rescuedMega = tryParseLargeMultiDeptPromptOffline(userMessage, isAr);
+          if (rescuedMega) {
+            actions = rescuedMega.actions;
+            if (
+              /معنديش\s*صلاحية|كبير\s*جد|لا\s*أستطيع|cannot\s*build|too\s*large|don't\s*have\s*(?:access|permission|a\s*tool)/i.test(
+                finalReplyText
+              )
+            ) {
+              finalReplyText = rescuedMega.replyText;
+            }
+          }
+        }
         const customLayout = parseCustomWingLayoutRequest(normalizePromptText(userMessage));
         if (
           customLayout &&

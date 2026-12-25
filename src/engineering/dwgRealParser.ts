@@ -299,8 +299,16 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
     }
   }
 
-  const walkEntities = (entities: DwgEntity[], tf: Affine2D, depth: number) => {
+  let walkedCount = 0;
+  const MAX_WALKED_ENTITIES = 150_000;
+  const walkEntities = (
+    entities: DwgEntity[],
+    tf: Affine2D,
+    depth: number,
+    visitedBlocks: Set<string>
+  ) => {
     for (const ent of entities) {
+      if (++walkedCount > MAX_WALKED_ENTITIES) return;
       const e = ent as unknown as Record<string, unknown>;
       const type = String(e.type || '').toUpperCase();
       const layer = String(e.layer || '0');
@@ -312,6 +320,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
 
       if (type === 'INSERT') {
         const blockName = String(e.name || '').trim();
+        const blockKey = blockName.toLowerCase();
         const ip = (e.insertionPoint as { x: number; y: number } | undefined) || { x: 0, y: 0 };
         const sx = Number(e.xScale || 1) || 1;
         const sy = Number(e.yScale || 1) || 1;
@@ -323,7 +332,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
           .map((a) => decodeAutocadText(String(a.text || '')))
           .filter((s) => s.length >= 2 && s.length <= 45);
 
-        const blockInfo = blockMap.get(blockName.toLowerCase());
+        const blockInfo = blockMap.get(blockKey);
         const childTf = composeTransform(tf, {
           tx: ip.x,
           ty: ip.y,
@@ -332,14 +341,17 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
           rotRad,
         });
 
-        // If this block is a large floorplan container / XREF wrapper, recursively unpack its entities!
+        // If this block is a large floorplan container / XREF wrapper, recursively unpack its entities (cycle-safe!)
         if (
           blockInfo &&
           depth < 3 &&
+          !visitedBlocks.has(blockKey) &&
           blockInfo.entities.length >= 10 &&
           Math.max(blockInfo.width * Math.abs(childTf.sx), blockInfo.height * Math.abs(childTf.sy)) * probeScale >= 12
         ) {
-          walkEntities(blockInfo.entities, childTf, depth + 1);
+          const nextVisited = new Set(visitedBlocks);
+          nextVisited.add(blockKey);
+          walkEntities(blockInfo.entities, childTf, depth + 1, nextVisited);
           continue;
         }
 
@@ -469,7 +481,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
     }
   };
 
-  walkEntities(modelEntities, IDENTITY_TRANSFORM, 0);
+  walkEntities(modelEntities, IDENTITY_TRANSFORM, 0, new Set());
 
   if (rawSegments.length >= 3) {
     rawBoxes.push(...clusterLineSegmentsToBoxes(rawSegments, probeScale));
@@ -566,7 +578,12 @@ export function normalizeDwgSvgForVision(
  * so Gemini Vision can visually verify complex architectural DWG drawings.
  */
 async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1900): Promise<string | null> {
-  if (typeof window === 'undefined' || typeof document === 'undefined' || !svgText.trim()) {
+  if (
+    typeof window === 'undefined' ||
+    typeof document === 'undefined' ||
+    !svgText.trim() ||
+    svgText.length > 12_000_000
+  ) {
     return null;
   }
   try {
@@ -588,10 +605,76 @@ async function renderSvgToHighResJpegBase64(svgText: string, maxDim = 1900): Pro
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, cw, ch);
       ctx.drawImage(img, 0, 0, cw, ch);
-      return canvas.toDataURL('image/jpeg', 0.92).split(',')[1] || null;
+      return canvas.toDataURL('image/jpeg', 0.88).split(',')[1] || null;
     } finally {
       URL.revokeObjectURL(url);
     }
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fast synthetic 2D CAD schematic renderer when a massive DWG produces an oversized (>12MB) SVG.
+ * Draws extracted boxes & labels with crisp contrast onto a 1600px canvas for Gemini Vision & 2D underlay.
+ */
+function renderExtractedCadSchematicJpeg(
+  boxes: RawCadBox[],
+  texts: RawCadText[],
+  maxDim = 1600
+): string | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  if (boxes.length === 0 && texts.length === 0) return null;
+  try {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const b of boxes) {
+      minX = Math.min(minX, b.cx - b.w / 2);
+      maxX = Math.max(maxX, b.cx + b.w / 2);
+      minY = Math.min(minY, b.cy - b.h / 2);
+      maxY = Math.max(maxY, b.cy + b.h / 2);
+    }
+    for (const t of texts) {
+      minX = Math.min(minX, t.x);
+      maxX = Math.max(maxX, t.x);
+      minY = Math.min(minY, t.y);
+      maxY = Math.max(maxY, t.y);
+    }
+    if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    const aspect = spanX / spanY;
+    const cw = aspect >= 1 ? maxDim : Math.max(480, Math.round(maxDim * aspect));
+    const ch = aspect >= 1 ? Math.max(400, Math.round(maxDim / aspect)) : maxDim;
+    const pad = 40;
+    const sx = (cw - pad * 2) / spanX;
+    const sy = (ch - pad * 2) / spanY;
+    const canvas = document.createElement('canvas');
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 1.5;
+    for (const b of boxes.slice(0, 800)) {
+      const rx = pad + (b.cx - b.w / 2 - minX) * sx;
+      const ry = pad + (maxY - (b.cy + b.h / 2)) * sy;
+      const rw = Math.max(2, b.w * sx);
+      const rh = Math.max(2, b.h * sy);
+      ctx.strokeRect(rx, ry, rw, rh);
+    }
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 13px sans-serif';
+    for (const t of texts.slice(0, 220)) {
+      const tx = pad + (t.x - minX) * sx;
+      const ty = pad + (maxY - t.y) * sy;
+      ctx.fillText(t.text.slice(0, 32), tx, ty);
+    }
+    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1] || null;
   } catch {
     return null;
   }
@@ -637,7 +720,10 @@ export async function parseDwgBinaryToProject(params: {
   try {
     db = libredwg.convert(dataPtr);
     try {
-      svgPreview = libredwg.dwg_to_svg(db) || '';
+      // Skip SVG serialization on gigantic 60,000+ entity DWGs to avoid multi-second main-thread freeze
+      if ((db.entities?.length || 0) <= 55_000) {
+        svgPreview = libredwg.dwg_to_svg(db) || '';
+      }
     } catch {
       svgPreview = '';
     }
@@ -659,10 +745,16 @@ export async function parseDwgBinaryToProject(params: {
     (extracted.totalRawSegments > 6000 || extracted.totalModelEntities > 4000) && mergedTexts.length >= 8;
   const semanticBoxes = isDenseAutoCadDwg ? buildSemanticBoxesFromCadTexts(mergedTexts, s) : [];
 
-  // Render high-contrast CAD SVG preview once in browser for Vision & 1:1 2D floor underlay
-  const renderedSvgJpeg = svgPreview ? await renderSvgToHighResJpegBase64(svgPreview, 1900) : null;
+  // Render high-contrast CAD preview once in browser for Vision & 1:1 2D floor underlay (with schematic fallback for huge DWGs)
+  const renderedSvgJpeg =
+    (svgPreview ? await renderSvgToHighResJpegBase64(svgPreview, 1900) : null) ||
+    renderExtractedCadSchematicJpeg(
+      semanticBoxes.length >= 4 ? semanticBoxes : extracted.rawBoxes,
+      mergedTexts,
+      1600
+    );
   const blueprintUnderlay: FactoryBlueprintUnderlay | undefined =
-    renderedSvgJpeg && renderedSvgJpeg.length < 1_800_000
+    renderedSvgJpeg && renderedSvgJpeg.length < 1_400_000
       ? {
           dataUrl: `data:image/jpeg;base64,${renderedSvgJpeg}`,
           opacity: 0.34,
