@@ -146,6 +146,21 @@ export const EngineeringValidationCenterModule: React.FC = () => {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
                       <span>{issue.code}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-sans font-semibold ${
+                          issue.blocking === true || issue.severity === 'error'
+                            ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {issue.blocking === true || issue.severity === 'error'
+                          ? isAr
+                            ? 'مانع للتشغيل (Blocking)'
+                            : 'Blocking'
+                          : isAr
+                            ? 'استشاري (Advisory)'
+                            : 'Advisory'}
+                      </span>
                       {issue.resourceName && (
                         <span className="text-[10px] font-normal text-neutral-500">· {issue.resourceName}</span>
                       )}

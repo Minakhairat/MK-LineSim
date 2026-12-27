@@ -74,6 +74,8 @@ import {
   SpaghettiRoutingMetric,
 } from '../../engineering/spaghettiMilkRunEngine';
 import { exportExecutiveDecisionPdf } from '../../utils/reportExporter';
+import { computeStageCapacityProfile } from '../../engineering/capacityEngine';
+import { ResourceCalendarEngine } from '../../simulation/resourceCalendar';
 
 Chart.register(
   BarController,
@@ -90,6 +92,31 @@ Chart.register(
 );
 
 type DecisionTab = 'monteCarlo' | 'yamazumi' | 'physics' | 'economics' | 'fleet' | 'spaghetti' | 'calibration';
+
+function computeAchievableSlaDefault(proj: ReturnType<typeof useAppStore.getState>['project']): number {
+  const planned =
+    proj.simulationConfig.maxPlannedUnits > 0
+      ? proj.simulationConfig.maxPlannedUnits
+      : proj.products.reduce((s, p) => s + (p.targetQuantity || 0), 0) || 400;
+  if (!proj.stages.length || !(proj.simulationConfig.durationSec > 0)) return planned;
+  const cal = new ResourceCalendarEngine(proj.simulationConfig, proj.simulationConfig.durationSec);
+  const schedSec = Math.max(0, cal.getPlantCalendarMetrics(proj.layoutObjects, proj.simulationConfig.durationSec).scheduledProductionTimeSec);
+  if (schedSec <= 0) return planned;
+  let minUph = Infinity;
+  for (const st of proj.stages) {
+    const prof = computeStageCapacityProfile(st, proj.layoutObjects);
+    if (prof.theoreticalCapacityPerHour > 0 && prof.theoreticalCapacityPerHour < minUph) {
+      minUph = prof.theoreticalCapacityPerHour;
+    }
+  }
+  const theoUnits = Number.isFinite(minUph) ? Math.floor(minUph * (schedSec / 3600)) : planned;
+  const arrivalUnits =
+    proj.simulationConfig.arrivalIntervalSec > 0
+      ? Math.floor(schedSec / proj.simulationConfig.arrivalIntervalSec)
+      : planned;
+  const achievable = Math.max(1, Math.min(planned, theoUnits, arrivalUnits || theoUnits));
+  return achievable;
+}
 
 export const DecisionLabModule: React.FC = () => {
   const project = useAppStore((s) => s.project);
@@ -113,13 +140,9 @@ export const DecisionLabModule: React.FC = () => {
   const activeTab = useAppStore((s) => s.decisionLabTab);
   const setActiveTab = useAppStore((s) => s.setDecisionLabTab);
 
-  // Monte Carlo state
+  // Monte Carlo state (Item 9: default SLA target to achievable demand <= theoretical capacity)
   const [mcReplications, setMcReplications] = useState(20);
-  const [mcSlaTarget, setMcSlaTarget] = useState(
-    project.simulationConfig.maxPlannedUnits > 0
-      ? project.simulationConfig.maxPlannedUnits
-      : project.products.reduce((s, p) => s + (p.targetQuantity || 0), 0) || 400
-  );
+  const [mcSlaTarget, setMcSlaTarget] = useState(() => computeAchievableSlaDefault(project));
   const [mcBreakdowns, setMcBreakdowns] = useState(true);
   const [mcProcessDist, setMcProcessDist] = useState<ProcessingTimeDistribution>(
     project.simulationConfig.processingTimeDistribution || 'lognormal'
@@ -1436,6 +1459,31 @@ export const DecisionLabModule: React.FC = () => {
               </div>
             ) : (
               <>
+                {(baselineEconomics.isDefaultEconomics || baselineEconomics.calendarMismatchWarningEn) && (
+                  <div className="flex flex-col gap-2">
+                    {baselineEconomics.isDefaultEconomics && (
+                      <div
+                        role="note"
+                        data-testid="default-economics-banner"
+                        className="rounded border border-amber-300 bg-amber-50 px-3.5 py-2 text-[11px] text-amber-900 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
+                      >
+                        <strong>{isAr ? 'اقتصاديات افتراضية (Default Economics): ' : 'Default Economics: '}</strong>
+                        {isAr
+                          ? 'المشروع لم يُعرّف له بيانات اقتصادية مخصصة بعد — كل الأرقام المالية أدناه محسوبة بقيم افتراضية (ورديتان/يوم × 260 يوم). عدّل القيم أعلاه لتطابق مصنعك.'
+                          : 'This project has no custom economics block yet — all financial figures below use DEFAULT_FACTORY_ECONOMICS (2 shifts/day × 260 days). Edit the parameters above to match your plant.'}
+                      </div>
+                    )}
+                    {baselineEconomics.calendarMismatchWarningEn && (
+                      <div
+                        role="note"
+                        data-testid="economics-calendar-warning"
+                        className="rounded border border-sky-300 bg-sky-50 px-3.5 py-2 text-[11px] text-sky-950 dark:border-sky-800 dark:bg-sky-950/35 dark:text-sky-200"
+                      >
+                        {isAr ? baselineEconomics.calendarMismatchWarningAr : baselineEconomics.calendarMismatchWarningEn}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                   <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
                     <div className="text-[11px] text-neutral-500">{isAr ? 'تكلفة الوحدة السليمة' : 'Unit Production Cost'}</div>
@@ -1460,12 +1508,21 @@ export const DecisionLabModule: React.FC = () => {
                     </div>
                   </div>
                   <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">
-                    <div className="text-[11px] text-neutral-500">{isAr ? 'صافي الربح السنوي' : 'Annual Net Profit'}</div>
+                    <div className="text-[11px] text-neutral-500 flex items-center justify-between gap-1">
+                      <span>{isAr ? 'صافي الربح السنوي' : 'Annual Net Profit'}</span>
+                      {baselineEconomics.isDefaultEconomics && (
+                        <span className="rounded bg-amber-100 dark:bg-amber-950/60 px-1 py-0.5 text-[9px] font-semibold text-amber-800 dark:text-amber-300">
+                          {isAr ? 'افتراضي' : 'Default'}
+                        </span>
+                      )}
+                    </div>
                     <div className="mt-1 text-lg font-semibold font-mono-tabular text-emerald-700 dark:text-emerald-400">
                       {formatCurrency(baselineEconomics.annualNetProfit, economicsCfg.currency)}
                     </div>
                     <div className="text-[10px] text-neutral-500">
-                      {baselineEconomics.shiftsPerYear} {isAr ? 'وردية/سنة' : 'shifts/yr'}
+                      {isAr
+                        ? `${baselineEconomics.annualScheduledHours.toFixed(0)} س/سنة (${baselineEconomics.shiftsPerYear} وردية/سنة)`
+                        : `${baselineEconomics.annualScheduledHours.toFixed(0)} hrs/yr (${baselineEconomics.shiftsPerYear} shifts/yr)`}
                     </div>
                   </div>
                   <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3.5">

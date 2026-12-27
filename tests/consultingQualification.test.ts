@@ -102,12 +102,14 @@ test('Steady-State Warm-Up Exclusion: discards initial empty-line transient and 
   const ss = resWarm.steadyStateSummary!;
   assert.equal(ss.warmupSec, 3600);
   assert.ok(Math.abs(ss.observationWindowSec - (resWarm.simTimeSec - 3600)) < 1e-3);
-  assert.ok(ss.goodUnits > 0 && ss.goodUnits < resWarm.kpis.goodUnits);
-  // Steady-state hourly output after ramp-up should be >= full-shift hourly output (which includes empty-line ramp-up)
+  assert.ok(ss.goodUnits > 0 && resWarm.kpis.goodUnits === ss.goodUnits, 'Headline good units must match post-warm-up steady-state');
+  assert.ok(resWarm.kpis.goodUnits < resNoWarm.kpis.goodUnits, 'Warm-up exclusion must reduce headline good units compared to 0s warm-up');
+  // Steady-state hourly output after ramp-up should be >= full-shift (no warmup) hourly output
   assert.ok(
-    ss.hourlyOutput >= resWarm.kpis.hourlyOutput - 0.5,
-    `Steady-state rate (${ss.hourlyOutput.toFixed(2)}) should reflect removed ramp-up vs full shift (${resWarm.kpis.hourlyOutput.toFixed(2)})`
+    ss.hourlyOutput >= resNoWarm.kpis.hourlyOutput - 0.5,
+    `Steady-state rate (${ss.hourlyOutput.toFixed(2)}) should reflect removed ramp-up vs full shift (${resNoWarm.kpis.hourlyOutput.toFixed(2)})`
   );
+  assert.equal(resWarm.kpis.hourlyOutput, ss.hourlyOutput);
   assert.ok(ss.avgWip > 0 && ss.oeePct > 0 && ss.oeePct <= 100.1);
 
   // Validation catches invalid warmup >= duration

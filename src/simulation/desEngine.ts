@@ -376,7 +376,7 @@ export class DiscreteEventSimulationEngine {
     const hasFloorEquip = raw.layoutObjects.some(
       (o) =>
         o.rendering.visible &&
-        (o.kind === 'conveyor' || o.kind === 'workstation' || o.kind === 'machine' || o.kind === 'buffer')
+        (o.kind === 'workstation' || o.kind === 'machine' || o.kind === 'buffer')
     );
     if (!hasFloorEquip) {
       syncProductRoutes(raw);
@@ -1146,8 +1146,11 @@ export class DiscreteEventSimulationEngine {
           const waitUntilClear = (sEnter + reqPitch - axOther.sBelt) / speed;
           const baseShift = tr.startTime > candidateTime ? tr.startTime - candidateTime : 0;
           const extra = Math.max(0.05, baseShift + waitUntilClear);
-          delay += extra;
-          pushed = true;
+          const neededDelay = (candidateTime - now) + extra;
+          if (neededDelay > delay + 1e-6) {
+            delay = neededDelay;
+            pushed = true;
+          }
         }
       }
       if (!pushed) break;
@@ -2311,6 +2314,9 @@ export class DiscreteEventSimulationEngine {
           ev.type === 'MachineStarted' ||
           ev.type === 'PlannedMaintenanceCompleted'
         ) {
+          for (let i = this.project.stages.length - 1; i >= 0; i--) {
+            this.retryBlockedUpstreamForStage(this.project.stages[i].id, ev.timestamp);
+          }
           this.tryDispatchAllStages(ev.timestamp);
           this.resumeWaitingSourceIfReady(ev.timestamp);
         }
@@ -6399,6 +6405,7 @@ export class DiscreteEventSimulationEngine {
     const avgBufferOccupancyPct =
       stageAnalytics.length > 0 ? sumBufferOcc / stageAnalytics.length : 0;
 
+    // Item 22: Emit the actual WIP for each hour from the WIP time series (not the repeated whole-run average)
     const totalHourCount = Math.max(1, Math.ceil(simTime / 3600));
     const hourlySeries: HourlyProductionPoint[] = [];
     let cumActual = 0;
@@ -6409,6 +6416,28 @@ export class DiscreteEventSimulationEngine {
       const plannedCum = Math.round(
         (planned * Math.min(h * 3600, simTime)) / Math.max(1, this.project.simulationConfig.durationSec)
       );
+      const hrStartSec = (h - 1) * 3600;
+      const hrEndSec = Math.min(h * 3600, simTime);
+      // Prefer the WIP sample right at the hour mark (matches WIP chart point), else average within that hour
+      let hourWip = avgWip;
+      let exactMark: WipTimePoint | undefined;
+      let sumInHour = 0;
+      let countInHour = 0;
+      for (let wi = 0; wi < this.wipSeries.length; wi++) {
+        const pt = this.wipSeries[wi];
+        if (Math.abs(pt.timeSec - hrEndSec) <= 1.0) {
+          exactMark = pt;
+        }
+        if (pt.timeSec > hrStartSec - 1e-6 && pt.timeSec <= hrEndSec + 1e-6) {
+          sumInHour += pt.wip;
+          countInHour++;
+        }
+      }
+      if (exactMark) {
+        hourWip = exactMark.wip;
+      } else if (countInHour > 0) {
+        hourWip = sumInHour / countInHour;
+      }
       hourlySeries.push({
         hourIndex: h,
         label: `Hr ${h}`,
@@ -6416,7 +6445,7 @@ export class DiscreteEventSimulationEngine {
         actualCumulative: cumActual,
         hourlyGood: hGood,
         hourlyScrap: hScrap,
-        avgWip: avgWip,
+        avgWip: hourWip,
       });
     }
 
@@ -6565,9 +6594,17 @@ export class DiscreteEventSimulationEngine {
       linePropagatedDowntimeSec,
     });
 
-    if (this.changeoverCount > 0 || (this.project.simulationConfig.changeoverMatrix?.length ?? 0) > 0 || (this.project.simulationConfig.defaultChangeoverSec ?? 0) > 0) {
+    // Item 7: Bound line changeover time strictly by the active horizon; keep per-stage sum separately as diagnostic
+    if (
+      this.changeoverCount > 0 ||
+      (this.project.simulationConfig.changeoverMatrix?.length ?? 0) > 0 ||
+      (this.project.simulationConfig.defaultChangeoverSec ?? 0) > 0
+    ) {
       kpis.changeoverCount = this.changeoverCount;
-      kpis.totalChangeoverTimeSec = this.totalChangeoverTimeSec;
+      kpis.perStageChangeoverSumSec = this.totalChangeoverTimeSec;
+      const maxHorizonBound = Math.max(0, kpis.scheduledProductionTimeSec ?? simTime);
+      // Item 7: Keep line-level changeover time bounded by active horizon, with raw per-stage sum exposed separately
+      kpis.totalChangeoverTimeSec = Math.min(maxHorizonBound, this.totalChangeoverTimeSec);
     }
 
     const crewSize = Math.max(0, Math.round(Number(this.project.simulationConfig.maintenanceCrewSize || 0)));
@@ -6584,11 +6621,18 @@ export class DiscreteEventSimulationEngine {
       kpis.maxMaintenanceQueueLength = this.maxMaintenanceQueueLength;
     }
 
-    // Exact Steady-State Warm-Up Exclusion Summary over [warmupSec, simTime]
+    // Item 2: Exact Steady-State Warm-Up Exclusion over [warmupSec, simTime] — applied to headline KPIs, charts & summary
     let steadyStateSummary: SteadyStateWarmupSummary | undefined;
+    let finalHourlySeries = hourlySeries;
+    let finalWipSeries = this.wipSeries;
     const warmupSec = Math.max(0, Number(this.project.simulationConfig.warmupSec || 0));
-    if (warmupSec > 0 && simTime > warmupSec + 1e-3) {
-      const obsWindowSec = simTime - warmupSec;
+    const applyWarmup = warmupSec > 0 && simTime > warmupSec + 1e-3;
+    const obsStartSec = applyWarmup ? warmupSec : 0;
+    const obsWindowSec = applyWarmup ? simTime - warmupSec : simTime;
+    kpis.warmupExcludedSec = obsStartSec;
+    kpis.observationWindowSec = obsWindowSec;
+
+    if (applyWarmup) {
       let ssGood = 0;
       let ssScrap = 0;
       let ssLeadSum = 0;
@@ -6627,6 +6671,7 @@ export class DiscreteEventSimulationEngine {
       const ssSetupSec = wSumSS > 0 ? wSetupSS / wSumSS : 0;
       const ssPlannedDownSec = Math.max(0, obsWindowSec - ssSchedSec);
       const idealCycle = kpis.theoreticalBottleneckCycleSec || timingAuditForLine.bottleneckCycleSec || 0;
+      // Single OEE path with unified >100.05% anomaly flag
       const ssOee = computeOeeMetrics({
         calendarTimeSec: obsWindowSec,
         plannedDowntimeSec: ssPlannedDownSec,
@@ -6637,19 +6682,241 @@ export class DiscreteEventSimulationEngine {
         goodUnitsProduced: ssGood,
       });
 
+      const ssHourlyOutput = ssSchedSec > 1e-6 ? ssGood / (ssSchedSec / 3600) : 0;
       steadyStateSummary = {
         warmupSec,
         observationWindowSec: obsWindowSec,
         goodUnits: ssGood,
         scrappedUnits: ssScrap,
-        hourlyOutput: ssSchedSec > 1e-6 ? ssGood / (ssSchedSec / 3600) : 0,
+        hourlyOutput: ssHourlyOutput,
         avgLeadTimeSec: ssAvgLead,
         avgWip: ssAvgWip,
         availabilityPct: ssOee.availabilityPct,
         performancePct: ssOee.performancePct,
+        rawPerformancePct: ssOee.rawPerformancePct,
+        performanceAnomaly: ssOee.performanceAnomaly,
+        ...(ssOee.performanceAnomalyReason ? { performanceAnomalyReason: ssOee.performanceAnomalyReason } : {}),
         qualityPct: ssOee.qualityPct,
         oeePct: ssOee.oeePct,
       };
+
+      // Exclude warm-up window from every headline KPI so headline matches steadyStateSummary 1:1
+      const simShifts = Math.max(1, kpis.simulatedShiftCount ?? 1);
+      const shiftsPerDay = Math.max(1, kpis.calendarSummary?.shiftsPerDay ?? 1);
+      const workDaysWk = Math.max(1, Math.min(7, Math.round(this.project.simulationConfig.workingDaysPerWeek ?? 7)));
+      kpis.goodUnits = ssGood;
+      kpis.defectiveUnits = ssScrap;
+      kpis.actualProduction = ssTotal;
+      kpis.hourlyOutput = ssHourlyOutput;
+      kpis.throughputPerHour = ssHourlyOutput;
+      kpis.unitsPerShift = ssGood / simShifts;
+      kpis.unitsPerDay = kpis.unitsPerShift * shiftsPerDay;
+      kpis.unitsPerWeek = kpis.unitsPerDay * workDaysWk;
+      kpis.avgLeadTimeSec = ssAvgLead;
+      kpis.avgWip = ssAvgWip;
+      kpis.avgCycleTimeSec = ssGood > 0 && ssSchedSec > 0 ? ssSchedSec / ssGood : 0;
+      kpis.calendarTimeSec = obsWindowSec;
+      kpis.scheduledProductionTimeSec = ssSchedSec;
+      kpis.plannedDowntimeSec = ssPlannedDownSec;
+      kpis.unplannedDowntimeSec = ssDownSec;
+      kpis.operatingTimeSec = ssOee.operatingTimeSec;
+      kpis.availabilityPct = ssOee.availabilityPct;
+      kpis.performancePct = ssOee.performancePct;
+      kpis.rawPerformancePct = ssOee.rawPerformancePct;
+      kpis.performanceAnomaly = ssOee.performanceAnomaly;
+      if (ssOee.performanceAnomalyReason) {
+        kpis.performanceAnomalyReason = ssOee.performanceAnomalyReason;
+      } else {
+        delete kpis.performanceAnomalyReason;
+      }
+      kpis.qualityPct = ssOee.qualityPct;
+      kpis.oeePct = ssOee.oeePct;
+      if (kpis.totalPlannedProduction > 0) {
+        kpis.productionAttainmentPct = (ssGood / kpis.totalPlannedProduction) * 100;
+      }
+
+      // Filter hourlySeries & wipSeries to cover strictly the post-warm-up observation window
+      const startHourIdx = Math.floor(warmupSec / 3600) + 1;
+      let ssCum = 0;
+      finalHourlySeries = hourlySeries
+        .filter((pt) => pt.hourIndex >= startHourIdx)
+        .map((pt, idx) => {
+          ssCum += pt.hourlyGood;
+          return {
+            ...pt,
+            actualCumulative: ssCum,
+            plannedCumulative: Math.round(
+              (kpis.totalPlannedProduction * (idx + 1)) / Math.max(1, totalHourCount - startHourIdx + 1)
+            ),
+          };
+        });
+      finalWipSeries = this.wipSeries.filter((pt) => pt.timeSec >= warmupSec - 1e-6);
+    }
+
+    // Package 1 (V-3): Exact Little's Law reconciliation over [obsStartSec, simTime]
+    {
+      let goodResArea = 0;
+      let scrapResArea = 0;
+      let unfinishedResArea = 0;
+      for (const ent of this.entities.values()) {
+        if (ent.absorbedIntoEntityId) continue;
+        const u = Math.max(1, ent.batchCount ?? 1);
+        const exitT = ent.completedAt ?? ent.scrappedAt ?? simTime;
+        const overlapStart = Math.max(obsStartSec, ent.createdAt);
+        const overlapEnd = Math.min(simTime, exitT);
+        const resDt = Math.max(0, overlapEnd - overlapStart) * u;
+        if (resDt <= 0) continue;
+        if (ent.completedAt !== undefined && !ent.scrapped) {
+          goodResArea += resDt;
+        } else if (ent.scrapped) {
+          scrapResArea += resDt;
+        } else {
+          unfinishedResArea += resDt;
+        }
+      }
+      const totalResArea = Math.max(1e-9, goodResArea + scrapResArea + unfinishedResArea);
+      const unfinishedWipSharePct = (unfinishedResArea / totalResArea) * 100;
+      const scrapWipSharePct = (scrapResArea / totalResArea) * 100;
+      const schedSec = kpis.scheduledProductionTimeSec ?? obsWindowSec;
+      const scheduledVsCalendarDiffPct =
+        obsWindowSec > 1e-6 ? (Math.abs(obsWindowSec - schedSec) / obsWindowSec) * 100 : 0;
+
+      const reportedAvgWip = kpis.avgWip;
+      const impliedWipFromGoodRate =
+        kpis.hourlyOutput > 0 && kpis.avgLeadTimeSec > 0
+          ? (kpis.hourlyOutput * kpis.avgLeadTimeSec) / 3600
+          : 0;
+      const gapPct =
+        reportedAvgWip > 1e-6
+          ? ((impliedWipFromGoodRate - reportedAvgWip) / reportedAvgWip) * 100
+          : 0;
+      const closesWithin2Pct = reportedAvgWip <= 1e-6 || Math.abs(gapPct) <= 2.0;
+
+      let reasonEn: string | undefined;
+      let reasonAr: string | undefined;
+      if (!closesWithin2Pct) {
+        const causesEn: string[] = [];
+        const causesAr: string[] = [];
+        if (unfinishedWipSharePct >= 3) {
+          causesEn.push(
+            `unfinished/transient WIP accumulation (${kpis.currentWip} units still in system, ${unfinishedWipSharePct.toFixed(1)}% of WIP-time)`
+          );
+          causesAr.push(
+            `تراكم وحدات غير مكتملة داخل الخط (${kpis.currentWip} وحدة، تمثل ${unfinishedWipSharePct.toFixed(1)}% من زمن الـ WIP)`
+          );
+        }
+        if (scrapWipSharePct >= 1.5 || kpis.defectiveUnits > 0) {
+          causesEn.push(`scrapped units (${kpis.defectiveUnits} units exited before completion)`);
+          causesAr.push(`الهالك (${kpis.defectiveUnits} وحدة خرجت قبل الاكتمال)`);
+        }
+        if (scheduledVsCalendarDiffPct >= 1.5) {
+          causesEn.push(
+            `breaks/off-shift pauses (${scheduledVsCalendarDiffPct.toFixed(1)}% difference between calendar WIP window and scheduled throughput window)`
+          );
+          causesAr.push(
+            `فترات الراحة وخارج الوردية (فرق ${scheduledVsCalendarDiffPct.toFixed(1)}% بين زمن التقويم وزمن الإنتاج المجدول)`
+          );
+        }
+        if ((kpis.reworkUnits ?? 0) > 0 || (kpis.totalBatchesCompleted ?? 0) > 0) {
+          causesEn.push('batching and/or rework loops');
+          causesAr.push('التجميع بالدفعات أو حلقات إعادة التشغيل');
+        }
+        if (causesEn.length === 0) {
+          causesEn.push('finite-horizon start/end boundary transient');
+          causesAr.push('تأثير بداية ونهاية أفق المحاكاة المحدود');
+        }
+        reasonEn = `Little's Law gap (${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(1)}%): λ×W = ${impliedWipFromGoodRate.toFixed(1)} vs avg WIP = ${reportedAvgWip.toFixed(1)} due to ${causesEn.join('; ')}.`;
+        reasonAr = `فرق قانون ليتل (${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(1)}%): λ×W = ${impliedWipFromGoodRate.toFixed(1)} مقابل متوسط WIP = ${reportedAvgWip.toFixed(1)} بسبب ${causesAr.join('؛ ')}.`;
+      }
+
+      kpis.littleLawAudit = {
+        impliedWipFromGoodRate,
+        reportedAvgWip,
+        gapPct,
+        closesWithin2Pct,
+        unfinishedWipSharePct,
+        scrapWipSharePct,
+        scheduledVsCalendarDiffPct,
+        ...(reasonEn ? { reasonEn, reasonAr } : {}),
+      };
+    }
+
+    // Package 3 (Item 12): Operator-constrained theoretical capacity & binding constraint explanation
+    {
+      let minOpConstrainedCap = Infinity;
+      let opConstrainedStageName = '';
+      for (const st of this.project.stages) {
+        const cp = stageCapacityProfiles.get(st.id);
+        if (!cp || !(cp.theoreticalCapacityPerHour > 0)) continue;
+        const reqOpsPerServer = Math.max(0, st.requiredWorkers || 0);
+        if (reqOpsPerServer <= 0) {
+          if (cp.theoreticalCapacityPerHour < minOpConstrainedCap) {
+            minOpConstrainedCap = cp.theoreticalCapacityPerHour;
+          }
+          continue;
+        }
+        const assignedWorkersCount = this.project.workers.filter((w) =>
+          w.assignedStageIds.includes(st.id)
+        ).length;
+        const maxConcurrentByWorkers =
+          assignedWorkersCount > 0
+            ? Math.floor(assignedWorkersCount / reqOpsPerServer)
+            : 0;
+        const effectiveParallel = Math.min(cp.parallelServers, Math.max(0, maxConcurrentByWorkers));
+        const perServerRate = cp.parallelServers > 0 ? cp.theoreticalCapacityPerHour / cp.parallelServers : 0;
+        const opCapHr = effectiveParallel * perServerRate;
+        if (opCapHr < minOpConstrainedCap) {
+          minOpConstrainedCap = opCapHr;
+          if (effectiveParallel < cp.parallelServers) {
+            opConstrainedStageName = st.name;
+          }
+        }
+      }
+      if (Number.isFinite(minOpConstrainedCap) && minOpConstrainedCap < Infinity) {
+        kpis.operatorConstrainedCapacityPerHour = minOpConstrainedCap;
+      }
+
+      const theoCap = kpis.theoreticalThroughputPerHour ?? 0;
+      if (theoCap > 1e-6 && kpis.hourlyOutput < theoCap * 0.97) {
+        const gapPct = ((theoCap - kpis.hourlyOutput) / theoCap) * 100;
+        const reasonsEn: string[] = [];
+        const reasonsAr: string[] = [];
+        if (
+          kpis.operatorConstrainedCapacityPerHour !== undefined &&
+          kpis.operatorConstrainedCapacityPerHour < theoCap * 0.99
+        ) {
+          reasonsEn.push(
+            `operator contention at "${opConstrainedStageName || kpis.bottleneckStageName || 'bottleneck'}" (operator-constrained ceiling: ${kpis.operatorConstrainedCapacityPerHour.toFixed(1)} u/hr vs machine ceiling ${theoCap.toFixed(1)} u/hr)`
+          );
+          reasonsAr.push(
+            `تزاحم العمالة في "${opConstrainedStageName || kpis.bottleneckStageName || 'نقطة الخنق'}" (سقف العمالة ${kpis.operatorConstrainedCapacityPerHour.toFixed(1)} وحدة/س مقابل سقف الماكينات ${theoCap.toFixed(1)} وحدة/س)`
+          );
+        }
+        const totalWalkSec = workerAnalytics.reduce((s, w) => s + w.walkingTimeSec, 0);
+        const totalBusySec = workerAnalytics.reduce((s, w) => s + w.busyTimeSec, 0);
+        if (totalWalkSec > 0 && totalWalkSec / Math.max(1, totalWalkSec + totalBusySec) >= 0.03) {
+          reasonsEn.push(`operator travel (${Math.round(totalWalkSec)}s walking)`);
+          reasonsAr.push(`زمن تنقّل العمال (${Math.round(totalWalkSec)} ثانية مشي)`);
+        }
+        if ((kpis.unplannedDowntimeSec ?? 0) > 10) {
+          reasonsEn.push(`unplanned downtime (${((kpis.unplannedDowntimeSec ?? 0) / 60).toFixed(1)} min)`);
+          reasonsAr.push(`أعطال غير مخططة (${((kpis.unplannedDowntimeSec ?? 0) / 60).toFixed(1)} دقيقة)`);
+        }
+        if (kpis.totalBlockedTimeSec > 60) {
+          reasonsEn.push(`downstream blocking (${(kpis.totalBlockedTimeSec / 60).toFixed(1)} min total)`);
+          reasonsAr.push(`حجب من المراحل التالية (${(kpis.totalBlockedTimeSec / 60).toFixed(1)} دقيقة)`);
+        }
+        if (kpis.defectiveUnits > 0) {
+          reasonsEn.push(`scrap loss (${kpis.defectiveUnits} units)`);
+          reasonsAr.push(`فاقد الهالك (${kpis.defectiveUnits} وحدة)`);
+        }
+        if (reasonsEn.length === 0) {
+          reasonsEn.push('pipeline ramp-up / arrival cadence / buffer coupling');
+          reasonsAr.push('زمن امتلاء الخط أو وتيرة التغذية أو سعة المخازن البينية');
+        }
+        kpis.capacityGapReasonEn = `Measured rate (${kpis.hourlyOutput.toFixed(1)} u/hr) is ${gapPct.toFixed(1)}% below theoretical machine capacity (${theoCap.toFixed(1)} u/hr) due to: ${reasonsEn.join('; ')}.`;
+        kpis.capacityGapReasonAr = `المعدل الفعلي (${kpis.hourlyOutput.toFixed(1)} وحدة/س) أقل بـ ${gapPct.toFixed(1)}% من السعة النظرية للماكينات (${theoCap.toFixed(1)} وحدة/س) بسبب: ${reasonsAr.join('؛ ')}.`;
+      }
     }
 
     return {
@@ -6661,8 +6928,8 @@ export class DiscreteEventSimulationEngine {
       resourceAnalytics,
       workerAnalytics,
       productAnalytics,
-      hourlySeries,
-      wipSeries: this.wipSeries,
+      hourlySeries: finalHourlySeries,
+      wipSeries: finalWipSeries,
       recentEvents: this.eventLog.slice(-150),
       totalEventsExecuted: this.totalEventsExecuted,
       stallWarnings:

@@ -1447,7 +1447,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       validationIssues = get().validationIssues;
     } else {
       const hasFloorEquip = project.layoutObjects.some(
-        (o) => o.rendering.visible && (o.kind === 'conveyor' || o.kind === 'workstation' || o.kind === 'machine')
+        (o) => o.rendering.visible && (o.kind === 'workstation' || o.kind === 'machine' || o.kind === 'buffer')
       );
       if (
         hasFloorEquip &&
@@ -1477,7 +1477,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Always re-run synchronous validation against current project state before launching DES
     validationIssues = validateProject(project);
     set({ validationIssues });
-    const errors = validationIssues.filter((i) => i.severity === 'error');
+    const errors = validationIssues.filter((i) => i.blocking === true || i.severity === 'error');
     if (errors.length > 0) {
       const err0 = errors[0];
       const msg = language === 'ar' ? err0.messageAr || err0.message : err0.message;
@@ -1699,7 +1699,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       validationIssues = get().validationIssues;
     } else {
       const hasFloorEquip = project.layoutObjects.some(
-        (o) => o.rendering.visible && (o.kind === 'conveyor' || o.kind === 'workstation' || o.kind === 'machine')
+        (o) => o.rendering.visible && (o.kind === 'workstation' || o.kind === 'machine' || o.kind === 'buffer')
       );
       if (
         hasFloorEquip &&
@@ -1729,7 +1729,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Always validate freshly against the exact project state before worker launch
     validationIssues = validateProject(project);
     set({ validationIssues });
-    const errors = validationIssues.filter((i) => i.severity === 'error');
+    const errors = validationIssues.filter((i) => i.blocking === true || i.severity === 'error');
     if (errors.length > 0) {
       const err0 = errors[0];
       const msg = language === 'ar' ? err0.messageAr || err0.message : err0.message;

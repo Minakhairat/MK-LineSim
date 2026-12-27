@@ -493,7 +493,7 @@ export function autoWireProjectForSimulation(project: ProjectData, forceSequenti
     };
   };
 
-  if (processObjs.length === 0 && orderedConveyors.length > 0) {
+  if (forceSequential && processObjs.length === 0 && orderedConveyors.length > 0) {
     const firstConv = orderedConveyors[0];
     const lastConv = orderedConveyors[orderedConveyors.length - 1];
     const st1Id = uid('stg_in');
