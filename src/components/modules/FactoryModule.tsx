@@ -42,12 +42,31 @@ export const FactoryModule: React.FC = () => {
   const [editingColId, setEditingColId] = useState<string | null>(null);
   const [editingOpenId, setEditingOpenId] = useState<string | null>(null);
 
+  const [dimWarning, setDimWarning] = useState<string | null>(null);
   const { factory } = project;
   const unit = factory.unit;
+  const isAr = language === 'ar';
+
+  const DIM_LIMITS_M: Record<'lengthM' | 'widthM' | 'heightM', { min: number; max: number }> = {
+    lengthM: { min: 4, max: 600 },
+    widthM: { min: 4, max: 400 },
+    heightM: { min: 2.5, max: 35 },
+  };
 
   const handleDimChange = (field: 'lengthM' | 'widthM' | 'heightM', rawVal: number) => {
-    if (Number.isNaN(rawVal) || rawVal <= 0) return;
-    updateFactory({ [field]: Math.max(2, toMeters(rawVal, unit)) });
+    if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+    const meters = toMeters(rawVal, unit);
+    const { min, max } = DIM_LIMITS_M[field];
+    if (meters < min || meters > max) {
+      setDimWarning(
+        isAr
+          ? `تم ضبط القيمة ضمن النطاق الهندسي المسموح (${min}–${max} متر) لمنع تجمّد العرض 3D.`
+          : `Clamped to safe engineering range (${min}–${max} m) to keep 2D/3D viewport stable.`
+      );
+    } else {
+      setDimWarning(null);
+    }
+    updateFactory({ [field]: Math.max(min, Math.min(max, meters)) });
   };
 
   return (
@@ -76,6 +95,8 @@ export const FactoryModule: React.FC = () => {
             </span>
             <input
               type="number"
+              min={fromMeters(4, unit)}
+              max={fromMeters(600, unit)}
               value={Number(fromMeters(factory.lengthM, unit).toFixed(unit === 'm' ? 2 : 0))}
               onChange={(e) => handleDimChange('lengthM', parseFloat(e.target.value))}
               className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-1 font-mono-tabular"
@@ -87,6 +108,8 @@ export const FactoryModule: React.FC = () => {
             </span>
             <input
               type="number"
+              min={fromMeters(4, unit)}
+              max={fromMeters(400, unit)}
               value={Number(fromMeters(factory.widthM, unit).toFixed(unit === 'm' ? 2 : 0))}
               onChange={(e) => handleDimChange('widthM', parseFloat(e.target.value))}
               className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-1 font-mono-tabular"
@@ -98,12 +121,28 @@ export const FactoryModule: React.FC = () => {
             </span>
             <input
               type="number"
+              min={fromMeters(2.5, unit)}
+              max={fromMeters(35, unit)}
               value={Number(fromMeters(factory.heightM, unit).toFixed(unit === 'm' ? 2 : 0))}
               onChange={(e) => handleDimChange('heightM', parseFloat(e.target.value))}
               className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-1 font-mono-tabular"
             />
           </label>
         </div>
+        <div className="text-[10px] text-neutral-500 font-mono-tabular">
+          {isAr
+            ? 'النطاق المسموح: الطول 4–600م · العرض 4–400م · الارتفاع 2.5–35م'
+            : 'Allowed range: Length 4–600m · Width 4–400m · Height 2.5–35m'}
+        </div>
+        {dimWarning && (
+          <div
+            role="alert"
+            data-testid="factory-dim-warning"
+            className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 px-2 py-1 text-[10px] font-medium text-amber-900 dark:text-amber-200"
+          >
+            {dimWarning}
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 items-center pt-1 min-w-0">
           <label className="flex flex-col gap-1 min-w-0">

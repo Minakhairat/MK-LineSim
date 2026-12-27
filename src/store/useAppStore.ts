@@ -113,6 +113,7 @@ interface AppState {
   saveStatus: 'saved' | 'saving' | 'unsaved';
   lastSavedAt: string | null;
   toastMessage: { text: string; type: 'info' | 'error' | 'success' } | null;
+  lastImportError: string | null;
 
   validationIssues: ValidationIssue[];
 
@@ -123,6 +124,8 @@ interface AppState {
   simWorkerBusy: boolean;
   simWorkerProgressPct: number;
   simActiveRequestId: string | null;
+  /** True when the project was edited after the last simulation run so displayed KPIs are stale. */
+  resultsStale: boolean;
 
   // Decision Lab & Guided Mode shared state (controllable by UI & AI Agent)
   decisionLabTab: DecisionLabTabId;
@@ -138,6 +141,7 @@ interface AppState {
   bootstrap: () => Promise<void>;
   setToast: (text: string, type?: 'info' | 'error' | 'success') => void;
   clearToast: () => void;
+  clearImportError: () => void;
   setTheme: (theme: AppTheme) => void;
   setLanguage: (lang: AppLanguage) => void;
   setActiveModule: (mod: WorkspaceModuleId) => void;
@@ -306,6 +310,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   saveStatus: 'saved',
   lastSavedAt: null,
   toastMessage: null,
+  lastImportError: null,
 
   validationIssues: validateProject(initialProject),
 
@@ -315,6 +320,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   simWorkerBusy: false,
   simWorkerProgressPct: 0,
   simActiveRequestId: null,
+  resultsStale: false,
 
   decisionLabTab: 'monteCarlo',
   latestMonteCarloReport: null,
@@ -409,10 +415,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (get().toastMessage?.text === text) {
         set({ toastMessage: null });
       }
-    }, 3600);
+    }, type === 'error' ? 6000 : 3600);
   },
 
   clearToast: () => set({ toastMessage: null }),
+  clearImportError: () => set({ lastImportError: null }),
 
   setTheme: (theme) => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -632,6 +639,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine: engine,
       simSnapshot: engine.getSnapshot(),
       simAllEvents: [],
+      resultsStale: false,
       saveStatus: 'saved',
     }));
   },
@@ -650,6 +658,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine: engine,
       simSnapshot: engine.getSnapshot(),
       simAllEvents: [],
+      resultsStale: false,
     });
   },
 
@@ -707,7 +716,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   deleteProjectById: async (id) => {
     const { projectsList, project } = get();
     if (projectsList.length <= 1) {
-      get().setToast('Cannot delete the only project in workspace.', 'error');
+      get().setToast(
+        get().language === 'ar'
+          ? 'لا يمكن حذف المشروع الوحيد في مساحة العمل.'
+          : 'Cannot delete the only project in workspace.',
+        'error'
+      );
       return;
     }
     await deleteProjectFromDb(id);
@@ -721,6 +735,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         validationIssues: validateProject(nextProj),
         simEngine: engine,
         simSnapshot: engine.getSnapshot(),
+        resultsStale: false,
       });
     } else {
       set({ projectsList: remaining });
@@ -728,8 +743,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   importProjectJson: async (rawText) => {
+    const isAr = get().language === 'ar';
     try {
-      const parsed = JSON.parse(rawText);
+      const trimmed = (rawText || '').trim();
+      if (!trimmed) {
+        const msg = isAr
+          ? 'الملف فارغ — يرجى اختيار ملف مشروع MK LineSim بصيغة JSON صالحة.'
+          : 'File is empty — please select a valid MK LineSim project JSON file.';
+        set({ lastImportError: msg });
+        get().setToast(msg, 'error');
+        return false;
+      }
+      const parsed = JSON.parse(trimmed);
       const migrated = migrateProjectSchema(parsed);
       migrated.id = uid('proj');
       migrated.updatedAt = new Date().toISOString();
@@ -744,19 +769,29 @@ export const useAppStore = create<AppState>((set, get) => ({
         validationIssues: validateProject(migrated),
         simEngine: engine,
         simSnapshot: engine.getSnapshot(),
+        simAllEvents: [],
+        resultsStale: false,
+        lastImportError: null,
       }));
       const hasNotes = (migrated.importNotes?.length ?? 0) > 0;
       get().setToast(
         hasNotes
-          ? get().language === 'ar'
+          ? isAr
             ? `اتفتح المشروع "${migrated.name}" بافتراضات: راجع الملاحظة في التحليلات قبل ما تعتمد على النتائج`
             : `Imported project "${migrated.name}" with assumptions: see the note in Analytics before relying on results`
+          : isAr
+          ? `تم استيراد المشروع "${migrated.name}"`
           : `Imported project "${migrated.name}"`,
         hasNotes ? 'info' : 'success'
       );
       return true;
     } catch (err) {
-      get().setToast(err instanceof Error ? err.message : 'Invalid project JSON file', 'error');
+      const rawDetail = err instanceof Error ? err.message : 'Invalid JSON';
+      const msg = isAr
+        ? `فشل استيراد ملف المشروع JSON: ${rawDetail}`
+        : `Failed to import project JSON: ${rawDetail}`;
+      set({ lastImportError: msg });
+      get().setToast(msg, 'error');
       return false;
     }
   },
@@ -828,15 +863,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     next.updatedAt = new Date().toISOString();
 
     const issues = validateProject(next);
-    const shouldRefreshIdleEngine = get().simSnapshot.status === 'idle' || get().simSnapshot.clockSec === 0;
+    const snap = get().simSnapshot;
+    const hadSimResults = Boolean(prev.lastSimulationResult || snap.result || snap.clockSec > 0);
+    const shouldRefreshIdleEngine = snap.status === 'idle' || snap.clockSec === 0;
     const nextEngine = shouldRefreshIdleEngine ? new DiscreteEventSimulationEngine(next) : null;
 
     set((s) => ({
       project: next,
-      undoStack: skipHistory ? s.undoStack : [...s.undoStack.slice(-39), prev],
+      undoStack: skipHistory ? s.undoStack : [...s.undoStack.slice(-59), prev],
       redoStack: skipHistory ? s.redoStack : [],
       validationIssues: issues,
       saveStatus: 'unsaved',
+      resultsStale: hadSimResults ? true : s.resultsStale,
       ...(nextEngine
         ? {
             simEngine: nextEngine,
@@ -856,14 +894,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { undoStack, project, redoStack, simSnapshot } = get();
     if (undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1];
+    const hadSimResults = Boolean(project.lastSimulationResult || simSnapshot.result || simSnapshot.clockSec > 0);
     const shouldRefresh = simSnapshot.status === 'idle' || simSnapshot.clockSec === 0;
     const nextEngine = shouldRefresh ? new DiscreteEventSimulationEngine(previous) : null;
-    set({
+    set((s) => ({
       project: previous,
       undoStack: undoStack.slice(0, -1),
       redoStack: [...redoStack, project],
       validationIssues: validateProject(previous),
       saveStatus: 'unsaved',
+      resultsStale: hadSimResults ? true : s.resultsStale,
       ...(nextEngine
         ? {
             simEngine: nextEngine,
@@ -871,21 +911,23 @@ export const useAppStore = create<AppState>((set, get) => ({
             simAllEvents: [],
           }
         : {}),
-    });
+    }));
   },
 
   redo: () => {
     const { redoStack, project, undoStack, simSnapshot } = get();
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
+    const hadSimResults = Boolean(project.lastSimulationResult || simSnapshot.result || simSnapshot.clockSec > 0);
     const shouldRefresh = simSnapshot.status === 'idle' || simSnapshot.clockSec === 0;
     const nextEngine = shouldRefresh ? new DiscreteEventSimulationEngine(next) : null;
-    set({
+    set((s) => ({
       project: next,
       redoStack: redoStack.slice(0, -1),
       undoStack: [...undoStack, project],
       validationIssues: validateProject(next),
       saveStatus: 'unsaved',
+      resultsStale: hadSimResults ? true : s.resultsStale,
       ...(nextEngine
         ? {
             simEngine: nextEngine,
@@ -893,12 +935,22 @@ export const useAppStore = create<AppState>((set, get) => ({
             simAllEvents: [],
           }
         : {}),
-    });
+    }));
   },
 
   updateFactory: (partial) =>
     get().commitProjectEdit((draft) => {
-      Object.assign(draft.factory, partial);
+      const sanitized = { ...partial };
+      if (sanitized.lengthM !== undefined) {
+        sanitized.lengthM = Math.max(4, Math.min(600, Number.isFinite(sanitized.lengthM) ? sanitized.lengthM : draft.factory.lengthM));
+      }
+      if (sanitized.widthM !== undefined) {
+        sanitized.widthM = Math.max(4, Math.min(400, Number.isFinite(sanitized.widthM) ? sanitized.widthM : draft.factory.widthM));
+      }
+      if (sanitized.heightM !== undefined) {
+        sanitized.heightM = Math.max(2.5, Math.min(35, Number.isFinite(sanitized.heightM) ? sanitized.heightM : draft.factory.heightM));
+      }
+      Object.assign(draft.factory, sanitized);
     }),
 
   addZone: (zone) =>
@@ -1053,17 +1105,40 @@ export const useAppStore = create<AppState>((set, get) => ({
   quickAddProductAndRun: (product, startLive = true) => {
     const { commitProjectEdit, startSimulation, language, setToast } = get();
     commitProjectEdit((draft) => {
+      const prevPrimary = draft.products[0];
       const next = structuredClone(product);
-      draft.products.unshift(next);
-      const wired = autoWireProjectForSimulation(draft).updated;
-      wired.products[0].routeStageIds = wired.stages.map((s) => s.id);
-      wired.simulationConfig.maxPlannedUnits = Math.max(1, wired.products[0].targetQuantity || 300);
-      Object.assign(draft, wired);
+      if (draft.stages.length > 0) {
+        if (!next.routeStageIds || next.routeStageIds.length === 0) {
+          next.routeStageIds =
+            prevPrimary && prevPrimary.routeStageIds.length > 0
+              ? [...prevPrimary.routeStageIds]
+              : draft.stages.map((s) => s.id);
+        }
+        if (prevPrimary?.routingMode === 'manual') {
+          next.routingMode = 'manual';
+          next.entryStageIds =
+            prevPrimary.entryStageIds && prevPrimary.entryStageIds.length > 0
+              ? [...prevPrimary.entryStageIds]
+              : next.routeStageIds.slice(0, 1);
+        } else {
+          next.routingMode = next.routingMode || 'auto';
+          next.entryStageIds = next.routeStageIds.slice(0, 1);
+        }
+        draft.products.unshift(next);
+        syncProductRoutes(draft);
+        draft.simulationConfig.maxPlannedUnits = Math.max(1, next.targetQuantity || 300);
+      } else {
+        draft.products.unshift(next);
+        const wired = autoWireProjectForSimulation(draft).updated;
+        wired.products[0].routeStageIds = wired.stages.map((s) => s.id);
+        wired.simulationConfig.maxPlannedUnits = Math.max(1, wired.products[0].targetQuantity || 300);
+        Object.assign(draft, wired);
+      }
     });
     setToast(
       language === 'ar'
-        ? `تم إضافة المنتج "${product.name}" وربطه بجميع المراحل`
-        : `Added "${product.name}" and assigned it to all line stages`,
+        ? `تم إضافة المنتج "${product.name}" وربطه بمسار الإنتاج`
+        : `Added "${product.name}" and linked it to the production route`,
       'success'
     );
     if (startLive) {
@@ -1326,7 +1401,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const imported = importFlowchartToSimulationData(project).updated;
       commitProjectEdit((draft) => {
         Object.assign(draft, imported);
-      });
+      }, true);
       project = get().project;
       validationIssues = get().validationIssues;
     } else {
@@ -1345,7 +1420,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         commitProjectEdit((draft) => {
           Object.assign(draft, wired);
           markGeneratedInputs(draft, project);
-        });
+        }, true);
         if (wireNotes.length > 0 || wired.workers.length > project.workers.length) {
           setToast(
             language === 'ar'
@@ -1378,6 +1453,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine: engine,
       simSnapshot: { ...snap, status: 'running' },
       simAllEvents: engine.getAllEvents(),
+      resultsStale: false,
     });
   },
 
@@ -1419,6 +1495,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simSnapshot: { ...snap, status: 'completed', result },
       simAllEvents: simEngine.getAllEvents(),
       project: { ...s.project, lastSimulationResult: result },
+      resultsStale: false,
     }));
   },
 
@@ -1429,6 +1506,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine: engine,
       simSnapshot: engine.getSnapshot(),
       simAllEvents: [],
+      resultsStale: false,
     });
   },
 
@@ -1513,7 +1591,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const imported = importFlowchartToSimulationData(project).updated;
       commitProjectEdit((draft) => {
         Object.assign(draft, imported);
-      });
+      }, true);
       project = get().project;
       validationIssues = get().validationIssues;
     } else {
@@ -1532,7 +1610,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         commitProjectEdit((draft) => {
           Object.assign(draft, wired);
           markGeneratedInputs(draft, project);
-        });
+        }, true);
         if (wireNotes.length > 0 || wired.workers.length > project.workers.length) {
           setToast(
             language === 'ar'
@@ -1583,6 +1661,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         simSnapshot: { ...snapshot, status: 'completed', result },
         simAllEvents: allEvents,
         project: { ...s.project, lastSimulationResult: result },
+        resultsStale: false,
       }));
       await saveProjectToDb(get().project);
       if (result.stallWarnings && result.stallWarnings.length > 0) {

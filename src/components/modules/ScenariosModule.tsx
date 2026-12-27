@@ -385,6 +385,48 @@ export const ScenariosModule: React.FC = () => {
               </tr>
             </thead>
             <tbody>
+              {!project.scenarios.some((s) => s.isBaseline) && (() => {
+                const baseRes = project.lastSimulationResult;
+                const bk = baseRes?.kpis;
+                const conv = project.layoutObjects.find((o) => o.kind === 'conveyor');
+                return (
+                  <tr
+                    key="live_baseline_ref"
+                    data-testid="scenario-baseline-row"
+                    className="border-b border-neutral-200 dark:border-neutral-800 bg-sky-50/50 dark:bg-sky-950/20"
+                  >
+                    <td className="px-4 py-2.5 font-sans font-semibold text-sky-900 dark:text-sky-200">
+                      <span>{isAr ? 'الخط الأساسي الحالي (Baseline)' : 'Current Model (Baseline)'}</span>
+                      <span className="ms-2 rounded bg-sky-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 dark:text-sky-300">
+                        {isAr ? 'مرجع' : 'Baseline'}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-end">{project.workers.length}</td>
+                    <td className="px-3 py-2.5 text-end">{formatBeltSpeed(conv?.operations.speedMps ?? 0.2)}</td>
+                    <td className="px-3 py-2.5 text-end font-semibold">{bk ? bk.goodUnits : '—'}</td>
+                    <td className="px-3 py-2.5 text-end">
+                      {bk ? `${bk.productionAttainmentPct.toFixed(1)}%` : '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-end">{bk ? leadTimeText(bk.avgLeadTimeSec) : '—'}</td>
+                    <td className="px-3 py-2.5 text-end">{bk ? bk.avgWip.toFixed(1) : '—'}</td>
+                    <td className="px-3 py-2.5 text-end">
+                      {bk ? `${bk.workerUtilizationPct.toFixed(1)}%` : '—'}
+                    </td>
+                    <td className="px-3 py-2.5 font-sans text-neutral-600 dark:text-neutral-400">
+                      {bk?.bottleneckStageName || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-end">
+                      <button
+                        type="button"
+                        onClick={() => void useAppStore.getState().runFullShiftSimulation()}
+                        className="rounded border border-sky-400 dark:border-sky-700 bg-white dark:bg-neutral-900 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                      >
+                        {isAr ? 'تشغيل الأساسي' : 'Run Baseline'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })()}
               {project.scenarios.map((sc) => {
                 const k = sc.result?.kpis;
                 const rowProv = resultProvenance(sc.result);

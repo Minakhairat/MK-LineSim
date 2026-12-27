@@ -37,6 +37,11 @@ import {
 } from '../../three/proceduralModels';
 import { FactoryAudioEngine } from '../../three/factoryAudioEngine';
 import {
+  HUMAN_SPRINT_SPEED_MPS,
+  HUMAN_WALK_SPEED_MPS,
+  resolveWalkCollision,
+} from '../../three/walkCollision';
+import {
   CameraPreset,
   FactoryEnvironmentTheme,
   MachineRuntimeStatus,
@@ -769,11 +774,14 @@ export const Workspace3D: React.FC = () => {
         if (k.turnLeft) w.yaw += turnSpeed * delta;
         if (k.turnRight) w.yaw -= turnSpeed * delta;
 
-        const fL = st.project.factory.lengthM;
-        const fW = st.project.factory.widthM;
-        const isMega = Math.max(fL, fW) >= 90;
-        const joySprint = joy.active && Math.hypot(joy.x, joy.y) > 0.85;
-        const moveSpeed = k.sprint || joySprint ? (isMega ? 9.5 : 3.2) : isMega ? 3.6 : 1.65;
+        const activeAdminBefore = adminSpecsRef.current.find(
+          (adm) =>
+            w.x >= adm.minX - 0.35 &&
+            w.x <= adm.maxX + 0.35 &&
+            w.z >= adm.minZ - 0.35 &&
+            w.z <= adm.maxZ + 0.35
+        );
+        const moveSpeed = k.sprint ? HUMAN_SPRINT_SPEED_MPS : HUMAN_WALK_SPEED_MPS;
         const fwdKey = (k.forward ? 1 : 0) - (k.backward ? 1 : 0);
         const strafeKey = (k.right ? 1 : 0) - (k.left ? 1 : 0);
         const fwd = fwdKey + (joy.active ? -joy.y : 0);
@@ -788,19 +796,25 @@ export const Workspace3D: React.FC = () => {
           const cosY = Math.cos(w.yaw);
           const vx = (-sinY * nf + cosY * ns) * moveSpeed * delta;
           const vz = (-cosY * nf - sinY * ns) * moveSpeed * delta;
-          // Allow walking right through open hangar gates into the sunny outdoor yard & utility compound!
-          const padOut = isMega ? 46 : 26;
-          const nx = Math.max(-padOut, Math.min(fL + padOut, w.x + vx));
-          const nz = Math.max(-padOut, Math.min(fW + padOut, w.z + vz));
-          movedDist = Math.hypot(nx - w.x, nz - w.z);
-          w.x = nx;
-          w.z = nz;
+          const resolved = resolveWalkCollision({
+            prevX: w.x,
+            prevZ: w.z,
+            targetX: w.x + vx,
+            targetZ: w.z + vz,
+            currentFloor: w.currentFloor,
+            factory: st.project.factory,
+            layoutObjects: st.project.layoutObjects,
+            activeAdmin: activeAdminBefore ?? null,
+          });
+          movedDist = Math.hypot(resolved.x - w.x, resolved.z - w.z);
+          w.x = resolved.x;
+          w.z = resolved.z;
           w.distanceM += movedDist;
-          w.bobPhase += delta * (k.sprint || joySprint ? 11.5 : 8.2);
+          w.bobPhase += delta * (k.sprint ? 10.5 : 7.8);
 
           // Trigger realistic boot footstep every half-cycle
           const halfCycle = Math.floor(w.bobPhase / Math.PI);
-          if (halfCycle !== w.lastStepHalfCycle) {
+          if (halfCycle !== w.lastStepHalfCycle && movedDist > 0.002) {
             w.lastStepHalfCycle = halfCycle;
             if (st.walkAudioEnabled) audio.playFootstep();
           }
@@ -909,6 +923,7 @@ export const Workspace3D: React.FC = () => {
           let nearestStatus: MachineRuntimeStatus | null = null;
           let nearestStageId: string | null = null;
           let nearestStageName: string | null = null;
+          const isMega = Math.max(st.project.factory.lengthM, st.project.factory.widthM) >= 90;
           let bestDist = isMega ? 14 : 6.5;
           for (const obj of st.project.layoutObjects) {
             if (obj.kind === 'conveyor' && !isMega) continue;
@@ -1001,8 +1016,8 @@ export const Workspace3D: React.FC = () => {
     const keyLight = keyLightRef.current;
     if (!scene) return;
 
-    const L = project.factory.lengthM;
-    const W = project.factory.widthM;
+    const L = Math.max(4, Math.min(600, Number.isFinite(project.factory.lengthM) ? project.factory.lengthM : 30));
+    const W = Math.max(4, Math.min(400, Number.isFinite(project.factory.widthM) ? project.factory.widthM : 20));
     const span = Math.max(L, W);
 
     // Bright daylight blue sky in daytime themes so walking outside the hangar reveals the sun & blue sky!
@@ -1391,12 +1406,26 @@ export const Workspace3D: React.FC = () => {
       const stepDist = 1.1;
       const vx = (-sinY * fwdDir + cosY * strafeDir) * stepDist;
       const vz = (-cosY * fwdDir - sinY * strafeDir) * stepDist;
-      const padOut = Math.max(project.factory.lengthM, project.factory.widthM) >= 90 ? 44 : 24;
-      const nx = Math.max(-padOut, Math.min(project.factory.lengthM + padOut, w.x + vx));
-      const nz = Math.max(-padOut, Math.min(project.factory.widthM + padOut, w.z + vz));
-      w.distanceM += Math.hypot(nx - w.x, nz - w.z);
-      w.x = nx;
-      w.z = nz;
+      const activeAdm = adminSpecsRef.current.find(
+        (adm) =>
+          w.x >= adm.minX - 0.35 &&
+          w.x <= adm.maxX + 0.35 &&
+          w.z >= adm.minZ - 0.35 &&
+          w.z <= adm.maxZ + 0.35
+      );
+      const resolved = resolveWalkCollision({
+        prevX: w.x,
+        prevZ: w.z,
+        targetX: w.x + vx,
+        targetZ: w.z + vz,
+        currentFloor: w.currentFloor,
+        factory: project.factory,
+        layoutObjects: project.layoutObjects,
+        activeAdmin: activeAdm ?? null,
+      });
+      w.distanceM += Math.hypot(resolved.x - w.x, resolved.z - w.z);
+      w.x = resolved.x;
+      w.z = resolved.z;
       if (storeRef.current.walkAudioEnabled) audioRef.current?.playFootstep();
     }
     w.lastHudSyncMs = 0;

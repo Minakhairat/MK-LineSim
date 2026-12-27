@@ -1,5 +1,6 @@
 import {
   CadImportSummary,
+  LocalizedCadError,
   RawCadBox,
   RawCadSegment,
   RawCadText,
@@ -530,11 +531,17 @@ export async function parsePdfLayoutToProject(params: {
   apiKey?: string;
   model?: string;
   fallbackModels?: string[];
+  language?: 'en' | 'ar';
 }): Promise<CadImportSummary> {
+  const lang = params.language ?? 'en';
   const bytes = new Uint8Array(params.arrayBuffer);
   const head = new TextDecoder('latin1', { fatal: false }).decode(bytes.slice(0, Math.min(bytes.length, 1024)));
   if (!head.includes('%PDF-')) {
-    throw new Error(`الملف "${params.fileName}" ليس ملف PDF صالحاً.`);
+    throw new LocalizedCadError(
+      `File "${params.fileName}" is not a valid PDF document.`,
+      `الملف "${params.fileName}" ليس ملف PDF صالحاً.`,
+      lang
+    );
   }
 
   const cleanName = params.fileName.replace(/\.pdf$/i, '').trim() || 'PDF Factory Layout';
@@ -735,8 +742,10 @@ export async function parsePdfLayoutToProject(params: {
 
       // If Gemini failed AND we also have no offline vector/text geometry, report the exact Gemini error clearly!
       if (!extracted || (extracted.rawBoxes.length === 0 && mergedTexts.length < 2)) {
-        throw new Error(
-          `تعذّر تحليل ملف PDF عبر Gemini (${vision.errorMessage || 'خطأ غير معروف'}). تأكد من صحة مفتاح Gemini API أو جرّب موديل مثل gemini-2.5-flash من الإعدادات.`
+        throw new LocalizedCadError(
+          `Failed to analyze PDF via Gemini (${vision.errorMessage || 'Unknown error'}). Check your Gemini API key or try a model such as gemini-2.5-flash in Settings.`,
+          `تعذّر تحليل ملف PDF عبر Gemini (${vision.errorMessage || 'خطأ غير معروف'}). تأكد من صحة مفتاح Gemini API أو جرّب موديل مثل gemini-2.5-flash من الإعدادات.`,
+          lang
         );
       }
     }
@@ -744,14 +753,18 @@ export async function parsePdfLayoutToProject(params: {
 
   // PATH B: Offline Vector / Semantic AutoCAD PDF reconstruction
   if (!extracted) {
-    throw new Error(
-      `تعذّر فتح ملف PDF (${pdfJsError || 'ملف محمي أو غير مدعوم'}). فعّل مفتاح Gemini API من الإعدادات لقراءته مباشرة، أو احفظ المخطط بصيغة DXF/DWG.`
+    throw new LocalizedCadError(
+      `Failed to open PDF (${pdfJsError || 'password-protected or unsupported file'}). Enable a Gemini API key in Settings to read it visually, or export as DXF/DWG.`,
+      `تعذّر فتح ملف PDF (${pdfJsError || 'ملف محمي أو غير مدعوم'}). فعّل مفتاح Gemini API من الإعدادات لقراءته مباشرة، أو احفظ المخطط بصيغة DXF/DWG.`,
+      lang
     );
   }
 
   if (extracted.rawBoxes.length === 0 && mergedTexts.length < 2) {
-    throw new Error(
-      'ملف الـ PDF ده عبارة عن صورة ممسوحة ضوئياً (Scanned PDF) بدون خطوط Vector أو نصوص قابلة للاستخراج أوفلاين. لقراءة المخطط بدقة 100% كما هو مرسوم، فعّل مفتاح Gemini API المجاني من زر الإعدادات بالأعلى (⚙️) ثم ارفع الـ PDF مرة تانية.'
+    throw new LocalizedCadError(
+      'This PDF appears to be a scanned raster image without offline vector geometry or extractable text. To digitize scanned floor plans, add a free Gemini API key in Settings (⚙️) and upload the PDF again.',
+      'ملف الـ PDF ده عبارة عن صورة ممسوحة ضوئياً (Scanned PDF) بدون خطوط Vector أو نصوص قابلة للاستخراج أوفلاين. لقراءة المخطط بدقة 100% كما هو مرسوم، فعّل مفتاح Gemini API المجاني من زر الإعدادات بالأعلى (⚙️) ثم ارفع الـ PDF مرة تانية.',
+      lang
     );
   }
 

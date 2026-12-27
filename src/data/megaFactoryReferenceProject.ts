@@ -164,12 +164,12 @@ export function createMegaFactoryReferenceProject(): ProjectData {
   });
   const epoxyConveyor = makeEquipment({
     id: 'mega_epoxy_conv',
-    name: 'خط الإيبوكسي المعلق (Epoxy Line Conveyor 42m)',
+    name: 'خط الإيبوكسي المعلق (Epoxy Line Conveyor 37m)',
     kind: 'conveyor',
     category: 'conveyor_belt',
-    x: 30,
+    x: 27.5,
     z: 22.5,
-    length: 42,
+    length: 37,
     width: 1.1,
     height: 1.1,
     color: '#F97316',
@@ -574,12 +574,12 @@ export function createMegaFactoryReferenceProject(): ProjectData {
   );
 
   // ─── 6. WAREHOUSE RACKS & FORKLIFTS (Middle Bays & Supermarkets) ───
-  const rackCoords: Array<{ x: number; z: number; label: string }> = [
-    // Microwave Components Warehouse
-    { x: 66, z: 20, label: 'رفوف مكونات الميكروويف A' },
-    { x: 66, z: 30, label: 'رفوف مكونات الميكروويف B' },
-    { x: 78, z: 20, label: 'رفوف مكونات الميكروويف C' },
-    { x: 78, z: 30, label: 'رفوف مكونات الميكروويف D' },
+  const rackCoords: Array<{ x: number; z: number; label: string; length?: number }> = [
+    // Microwave Components Warehouse (11m racks with 4m forklift aisle between A/B and C/D)
+    { x: 64, z: 20, label: 'رفوف مكونات الميكروويف A', length: 11 },
+    { x: 64, z: 30, label: 'رفوف مكونات الميكروويف B', length: 11 },
+    { x: 80, z: 20, label: 'رفوف مكونات الميكروويف C', length: 11 },
+    { x: 80, z: 30, label: 'رفوف مكونات الميكروويف D', length: 11 },
     // Microwave & Finished Goods Warehouses (Middle Left/Center)
     { x: 20, z: 60, label: 'رفوف تام الميكروويف 1' },
     { x: 20, z: 74, label: 'رفوف تام الميكروويف 2' },
@@ -614,7 +614,7 @@ export function createMegaFactoryReferenceProject(): ProjectData {
         category: 'storage_rack',
         x: rk.x,
         z: rk.z,
-        length: 14,
+        length: rk.length ?? 14,
         width: 2.4,
         height: 5.2,
         color: '#475569',

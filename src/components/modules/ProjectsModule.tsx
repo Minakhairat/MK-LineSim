@@ -20,6 +20,8 @@ export const ProjectsModule: React.FC = () => {
   const renameProjectById = useAppStore((s) => s.renameProjectById);
   const saveCurrentProject = useAppStore((s) => s.saveCurrentProject);
   const importProjectJson = useAppStore((s) => s.importProjectJson);
+  const lastImportError = useAppStore((s) => s.lastImportError);
+  const clearImportError = useAppStore((s) => s.clearImportError);
   const setViewportMode = useAppStore((s) => s.setViewportMode);
   const setToast = useAppStore((s) => s.setToast);
 
@@ -36,6 +38,7 @@ export const ProjectsModule: React.FC = () => {
   const [editingProjId, setEditingProjId] = useState<string | null>(null);
   const [editProjName, setEditProjName] = useState('');
   const [editProjFactory, setEditProjFactory] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const handleExportJson = () => {
     const blob = new Blob([projectJsonText(project)], { type: 'application/json' });
@@ -182,6 +185,23 @@ export const ProjectsModule: React.FC = () => {
             className="hidden"
           />
         </div>
+        {lastImportError && (
+          <div
+            role="alert"
+            data-testid="json-import-error"
+            className="mt-1 flex items-start justify-between gap-2 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 px-2.5 py-1.5 text-[11px] font-medium text-red-900 dark:text-red-200"
+          >
+            <span className="leading-snug">{lastImportError}</span>
+            <button
+              type="button"
+              onClick={clearImportError}
+              aria-label={isAr ? 'إغلاق' : 'Dismiss'}
+              className="p-0.5 rounded hover:bg-red-200/60 dark:hover:bg-red-900/60 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </section>
 
       {skippedStoredProjects.length > 0 && (
@@ -372,14 +392,49 @@ export const ProjectsModule: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deleteProjectById(p.id)}
+                      disabled={projectsList.length <= 1}
+                      onClick={() => setConfirmDeleteId(confirmDeleteId === p.id ? null : p.id)}
                       title={t.actions.delete}
-                      className="p-1 rounded text-red-600 hover:bg-red-100 dark:hover:bg-red-950"
+                      data-testid={`btn-delete-project-${p.id}`}
+                      className="p-1 rounded text-red-600 hover:bg-red-100 dark:hover:bg-red-950 disabled:opacity-35"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
+                {confirmDeleteId === p.id && (
+                  <div
+                    role="alertdialog"
+                    data-testid={`confirm-delete-project-${p.id}`}
+                    className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 px-2.5 py-1.5 text-[11px] text-red-900 dark:text-red-200"
+                  >
+                    <span className="font-medium">
+                      {isAr
+                        ? `حذف المشروع "${p.name}" نهائياً؟`
+                        : `Permanently delete "${p.name}"?`}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-0.5 text-[10px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                      >
+                        {isAr ? 'إلغاء' : 'Cancel'}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`btn-confirm-delete-${p.id}`}
+                        onClick={async () => {
+                          setConfirmDeleteId(null);
+                          await deleteProjectById(p.id);
+                        }}
+                        className="rounded bg-red-600 hover:bg-red-700 px-2 py-0.5 text-[10px] font-bold text-white"
+                      >
+                        {isAr ? 'تأكيد الحذف' : 'Confirm Delete'}
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {isEditing && (
                   <div className="mt-2 flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 min-w-0">
                     <input

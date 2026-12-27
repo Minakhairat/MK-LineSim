@@ -14,18 +14,56 @@ import { createDesertAirCoolerProject } from '../data/sampleProject';
 import { autoFixProjectIssues } from '../simulation/autoWire';
 import { uid } from '../utils/units';
 
+export type CadUnitOption = 'auto' | 'm' | 'cm' | 'mm' | 'in' | 'ft';
+
+export class LocalizedCadError extends Error {
+  readonly messageEn: string;
+  readonly messageAr: string;
+
+  constructor(messageEn: string, messageAr: string, language: 'en' | 'ar' = 'en') {
+    super(language === 'ar' ? messageAr : messageEn);
+    this.name = 'LocalizedCadError';
+    this.messageEn = messageEn;
+    this.messageAr = messageAr;
+  }
+}
+
+export function formatCadErrorMessage(err: unknown, isAr: boolean): string {
+  if (err instanceof LocalizedCadError) {
+    return isAr ? err.messageAr : err.messageEn;
+  }
+  if (err instanceof Error) return err.message;
+  return isAr ? 'خطأ غير معروف' : 'Unknown error';
+}
+
+export interface CadImportDropReport {
+  rawCandidateCount: number;
+  placedCount: number;
+  droppedTooSmallCount: number;
+  mergedDuplicateCount: number;
+  cappedCount: number;
+  boundaryRemovedCount: number;
+  hasSevereDrop: boolean;
+}
+
 export interface CadImportSummary {
-  format: 'dxf' | 'svg' | 'dwg' | 'pdf' | 'blueprint_image';
+  format: 'dxf' | 'svg' | 'dwg' | 'pdf' | 'blueprint_image' | 'ai_master_plan';
   project: ProjectData;
   detectedUnit: 'm' | 'cm' | 'mm' | 'in' | 'ft';
+  unitSource?: 'override' | 'header' | 'inferred';
+  unitWasGuessed?: boolean;
   entityCount: number;
   machineCount: number;
   conveyorCount: number;
   zoneCount: number;
+  dropReport?: CadImportDropReport;
+  hasSevereDrop?: boolean;
   dwgVersion?: string;
   engineLabel?: string;
   notesAr: string[];
   notesEn: string[];
+  warningsAr?: string[];
+  warningsEn?: string[];
 }
 
 export interface RawCadBox {
@@ -533,24 +571,35 @@ export function clusterLineSegmentsToBoxes(
   return out;
 }
 
-/**
- * Removes redundant nested detail polylines inside a single machine footprint and duplicate double-line boxes,
- * preserving useful labels from child entities.
- */
-export function deduplicateNestedCadBoxes(boxes: RawCadBox[], scaleToMeters: number): RawCadBox[] {
-  if (boxes.length <= 1) return boxes;
+export function deduplicateNestedCadBoxesWithStats(
+  boxes: RawCadBox[],
+  scaleToMeters: number
+): {
+  kept: RawCadBox[];
+  droppedTooSmallCount: number;
+  mergedDuplicateCount: number;
+} {
+  if (boxes.length === 0) {
+    return { kept: [], droppedTooSmallCount: 0, mergedDuplicateCount: 0 };
+  }
   const scale = scaleToMeters > 0 ? scaleToMeters : 1;
 
-  // Filter out microscopic hardware/bolt geometry (< 0.30m on both axes)
+  // Filter out microscopic hardware/bolt geometry (< 0.40m max or < 0.22m min)
   const sized = boxes.filter((b) => {
     const wM = b.w * scale;
     const hM = b.h * scale;
     return Math.max(wM, hM) >= 0.4 && Math.min(wM, hM) >= 0.22;
   });
+  const droppedTooSmallCount = boxes.length - sized.length;
+
+  if (sized.length <= 1) {
+    return { kept: sized.map((b) => ({ ...b })), droppedTooSmallCount, mergedDuplicateCount: 0 };
+  }
 
   // Sort largest area first so parent machine footprints keep children merged
   const sorted = [...sized].sort((a, b) => b.w * b.h - a.w * a.h);
   const kept: RawCadBox[] = [];
+  let mergedDuplicateCount = 0;
 
   for (const cand of sorted) {
     const cMinX = cand.cx - cand.w / 2;
@@ -565,7 +614,7 @@ export function deduplicateNestedCadBoxes(boxes: RawCadBox[], scaleToMeters: num
       const pHm = parent.h * scale;
       const pAreaM2 = pWm * pHm;
 
-      // Never absorb machines inside huge room/zone/building footprints (> 20 m²)
+      // Never absorb machines inside huge room/zone/building footprints (> 22 m²)
       if (pAreaM2 > 22) continue;
 
       const pMinX = parent.cx - parent.w / 2;
@@ -583,12 +632,104 @@ export function deduplicateNestedCadBoxes(boxes: RawCadBox[], scaleToMeters: num
           parent.label = cand.label;
         }
         absorbed = true;
+        mergedDuplicateCount++;
         break;
       }
     }
     if (!absorbed) kept.push({ ...cand });
   }
-  return kept;
+  return { kept, droppedTooSmallCount, mergedDuplicateCount };
+}
+
+/**
+ * Removes redundant nested detail polylines inside a single machine footprint and duplicate double-line boxes,
+ * preserving useful labels from child entities.
+ */
+export function deduplicateNestedCadBoxes(boxes: RawCadBox[], scaleToMeters: number): RawCadBox[] {
+  return deduplicateNestedCadBoxesWithStats(boxes, scaleToMeters).kept;
+}
+
+export const CAD_UNIT_TO_METERS: Record<CadImportSummary['detectedUnit'], number> = {
+  m: 1,
+  cm: 0.01,
+  mm: 0.001,
+  ft: 0.3048,
+  in: 0.0254,
+};
+
+/**
+ * Infers drawing units from BOTH overall drawing span AND median entity box footprint
+ * so a 300×200m factory with 4×3m machines is recognized as meters (not shrunk 100x to cm!).
+ */
+export function inferCadUnitScale(params: {
+  boxes: RawCadBox[];
+  spanRaw: number;
+  baseScale: number;
+  baseUnit: CadImportSummary['detectedUnit'];
+  hasExplicitUnitHeader?: boolean;
+  unitOverride?: CadUnitOption;
+  explicitHallDims?: { lengthM: number; widthM: number };
+}): {
+  scale: number;
+  unit: CadImportSummary['detectedUnit'];
+  unitSource: 'override' | 'header' | 'inferred';
+} {
+  if (params.unitOverride && params.unitOverride !== 'auto') {
+    return {
+      scale: CAD_UNIT_TO_METERS[params.unitOverride],
+      unit: params.unitOverride,
+      unitSource: 'override',
+    };
+  }
+  if (params.explicitHallDims) {
+    return {
+      scale: params.baseScale > 0 ? params.baseScale : 1,
+      unit: params.baseUnit,
+      unitSource: 'header',
+    };
+  }
+  if (params.hasExplicitUnitHeader && params.baseScale > 0) {
+    // Sanity check: even if header claimed 'm', a span > 15,000 with median box > 400 is clearly mm
+    const nonBoundaryDims = params.boxes
+      .map((b) => Math.max(b.w, b.h))
+      .filter((d) => d > 0 && d < params.spanRaw * 0.7)
+      .sort((a, b) => a - b);
+    const medDim = nonBoundaryDims.length > 0 ? nonBoundaryDims[Math.floor(nonBoundaryDims.length / 2)] : 0;
+    if (params.baseUnit === 'm' && params.spanRaw > 15000 && medDim > 400) {
+      return { scale: 0.001, unit: 'mm', unitSource: 'inferred' };
+    }
+    return { scale: params.baseScale, unit: params.baseUnit, unitSource: 'header' };
+  }
+
+  // No explicit header (unitless drawing): inspect median non-boundary machine footprint first!
+  const nonBoundaryDims = params.boxes
+    .map((b) => Math.max(b.w, b.h))
+    .filter((d) => d > 0 && d < params.spanRaw * 0.7)
+    .sort((a, b) => a - b);
+  const medianDim =
+    nonBoundaryDims.length > 0 ? nonBoundaryDims[Math.floor(nonBoundaryDims.length / 2)] : 0;
+
+  if (medianDim > 0) {
+    // Typical machine/equipment footprint is 0.5m .. 25m
+    if (medianDim >= 0.45 && medianDim <= 35 && params.spanRaw <= 1500) {
+      return { scale: 1, unit: 'm', unitSource: 'inferred' };
+    }
+    if (medianDim > 350 || params.spanRaw > 18000) {
+      return { scale: 0.001, unit: 'mm', unitSource: 'inferred' };
+    }
+    if (medianDim >= 45 && medianDim <= 350) {
+      return { scale: 0.01, unit: 'cm', unitSource: 'inferred' };
+    }
+  }
+
+  // Fallback by raw span when boxes are sparse or uniform
+  if (params.spanRaw > 15000) {
+    return { scale: 0.001, unit: 'mm', unitSource: 'inferred' };
+  }
+  if (params.spanRaw > 1200) {
+    return { scale: 0.01, unit: 'cm', unitSource: 'inferred' };
+  }
+  return { scale: 1, unit: 'm', unitSource: 'inferred' };
 }
 
 function classifyCadItem(
@@ -639,7 +780,11 @@ function classifyCadItem(
     /\b(?:microwave|air\s*cooler|sda|extrusion|assembly|packing|production)\s+line\b|conv|belt|roller|سير|ناقل/i.test(
       combined
     ) ||
-    (aspect >= 2.7 && minDim >= 0.35 && minDim <= 2.4 && maxDim >= 1.8 && !/zone|warehouse|مخزن|مكاتب/i.test(combined))
+    (aspect >= 2.7 &&
+      minDim >= 0.35 &&
+      minDim <= 2.4 &&
+      maxDim >= 1.8 &&
+      !/zone|warehouse|rack|shelf|pallet|bin|مخزن|مكاتب|راك|رف|بالت/i.test(combined))
   ) {
     return {
       kind: 'conveyor',
@@ -748,6 +893,9 @@ export function buildProjectFromCadGeometry(params: {
   unitScaleToMeters: number;
   detectedUnit: CadImportSummary['detectedUnit'];
   format: CadImportSummary['format'];
+  hasExplicitUnitHeader?: boolean;
+  unitOverride?: CadUnitOption;
+  language?: 'en' | 'ar';
   invertY?: boolean;
   explicitHallDims?: { lengthM: number; widthM: number };
   blueprintUnderlay?: FactoryBlueprintUnderlay;
@@ -758,6 +906,7 @@ export function buildProjectFromCadGeometry(params: {
   allowTextOnlyFallback?: boolean;
 }): CadImportSummary {
   const { name, rawTexts, unitScaleToMeters, detectedUnit, format } = params;
+  const lang = params.language ?? 'en';
   const invertY = params.invertY ?? (format === 'dxf' || format === 'dwg');
   const base = createDesertAirCoolerProject();
   const now = new Date().toISOString();
@@ -807,32 +956,47 @@ export function buildProjectFromCadGeometry(params: {
     }
   }
   if (!Number.isFinite(minX)) {
-    throw new Error(
-      'لم يتم العثور على أي عناصر هندسية أو نصوص صالحة داخل الملف. تأكد أن المخطط غير فارغ أو محمي.'
+    throw new LocalizedCadError(
+      'No valid CAD geometry or text entities were found in this file. Verify the drawing is not empty or encrypted.',
+      'لم يتم العثور على أي عناصر هندسية أو نصوص صالحة داخل الملف. تأكد أن المخطط غير فارغ أو محمي.',
+      lang
     );
   }
 
-  // Auto-detect mm/cm if raw span looks gigantic while scale was 1
-  let scale = unitScaleToMeters > 0 ? unitScaleToMeters : 1;
-  let unit = detectedUnit;
   const spanRaw = Math.max(maxX - minX, maxY - minY);
-  if (scale === 1 && !params.explicitHallDims && spanRaw > 250) {
-    if (spanRaw > 2500) {
-      scale = 0.001;
-      unit = 'mm';
-    } else {
-      scale = 0.01;
-      unit = 'cm';
+  const inferred = inferCadUnitScale({
+    boxes: filteredInputBoxes,
+    spanRaw,
+    baseScale: unitScaleToMeters > 0 ? unitScaleToMeters : 1,
+    baseUnit: detectedUnit,
+    hasExplicitUnitHeader: params.hasExplicitUnitHeader,
+    unitOverride: params.unitOverride,
+    explicitHallDims: params.explicitHallDims,
+  });
+  let scale = inferred.scale;
+  let unit = inferred.unit;
+  const unitSource = inferred.unitSource;
+
+  // Deduplicate nested detail boxes & filter tiny screws/hardware with full drop tracking
+  let dedup = deduplicateNestedCadBoxesWithStats(filteredInputBoxes, scale);
+
+  // Self-check: if an inferred cm/mm scale shrank >60% of candidate boxes below 0.4m, test meters before dropping them!
+  if (
+    unitSource === 'inferred' &&
+    scale < 1 &&
+    filteredInputBoxes.length >= 6 &&
+    dedup.droppedTooSmallCount > filteredInputBoxes.length * 0.6 &&
+    spanRaw <= 800
+  ) {
+    const meterDedup = deduplicateNestedCadBoxesWithStats(filteredInputBoxes, 1);
+    if (meterDedup.kept.length >= Math.max(4, dedup.kept.length * 2)) {
+      scale = 1;
+      unit = 'm';
+      dedup = meterDedup;
     }
   }
-  // Secondary guard: if span in meters still exceeds 260m (e.g. mm drawing tagged as meters), normalize cleanly
-  if (spanRaw * scale > 260 && scale === 1 && !params.explicitHallDims) {
-    scale = 0.001;
-    unit = 'mm';
-  }
 
-  // Deduplicate nested detail boxes & filter tiny screws/hardware
-  const rawBoxes = deduplicateNestedCadBoxes(filteredInputBoxes, scale);
+  const rawBoxes = dedup.kept;
 
   const marginM = 2.0;
   const rawSpanXM = (maxX - minX) * scale;
@@ -927,6 +1091,9 @@ export function buildProjectFromCadGeometry(params: {
       return { ...b, label, bxM, bzM, bwM, bhM };
     });
 
+  const MAX_CAD_PLACED_ITEMS = 500;
+  const cappedCount = Math.max(0, boxesWithLabels.length - MAX_CAD_PLACED_ITEMS);
+
   const zones: FactoryZone[] = [];
   const columns: StructuralColumn[] = [];
   const layoutObjects: LayoutObject[] = [];
@@ -935,7 +1102,7 @@ export function buildProjectFromCadGeometry(params: {
   let convIdx = 1;
   let rackIdx = 1;
 
-  for (const item of boxesWithLabels.slice(0, 400)) {
+  for (const item of boxesWithLabels.slice(0, MAX_CAD_PLACED_ITEMS)) {
     const cls = classifyCadItem(item.label || '', item.layer, item.bwM, item.bhM);
     if (cls.isColumn) {
       const colW = Math.max(0.3, Math.min(1.0, Number(item.bwM.toFixed(2))));
@@ -1111,8 +1278,10 @@ export function buildProjectFromCadGeometry(params: {
   }
 
   if (layoutObjects.length === 0 && zones.length === 0) {
-    throw new Error(
-      'لم يتم استخراج أي ماكينات أو مناطق واضحة من هذا الملف (قد يكون ملفاً ممسوحاً ضوئياً أو فارغاً). فعّل مفتاح Gemini Vision من الإعدادات لقراءة المخطط بصرياً بدقة.'
+    throw new LocalizedCadError(
+      'No recognizable machines, equipment, or zones were extracted from this file (it may be scanned or empty). Enable a Gemini API key in Settings for visual Blueprint reading.',
+      'لم يتم استخراج أي ماكينات أو مناطق واضحة من هذا الملف (قد يكون ملفاً ممسوحاً ضوئياً أو فارغاً). فعّل مفتاح Gemini Vision من الإعدادات لقراءة المخطط بصرياً بدقة.',
+      lang
     );
   }
 
@@ -1215,11 +1384,81 @@ export function buildProjectFromCadGeometry(params: {
 
   const gridSizeM = Math.max(hallLengthM, hallWidthM) > 100 ? 5 : Math.max(hallLengthM, hallWidthM) > 45 ? 2 : 1;
 
+  const rawCandidateCount = Math.max(0, filteredInputBoxes.length - boundaryIndices.size);
+  const placedCount = layoutObjects.length + zones.length + columns.length;
+  const hasSevereDrop =
+    format !== 'ai_master_plan' &&
+    rawCandidateCount >= 5 &&
+    placedCount < rawCandidateCount * 0.5 &&
+    dedup.droppedTooSmallCount + cappedCount > 0;
+  const unitWasGuessed =
+    unitSource === 'inferred' && format !== 'ai_master_plan' && format !== 'blueprint_image';
+
+  const dropReport: CadImportDropReport = {
+    rawCandidateCount,
+    placedCount,
+    droppedTooSmallCount: dedup.droppedTooSmallCount,
+    mergedDuplicateCount: dedup.mergedDuplicateCount,
+    cappedCount,
+    boundaryRemovedCount: boundaryIndices.size,
+    hasSevereDrop,
+  };
+
+  const warningsAr: string[] = [];
+  const warningsEn: string[] = [];
+
+  if (unitWasGuessed) {
+    warningsAr.push(
+      `تنبيه المقياس: الملف لا يحتوي على وحدة رسم صريحة — تم تقدير الوحدة كـ "${unit}" (أبعاد ${hallLengthM}م × ${hallWidthM}م). لو المخطط بوحدة أخرى (متر/سم/مم/قدم)، اختر الوحدة واضغط "إعادة الاستيراد".`
+    );
+    warningsEn.push(
+      `Scale notice: drawing had no explicit unit header — inferred "${unit}" (${hallLengthM}m × ${hallWidthM}m). If the drawing uses another unit (m/cm/mm/ft), select the unit and click Re-import.`
+    );
+  }
+
+  if (dedup.droppedTooSmallCount > 0 || cappedCount > 0 || dedup.mergedDuplicateCount > 0) {
+    const partsAr: string[] = [];
+    const partsEn: string[] = [];
+    if (dedup.droppedTooSmallCount > 0) {
+      partsAr.push(`${dedup.droppedTooSmallCount} صغير جداً (<0.4م)`);
+      partsEn.push(`${dedup.droppedTooSmallCount} too small (<0.4m)`);
+    }
+    if (dedup.mergedDuplicateCount > 0) {
+      partsAr.push(`${dedup.mergedDuplicateCount} متداخل/مكرر`);
+      partsEn.push(`${dedup.mergedDuplicateCount} nested/duplicate merged`);
+    }
+    if (cappedCount > 0) {
+      partsAr.push(`${cappedCount} تجاوز الحد الأقصى (${MAX_CAD_PLACED_ITEMS})`);
+      partsEn.push(`${cappedCount} exceeded ${MAX_CAD_PLACED_ITEMS}-object cap`);
+    }
+    if (hasSevereDrop) {
+      warningsAr.push(
+        `تحذير فقدان عناصر كبير: تم استلام ${rawCandidateCount} عنصر ووضع ${placedCount} فقط (${partsAr.join('، ')}). راجع وحدة القياس (m / cm / mm) وأعد الاستيراد!`
+      );
+      warningsEn.push(
+        `Severe drop warning: received ${rawCandidateCount} drawn items and placed only ${placedCount} (${partsEn.join(', ')}). Check drawing units (m / cm / mm) and re-import!`
+      );
+    } else if (dedup.droppedTooSmallCount > 0 || cappedCount > 0) {
+      warningsAr.push(`تقرير الفلترة: تم وضع ${placedCount} من أصل ${rawCandidateCount} عنصر (${partsAr.join('، ')}).`);
+      warningsEn.push(`Import filter report: placed ${placedCount} of ${rawCandidateCount} items (${partsEn.join(', ')}).`);
+    }
+  }
+
+  const importNotes =
+    warningsEn.length > 0
+      ? warningsEn.map((msg, idx) =>
+          idx === 0 && unitWasGuessed ? `CAD_UNIT_INFERRED: ${msg}` : `CAD_ITEMS_DROPPED: ${msg}`
+        )
+      : undefined;
+
   const rawProject: ProjectData = {
     ...base,
     id: uid('proj'),
     name,
-    description: `Imported from ${format.toUpperCase()} layout (${machineItems.length} machines, ${conveyors.length} conveyors, ${zones.length} zones).`,
+    description:
+      format === 'ai_master_plan'
+        ? `Built by AI Master-Plan Architect (${machineItems.length} machines, ${conveyors.length} conveyors, ${zones.length} zones).`
+        : `Imported from ${format.toUpperCase()} layout (${machineItems.length} machines, ${conveyors.length} conveyors, ${zones.length} zones).`,
     createdAt: now,
     updatedAt: now,
     factory: {
@@ -1247,19 +1486,31 @@ export function buildProjectFromCadGeometry(params: {
     ],
     scenarios: [],
     lastSimulationResult: undefined,
+    ...(importNotes ? { importNotes } : {}),
   };
 
   // Run 1-pass auto-fix on normal lines; for large multi-department master plans keep parallel lines decoupled
   const project = isLargeMultiDept ? rawProject : autoFixProjectIssues(rawProject);
 
+  const headerNoteAr =
+    format === 'ai_master_plan'
+      ? `تم بناء مخطط المصنع المتكامل بالذكاء الاصطناعي — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م.`
+      : `تم استيراد المخطط الهندسي (${format.toUpperCase()}) — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م (الوحدة: ${unit}${unitWasGuessed ? ' — تقدير تلقائي' : ''}).`;
+  const headerNoteEn =
+    format === 'ai_master_plan'
+      ? `Built AI Master-Plan layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m.`
+      : `Imported ${format.toUpperCase()} engineering layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m (unit: ${unit}${unitWasGuessed ? ' — auto-inferred' : ''}).`;
+
   const notesAr = [
-    `تم استيراد المخطط الهندسي (${format.toUpperCase()}) بنجاح — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م (الوحدة: ${unit}).`,
+    headerNoteAr,
     `تم بناء ${machineItems.length} ماكينة/مرحلة، ${conveyors.length} سيور ناقلة، ${zones.length} مناطق${columns.length > 0 ? `، ${columns.length} أعمدة إنشائية` : ''} في 2D و 3D جاهزة للتجوّل والمحاكاة.`,
+    ...warningsAr,
     ...(params.extraNotesAr || []),
   ];
   const notesEn = [
-    `Imported ${format.toUpperCase()} engineering layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m (unit: ${unit}).`,
+    headerNoteEn,
     `Built ${machineItems.length} machines/stages, ${conveyors.length} conveyors, ${zones.length} zones${columns.length > 0 ? `, ${columns.length} structural columns` : ''} in 2D & 3D, ready for walkthrough and simulation.`,
+    ...warningsEn,
     ...(params.extraNotesEn || []),
   ];
 
@@ -1267,14 +1518,20 @@ export function buildProjectFromCadGeometry(params: {
     format,
     project,
     detectedUnit: unit,
+    unitSource,
+    unitWasGuessed,
     entityCount: rawBoxes.length + rawTexts.length,
     machineCount: machineItems.length,
     conveyorCount: conveyors.length,
     zoneCount: zones.length,
+    dropReport,
+    hasSevereDrop,
     dwgVersion: params.dwgVersion,
     engineLabel: params.engineLabel,
     notesAr,
     notesEn,
+    warningsAr,
+    warningsEn,
   };
 }
 
@@ -1282,7 +1539,11 @@ export function buildProjectFromCadGeometry(params: {
  * Parses a standard ASCII AutoCAD DXF drawing into a live 2D + 3D simulatable ProjectData.
  * Reads $INSUNITS, LWPOLYLINE, POLYLINE, LINE clusters, CIRCLE, INSERT (blocks), and TEXT/MTEXT labels.
  */
-export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layout'): CadImportSummary {
+export function parseDxfToProject(
+  dxfText: string,
+  fileName = 'CAD Factory Layout',
+  options?: { unitOverride?: CadUnitOption; language?: 'en' | 'ar' }
+): CadImportSummary {
   const lines = dxfText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const pairs: Array<{ code: number; val: string }> = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
@@ -1291,13 +1552,18 @@ export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layou
     if (Number.isFinite(code)) pairs.push({ code, val });
   }
 
-  // Detect $INSUNITS from HEADER
-  let insUnits = 6; // meters default
+  // Detect $INSUNITS from HEADER (0 = Unitless -> not an explicit unit header!)
+  let insUnits = 0;
+  let hasExplicitUnitHeader = false;
   for (let i = 0; i < pairs.length - 1; i++) {
     if (pairs[i].code === 9 && pairs[i].val === '$INSUNITS') {
       const next = pairs[i + 1];
       if (next && next.code === 70) {
-        insUnits = Number(next.val) || 6;
+        const val = Number(next.val);
+        if (val === 1 || val === 2 || val === 4 || val === 5 || val === 6) {
+          insUnits = val;
+          hasExplicitUnitHeader = true;
+        }
       }
       break;
     }
@@ -1309,7 +1575,10 @@ export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layou
     5: { scale: 0.01, unit: 'cm' },
     6: { scale: 1, unit: 'm' },
   };
-  const { scale, unit } = unitMap[insUnits] || { scale: 1, unit: 'm' as const };
+  const overrideUnit = options?.unitOverride && options.unitOverride !== 'auto' ? options.unitOverride : undefined;
+  const { scale, unit } = overrideUnit
+    ? { scale: CAD_UNIT_TO_METERS[overrideUnit], unit: overrideUnit }
+    : unitMap[insUnits] || { scale: 1, unit: 'm' as const };
 
   const rawBoxes: RawCadBox[] = [];
   const rawTexts: RawCadText[] = [];
@@ -1361,8 +1630,8 @@ export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layou
           rawBoxes.push({
             cx: (minX + maxX) / 2,
             cy: (minY + maxY) / 2,
-            w: Math.max(w, 0.4 / scale),
-            h: Math.max(h, 0.4 / scale),
+            w: w > 1e-6 ? w : 0.4 / scale,
+            h: h > 1e-6 ? h : 0.4 / scale,
             rotationDeg: 0,
             layer,
             source: 'polyline',
@@ -1451,6 +1720,9 @@ export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layou
     rawTexts,
     unitScaleToMeters: scale,
     detectedUnit: unit,
+    hasExplicitUnitHeader,
+    unitOverride: options?.unitOverride,
+    language: options?.language,
     format: 'dxf',
     invertY: true,
     engineLabel: 'CAD DXF Importer',
@@ -1460,7 +1732,11 @@ export function parseDxfToProject(dxfText: string, fileName = 'CAD Factory Layou
 /**
  * Parses an SVG architectural / CAD floorplan into a live 2D + 3D ProjectData.
  */
-export function parseSvgToProject(svgText: string, fileName = 'SVG Factory Layout'): CadImportSummary {
+export function parseSvgToProject(
+  svgText: string,
+  fileName = 'SVG Factory Layout',
+  options?: { unitOverride?: CadUnitOption; language?: 'en' | 'ar' }
+): CadImportSummary {
   const rawBoxes: RawCadBox[] = [];
   const rawTexts: RawCadText[] = [];
 
@@ -1508,6 +1784,9 @@ export function parseSvgToProject(svgText: string, fileName = 'SVG Factory Layou
     rawTexts,
     unitScaleToMeters: scale,
     detectedUnit: 'm',
+    hasExplicitUnitHeader: true,
+    unitOverride: options?.unitOverride,
+    language: options?.language,
     format: 'svg',
     invertY: false,
     engineLabel: 'CAD SVG Importer',
@@ -1873,12 +2152,16 @@ export async function parseBlueprintImageToProject(params: {
   apiKey?: string;
   model?: string;
   fallbackModels?: string[];
+  language?: 'en' | 'ar';
 }): Promise<CadImportSummary> {
+  const lang = params.language ?? 'en';
   const cleanName = params.fileName.replace(/\.(png|jpe?g|webp|bmp)$/i, '').trim() || 'Blueprint Factory';
 
   if (!params.apiKey?.trim()) {
-    throw new Error(
-      'قراءة صور المخططات (PNG/JPG) بدقة حقيقية تحتاج تفعيل مفتاح Gemini API (مجاني من AI Studio) من زر الإعدادات بالأعلى، أو ارفع ملف AutoCAD بصيغة DWG/DXF/SVG للقراءة الهندسية المباشرة بدون إنترنت.'
+    throw new LocalizedCadError(
+      'Reading blueprint images (PNG/JPG) accurately requires a Gemini API key (free from AI Studio) in Settings above, or upload a CAD file (DWG/DXF/SVG) for offline geometric parsing.',
+      'قراءة صور المخططات (PNG/JPG) بدقة حقيقية تحتاج تفعيل مفتاح Gemini API (مجاني من AI Studio) من زر الإعدادات بالأعلى، أو ارفع ملف AutoCAD بصيغة DWG/DXF/SVG للقراءة الهندسية المباشرة بدون إنترنت.',
+      lang
     );
   }
 
@@ -1891,8 +2174,10 @@ export async function parseBlueprintImageToProject(params: {
   });
 
   if (!vision.ok || !vision.data) {
-    throw new Error(
-      `تعذّر تحليل صورة المخطط عبر Gemini Vision (${vision.errorMessage || 'خطأ غير معروف'}). تأكد من صحة مفتاح Gemini API والموديل المختار في الإعدادات.`
+    throw new LocalizedCadError(
+      `Failed to analyze blueprint image via Gemini Vision (${vision.errorMessage || 'Unknown error'}). Check your Gemini API key and selected model in Settings.`,
+      `تعذّر تحليل صورة المخطط عبر Gemini Vision (${vision.errorMessage || 'خطأ غير معروف'}). تأكد من صحة مفتاح Gemini API والموديل المختار في الإعدادات.`,
+      lang
     );
   }
 
@@ -1911,7 +2196,11 @@ export async function parseBlueprintImageToProject(params: {
     }));
 
   if (rawBoxes.length === 0) {
-    throw new Error('لم يجد Gemini Vision عناصر واضحة في الصورة. جرّب رفع صورة أوضح أو ملف DWG/DXF/PDF.');
+    throw new LocalizedCadError(
+      'Gemini Vision could not find clear machines or zones in this image. Try uploading a sharper image or a DWG/DXF/PDF file.',
+      'لم يجد Gemini Vision عناصر واضحة في الصورة. جرّب رفع صورة أوضح أو ملف DWG/DXF/PDF.',
+      lang
+    );
   }
 
   const blueprintUnderlay: FactoryBlueprintUnderlay | undefined =
@@ -1929,6 +2218,8 @@ export async function parseBlueprintImageToProject(params: {
     rawTexts: [],
     unitScaleToMeters: 1,
     detectedUnit: 'm',
+    hasExplicitUnitHeader: true,
+    language: lang,
     format: 'blueprint_image',
     invertY: false,
     explicitHallDims:

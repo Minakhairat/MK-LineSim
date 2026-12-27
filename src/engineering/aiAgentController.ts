@@ -254,6 +254,9 @@ export type AiAppCommand =
       heightM?: number;
       industryType?: string;
       description?: string;
+      workerCount?: number;
+      shiftCount?: number;
+      targetUnitsPerShift?: number;
       items: AiMasterPlanItem[];
     }
   | {
@@ -473,7 +476,7 @@ export async function executeAiCommands(
 
         const rawBoxes: RawCadBox[] = (Array.isArray(cmd.items) ? cmd.items : [])
           .filter((it) => it && Number.isFinite(Number(it.cx)) && Number.isFinite(Number(it.cy)))
-          .slice(0, 400)
+          .slice(0, 500)
           .map((it) => ({
             cx: Number(it.cx),
             cy: Number(it.cy),
@@ -495,7 +498,8 @@ export async function executeAiCommands(
           rawTexts: [],
           unitScaleToMeters: 1,
           detectedUnit: 'm',
-          format: 'blueprint_image',
+          hasExplicitUnitHeader: true,
+          format: 'ai_master_plan',
           invertY: false,
           explicitHallDims: { lengthM: hallL, widthM: hallW },
           engineLabel: 'AI Master-Plan Architect',
@@ -508,14 +512,125 @@ export async function executeAiCommands(
         if (cmd.industryType) compiled.industryType = cmd.industryType;
         if (cmd.description) compiled.description = cmd.description;
 
+        // Honor requested shiftCount (1..3 consecutive 8h shifts)
+        if (cmd.shiftCount && Number.isFinite(Number(cmd.shiftCount)) && Number(cmd.shiftCount) >= 1) {
+          const shiftCnt = Math.max(1, Math.min(3, Math.round(Number(cmd.shiftCount))));
+          const shiftDurSec = 28800; // 8h per shift
+          compiled.simulationConfig.durationSec = shiftCnt * shiftDurSec;
+          compiled.simulationConfig.shifts = Array.from({ length: shiftCnt }, (_, si) => ({
+            id: `shift_${si + 1}`,
+            name:
+              si === 0
+                ? 'Shift 1 (08:00–16:00)'
+                : si === 1
+                ? 'Shift 2 (16:00–00:00)'
+                : 'Shift 3 (00:00–08:00)',
+            startSec: si * shiftDurSec,
+            durationSec: shiftDurSec,
+            breaks: [
+              {
+                id: `brk_${si + 1}`,
+                name: `Shift ${si + 1} Break (30m)`,
+                startSec: si * shiftDurSec + 14400,
+                durationSec: 1800,
+              },
+            ],
+          }));
+          // Keep workers assigned to valid shift 1 (or plant-wide empty shiftId so all shifts operate)
+          for (const w of compiled.workers) {
+            w.shiftId = shiftCnt > 1 ? '' : compiled.simulationConfig.shifts[0].id;
+          }
+        }
+
+        // Honor requested targetUnitsPerShift (and tune arrival/cycle time proportionally so DES runs cleanly)
+        if (
+          cmd.targetUnitsPerShift &&
+          Number.isFinite(Number(cmd.targetUnitsPerShift)) &&
+          Number(cmd.targetUnitsPerShift) >= 10
+        ) {
+          const targetPerShift = Math.max(10, Math.min(250_000, Math.round(Number(cmd.targetUnitsPerShift))));
+          const shiftCnt = Math.max(1, compiled.simulationConfig.shifts.length);
+          const totalTarget = targetPerShift * shiftCnt;
+          if (compiled.products[0]) {
+            compiled.products[0].targetQuantity = totalTarget;
+          }
+          compiled.simulationConfig.maxPlannedUnits = totalTarget;
+          const schedSecPerShift = 27000; // 7.5h scheduled per 8h shift
+          const taktSec = Math.max(2, Math.min(180, schedSecPerShift / targetPerShift));
+          compiled.simulationConfig.arrivalIntervalSec = Number(Math.max(2, taktSec).toFixed(2));
+          for (const st of compiled.stages) {
+            st.processingTimeSec = Number(Math.max(1.5, taktSec * 0.85).toFixed(2));
+            st.loadingTimeSec = Number(Math.min(2, taktSec * 0.08).toFixed(2));
+            st.unloadingTimeSec = Number(Math.min(2, taktSec * 0.08).toFixed(2));
+          }
+          for (const obj of compiled.layoutObjects) {
+            if (obj.kind === 'machine' || obj.kind === 'workstation') {
+              obj.operations.processingTimeSec = Number(Math.max(1.5, taktSec * 0.85).toFixed(2));
+            }
+          }
+        }
+
+        // Honor requested workerCount (distributing operators cleanly across active stages/machines)
+        if (cmd.workerCount && Number.isFinite(Number(cmd.workerCount)) && Number(cmd.workerCount) >= 1) {
+          const reqWorkers = Math.max(1, Math.min(500, Math.round(Number(cmd.workerCount))));
+          const shiftCnt = compiled.simulationConfig.shifts.length;
+          const workerShiftId = shiftCnt > 1 ? '' : compiled.simulationConfig.shifts[0]?.id || 'shift_1';
+          const stagePool = compiled.stages;
+          const machineObjs = compiled.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation');
+          if (stagePool.length > 0 && reqWorkers > compiled.workers.length) {
+            for (let wi = compiled.workers.length; wi < reqWorkers; wi++) {
+              const st = stagePool[wi % stagePool.length];
+              const hostObj =
+                machineObjs[wi % Math.max(1, machineObjs.length)] ||
+                compiled.layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
+              const wx = hostObj
+                ? Math.max(1, Math.min(hallL - 1, hostObj.geometry.position.x + ((wi % 3) - 1) * 0.7))
+                : Math.max(1, Math.min(hallL - 1, 4 + (wi % 20) * 2));
+              const wz = hostObj
+                ? Math.max(1, Math.min(hallW - 1, hostObj.geometry.position.z + (wi % 2 === 0 ? 1.35 : -1.35)))
+                : Math.max(1, Math.min(hallW - 1, 4 + Math.floor(wi / 20) * 3));
+              compiled.workers.push({
+                id: `wrk_mp_${wi + 1}`,
+                name: `Operator ${wi + 1}`,
+                label: `W${wi + 1}`,
+                color: '#2563EB',
+                assignedStageIds: [st.id],
+                assignedStationId: hostObj?.id,
+                assignedTo: hostObj?.id,
+                placementSide: wi % 2 === 0 ? 'south' : 'north',
+                position: { x: Number(wx.toFixed(2)), y: 0, z: Number(wz.toFixed(2)) },
+                rotation: wi % 2 === 0 ? 180 : 0,
+                rotationDeg: wi % 2 === 0 ? 180 : 0,
+                shiftId: workerShiftId,
+                skillCategory: 'General Operator',
+                skillLevel: 3,
+                efficiencyFactor: 1,
+                walkingSpeedMps: 1.2,
+              });
+            }
+          }
+        }
+
+        const extraSpecNotesAr: string[] = [];
+        const extraSpecNotesEn: string[] = [];
+        if (cmd.workerCount || cmd.shiftCount || cmd.targetUnitsPerShift) {
+          const shiftCnt = compiled.simulationConfig.shifts.length;
+          extraSpecNotesAr.push(
+            `العمالة والورديات: ${compiled.workers.length} عامل · ${shiftCnt} وردية (${Math.round(compiled.simulationConfig.durationSec / 3600)} ساعة) · المستهدف: ${(compiled.products[0]?.targetQuantity ?? 500).toLocaleString()} وحدة.`
+          );
+          extraSpecNotesEn.push(
+            `Workforce & Shifts: ${compiled.workers.length} workers · ${shiftCnt} shift(s) (${Math.round(compiled.simulationConfig.durationSec / 3600)}h) · Target: ${(compiled.products[0]?.targetQuantity ?? 500).toLocaleString()} units.`
+          );
+        }
+
         const issues = validateProject(compiled);
         const errCnt = issues.filter((x) => x.severity === 'error').length;
         const ok = await bridge.importProjectJson(JSON.stringify(compiled));
         if (!ok) throw new Error('Failed to import mega-factory master plan project.');
         builtProject = {
           project: compiled,
-          highlightsAr: summary.notesAr,
-          highlightsEn: summary.notesEn,
+          highlightsAr: [...summary.notesAr, ...extraSpecNotesAr],
+          highlightsEn: [...summary.notesEn, ...extraSpecNotesEn],
           validationErrors: errCnt,
         };
         bridge.setActiveModule('layout');
@@ -523,8 +638,8 @@ export async function executeAiCommands(
         await yieldFrame(100);
         updateLog(entry, {
           status: 'done',
-          detailAr: `${compiled.factory.lengthM}×${compiled.factory.widthM}م · ${compiled.layoutObjects.length} عنصر · ${compiled.factory.zones.length} منطقة · ${errCnt} أخطاء`,
-          detailEn: `${compiled.factory.lengthM}×${compiled.factory.widthM}m · ${compiled.layoutObjects.length} objects · ${compiled.factory.zones.length} zones · ${errCnt} errors`,
+          detailAr: `${compiled.factory.lengthM}×${compiled.factory.widthM}م · ${compiled.layoutObjects.length} عنصر · ${compiled.factory.zones.length} منطقة · ${compiled.workers.length} عامل · ${errCnt} أخطاء`,
+          detailEn: `${compiled.factory.lengthM}×${compiled.factory.widthM}m · ${compiled.layoutObjects.length} objects · ${compiled.factory.zones.length} zones · ${compiled.workers.length} workers · ${errCnt} errors`,
         });
       } else if (cmd.type === 'run_simulation') {
         const entry = pushLog({
