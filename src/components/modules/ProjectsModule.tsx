@@ -89,7 +89,12 @@ export const ProjectsModule: React.FC = () => {
 
   const handleLoadMegaReference = async () => {
     const existing = projectsList.find((p) => p.id === 'proj_mega_factory_ref');
-    if (existing) {
+    const isLegacyCached =
+      existing &&
+      existing.layoutObjects.some(
+        (o) => o.id === 'mega_epoxy_conv' && o.geometry.dimensions.length >= 40
+      );
+    if (existing && !isLegacyCached) {
       await openProjectById(existing.id);
       setViewportMode('3d');
       setToast(
