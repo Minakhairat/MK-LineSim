@@ -626,8 +626,43 @@ export function validateProject(project: ProjectData): ValidationIssue[] {
     }
   }
 
-  // 7. Shared engineering checks (shift/break overlaps, maintenance, conveyor fit, failure models)
-  issues.push(...runEngineeringValidations(project));
+  // 7. Shared engineering checks (shift/break overlaps, maintenance, conveyor fit, failure models, demand/capacity, changeover, budget)
+  const engIssues = runEngineeringValidations(project);
+  const existingCodes = new Set(issues.map((i) => `${i.code}:${i.targetId ?? ''}`));
+  for (const ei of engIssues) {
+    const key = `${ei.code}:${ei.targetId ?? ''}`;
+    if (!existingCodes.has(key)) {
+      issues.push(ei);
+      existingCodes.add(key);
+    }
+  }
+
+  // Item 26: Classify every validation finding explicitly as blocking or advisory
+  for (const issue of issues) {
+    if (issue.blocking === undefined) {
+      issue.blocking = issue.severity === 'error';
+    }
+  }
 
   return issues;
+}
+
+/**
+ * Package 4: Explicit pre-run refusal gate returning blocking vs advisory findings.
+ */
+export function validateSimulationPreconditions(project: ProjectData): {
+  runnable: boolean;
+  blockingIssues: ValidationIssue[];
+  advisoryIssues: ValidationIssue[];
+  allIssues: ValidationIssue[];
+} {
+  const allIssues = validateProject(project);
+  const blockingIssues = allIssues.filter((i) => i.blocking === true || i.severity === 'error');
+  const advisoryIssues = allIssues.filter((i) => !blockingIssues.includes(i));
+  return {
+    runnable: blockingIssues.length === 0,
+    blockingIssues,
+    advisoryIssues,
+    allIssues,
+  };
 }

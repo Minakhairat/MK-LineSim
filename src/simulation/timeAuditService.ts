@@ -6,6 +6,7 @@ import {
   ProductionStage,
   ProjectData,
   ResourceOeeAnalytics,
+  ShiftCalendarSummary,
   SimulationConfig,
   SimulationKPIs,
   StageAnalytics,
@@ -48,6 +49,7 @@ export interface ShiftWindowAudit {
   arrivalIntervalSec: number;
   plannedUnits: number;
   plannedUnitsCap: number; // Infinity when continuous unlimited over shift
+  calendarSummary?: ShiftCalendarSummary;
 }
 
 export interface StageTimingSummary {
@@ -180,6 +182,7 @@ export function computeShiftWindowAudit(
     arrivalIntervalSec,
     plannedUnits,
     plannedUnitsCap,
+    calendarSummary: calElapsed.getShiftCalendarSummary(simTimeSec),
   };
 }
 
@@ -1142,6 +1145,47 @@ export function buildAuditedSimulationKPIs(params: {
         params.stageAnalytics.length
       : 0);
 
+  const calendarSummary = shiftAudit.calendarSummary;
+  const simulatedShiftCount = Math.max(1, calendarSummary?.simulatedShiftCount ?? 1);
+  const shiftsPerDay = Math.max(1, calendarSummary?.shiftsPerDay ?? 1);
+  const workingDaysPerWeek = Math.max(
+    1,
+    Math.min(7, Math.round(project.simulationConfig.workingDaysPerWeek ?? 7))
+  );
+  const unitsPerShift = goodUnits / simulatedShiftCount;
+  const unitsPerDay = unitsPerShift * shiftsPerDay;
+  const unitsPerWeek = unitsPerDay * workingDaysPerWeek;
+
+  // Item 23: Never name a bottleneck when zero units were produced
+  const hasAnyOutput = goodUnits > 0 || actualProduction > 0;
+  const finalBottleneckId = hasAnyOutput ? params.bottleneckStageId : undefined;
+  const finalBottleneckName = hasAnyOutput ? params.bottleneckStageName : undefined;
+  const bottleneckReasonEn = !hasAnyOutput
+    ? 'No units were produced during this run — bottleneck cannot be determined.'
+    : undefined;
+  const bottleneckReasonAr = !hasAnyOutput
+    ? 'لم يتم إنتاج أي وحدات خلال هذه المحاكاة — لا يمكن تحديد نقطة الخنق.'
+    : undefined;
+
+  // Item 10: Single-product OEE vs limiting stage OEE reconciliation note
+  let singleProductOeeNoteEn: string | undefined;
+  let singleProductOeeNoteAr: string | undefined;
+  if (!mixedTimeWeighted && hasAnyOutput && params.stageAnalytics.length > 1) {
+    const stagesWithOee = params.stageAnalytics.filter(
+      (sa) => sa.oeePct !== undefined && Number.isFinite(sa.oeePct) && sa.completedCount > 0
+    );
+    if (stagesWithOee.length > 0) {
+      const lowestStage = stagesWithOee.reduce((min, s) =>
+        (s.oeePct ?? 100) < (min.oeePct ?? 100) ? s : min
+      );
+      const diffPts = Math.abs(lineOee.oeePct - (lowestStage.oeePct ?? 0));
+      if (diffPts >= 5) {
+        singleProductOeeNoteEn = `Line OEE (${lineOee.oeePct.toFixed(1)}%) uses the bottleneck ideal cycle (${(timingAudit.bottleneckCycleSec || 0).toFixed(1)}s/unit). Non-bottleneck stages run at lower local utilisation — lowest stage OEE is "${lowestStage.stageName}" at ${(lowestStage.oeePct ?? 0).toFixed(1)}%.`;
+        singleProductOeeNoteAr = `كفاءة الخط OEE (${lineOee.oeePct.toFixed(1)}%) محسوبة على الزمن المثالي لنقطة الخنق (${(timingAudit.bottleneckCycleSec || 0).toFixed(1)}ث/وحدة). المراحل الأسرع من الخنق تعمل بتحميل أقل — أقل OEE لمرحلة هي "${lowestStage.stageName}" بنسبة ${(lowestStage.oeePct ?? 0).toFixed(1)}%.`;
+      }
+    }
+  }
+
   return {
     totalPlannedProduction: shiftAudit.plannedUnits,
     actualProduction,
@@ -1153,7 +1197,11 @@ export function buildAuditedSimulationKPIs(params: {
     reworkBatches: params.reworkBatches ?? 0,
     productionAttainmentPct,
     hourlyOutput: throughputPerHour,
-    unitsPerShift: goodUnits,
+    unitsPerShift,
+    simulatedShiftCount,
+    unitsPerDay,
+    unitsPerWeek,
+    ...(calendarSummary ? { calendarSummary } : {}),
     avgCycleTimeSec,
     theoreticalTaktTimeSec: timingAudit.lineTaktTimeSec,
     avgLeadTimeSec: params.avgLeadTimeSec,
@@ -1169,8 +1217,10 @@ export function buildAuditedSimulationKPIs(params: {
     workerUtilizationPct: params.workerUtilizationPct,
     machineUtilizationPct: params.machineUtilizationPct,
     calendarUtilizationPct,
-    bottleneckStageId: params.bottleneckStageId,
-    bottleneckStageName: params.bottleneckStageName,
+    bottleneckStageId: finalBottleneckId,
+    bottleneckStageName: finalBottleneckName,
+    ...(bottleneckReasonEn ? { bottleneckReasonEn, bottleneckReasonAr } : {}),
+    ...(singleProductOeeNoteEn ? { singleProductOeeNoteEn, singleProductOeeNoteAr } : {}),
     avgWip: params.avgWip,
     currentWip: params.currentWip,
     avgQueueLength: params.avgQueueLength,

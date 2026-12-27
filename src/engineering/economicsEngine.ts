@@ -45,6 +45,15 @@ export function resolveFactoryEconomics(
 
 export interface ShiftEconomicsReport {
   config: FactoryEconomicsConfig;
+  /** True when the project has no explicit economics block and DEFAULT_FACTORY_ECONOMICS was applied. */
+  isDefaultEconomics: boolean;
+  simulatedShiftCount: number;
+  modelledScheduledHours: number;
+  annualScheduledHours: number;
+  annualizationBasisNoteEn: string;
+  annualizationBasisNoteAr: string;
+  calendarMismatchWarningEn?: string;
+  calendarMismatchWarningAr?: string;
   goodUnits: number;
   scrappedUnits: number;
   reworkCycles: number;
@@ -53,7 +62,7 @@ export interface ShiftEconomicsReport {
   shiftHours: number;
   shiftsPerYear: number;
 
-  // Per-shift cost breakdown
+  // Per-shift cost breakdown (normalized to 1 shift even on multi-shift runs)
   rawMaterialTotalCost: number;
   directLaborCost: number;
   machineOperatingCost: number;
@@ -70,7 +79,7 @@ export interface ShiftEconomicsReport {
   unitOverheadCost: number;
   unitQualityLossCost: number;
 
-  // Revenue & profitability
+  // Revenue & profitability (per single shift)
   shiftRevenue: number;
   shiftNetProfit: number;
   grossMarginPct: number;
@@ -78,14 +87,14 @@ export interface ShiftEconomicsReport {
   breakEvenUnitsPerShift: number;
 
   // Hidden factory losses (Executive Lean / TOC metrics)
-  /** Cost of Poor Quality = lost material on scrap + scrap disposal + rework cost */
+  /** Cost of Poor Quality = lost material on scrap + scrap disposal + rework cost (per shift) */
   copqPerShift: number;
   copqAnnual: number;
-  /** TOC lost contribution margin due to unplanned equipment downtime */
+  /** TOC lost contribution margin due to unplanned equipment downtime (per shift) */
   downtimeOpportunityLossPerShift: number;
   downtimeOpportunityLossAnnual: number;
 
-  // Annualized figures
+  // Annualized figures (derived strictly from hourly production rate × annual scheduled hours)
   annualGoodUnits: number;
   annualRevenue: number;
   annualOperatingCost: number;
@@ -113,6 +122,10 @@ export interface InvestmentRoiComparison {
 /**
  * Evaluates full manufacturing economics (Unit Cost, Margin, COPQ, Downtime Opportunity Loss,
  * Break-Even Volume, and Annual Profit) from a completed DES simulation result.
+ *
+ * Annualized figures scale strictly from output/cost per modelled scheduled production hour
+ * times scheduled production hours per year, so running 8h, 24h, 48h, or 168h produces
+ * consistent annual profit (never inflating by run length!).
  */
 export function computeShiftEconomics(
   project: ProjectData,
@@ -120,12 +133,13 @@ export function computeShiftEconomics(
   override?: Partial<FactoryEconomicsConfig>,
   workerCountOverride?: number
 ): ShiftEconomicsReport {
+  const isDefaultEconomics = !project.economics && !override;
   const cfg = resolveFactoryEconomics(project, override);
   const k = result.kpis;
-  const goodUnits = Math.max(0, k.goodUnits || 0);
-  const scrappedUnits = Math.max(0, k.defectiveUnits || 0);
-  const totalProduced = Math.max(goodUnits + scrappedUnits, k.actualProduction || 0);
-  const reworkCycles = Math.max(0, k.reworkCycles ?? k.reworkUnits ?? 0);
+  const goodUnitsTotal = Math.max(0, k.goodUnits || 0);
+  const scrappedUnitsTotal = Math.max(0, k.defectiveUnits || 0);
+  const totalProducedRun = Math.max(goodUnitsTotal + scrappedUnitsTotal, k.actualProduction || 0);
+  const reworkCyclesRun = Math.max(0, k.reworkCycles ?? k.reworkUnits ?? 0);
 
   const workerCount =
     workerCountOverride !== undefined && Number.isFinite(workerCountOverride)
@@ -135,63 +149,143 @@ export function computeShiftEconomics(
     (o) => o.rendering.visible && (o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'conveyor')
   ).length;
 
-  const shiftHours = Math.max(0.01, (result.simTimeSec || project.simulationConfig.durationSec || 28800) / 3600);
-  const operatingHours = Math.max(
+  const runCalendarHours = Math.max(
+    0.01,
+    (k.observationWindowSec ?? k.calendarTimeSec ?? result.simTimeSec ?? project.simulationConfig.durationSec ?? 28800) /
+      3600
+  );
+  const modelledScheduledHours = Math.max(
+    0.01,
+    (k.scheduledProductionTimeSec ?? k.operatingTimeSec ?? result.simTimeSec ?? 28800) / 3600
+  );
+  const runOperatingHours = Math.max(
     0,
     (k.operatingTimeSec ?? k.scheduledProductionTimeSec ?? result.simTimeSec ?? 28800) / 3600
   );
+
+  // Determine exact count of simulated shifts covered by the run
+  const calSummary = k.calendarSummary;
+  const configuredShifts = project.simulationConfig.shifts || [];
+  const modelledShiftsPerDay = Math.max(
+    1,
+    calSummary?.shiftsPerDay ??
+      (configuredShifts.length > 0
+        ? configuredShifts.filter((s) => s.startSec < 86400).length || configuredShifts.length
+        : 1)
+  );
+  const simulatedShiftCount = Math.max(
+    1,
+    calSummary?.simulatedShiftCount ??
+      k.simulatedShiftCount ??
+      (configuredShifts.length > 0
+        ? configuredShifts.filter(
+            (s) => Math.min(result.simTimeSec || project.simulationConfig.durationSec, s.startSec + s.durationSec) > Math.max(0, s.startSec) + 1e-3
+          ).length || 1
+        : 1)
+  );
+
+  // Scheduled production hours per single shift (derived from the template shift calendar when available)
+  let singleShiftScheduledHours = modelledScheduledHours / simulatedShiftCount;
+  if (configuredShifts.length > 0) {
+    const templateNetHoursSum = configuredShifts.reduce((acc, sh) => {
+      const brkSec = (sh.breaks || []).reduce((bSum, b) => bSum + Math.max(0, b.durationSec), 0);
+      return acc + Math.max(0.01, (Math.max(0, sh.durationSec) - brkSec) / 3600);
+    }, 0);
+    if (templateNetHoursSum > 0.01) {
+      singleShiftScheduledHours = templateNetHoursSum / configuredShifts.length;
+    }
+  }
+
+  const shiftHours = runCalendarHours / simulatedShiftCount;
   const shiftsPerYear = cfg.shiftsPerDay * cfg.workingDaysPerYear;
+  const annualScheduledHours = singleShiftScheduledHours * shiftsPerYear;
+  const annualizationFactor = annualScheduledHours / modelledScheduledHours;
 
-  const rawMaterialTotalCost = totalProduced * cfg.rawMaterialCostPerUnit;
-  const directLaborCost = workerCount * shiftHours * cfg.workerHourlyWage;
-  const machineOperatingCost = activeMachineCount * operatingHours * cfg.machineHourlyOperatingCost;
-  const fixedOverheadCost = cfg.fixedOverheadPerShift;
-  const scrapDisposalCost = scrappedUnits * cfg.scrapCostPerUnit;
-  const reworkTotalCost = reworkCycles * cfg.reworkCostPerCycle;
+  // Run-total costs & revenues over the observed simulation window
+  const runRawMaterialCost = totalProducedRun * cfg.rawMaterialCostPerUnit;
+  const runDirectLaborCost = workerCount * modelledScheduledHours * cfg.workerHourlyWage;
+  const runMachineOperatingCost = activeMachineCount * runOperatingHours * cfg.machineHourlyOperatingCost;
+  // Scale fixed shift overhead proportionally to modelled scheduled hours / single-shift scheduled hours
+  const effectiveShiftEquivalents = modelledScheduledHours / Math.max(0.01, singleShiftScheduledHours);
+  const runFixedOverheadCost = cfg.fixedOverheadPerShift * effectiveShiftEquivalents;
+  const runScrapDisposalCost = scrappedUnitsTotal * cfg.scrapCostPerUnit;
+  const runReworkTotalCost = reworkCyclesRun * cfg.reworkCostPerCycle;
 
-  const totalShiftCost =
-    rawMaterialTotalCost +
-    directLaborCost +
-    machineOperatingCost +
-    fixedOverheadCost +
-    scrapDisposalCost +
-    reworkTotalCost;
+  const runTotalCost =
+    runRawMaterialCost +
+    runDirectLaborCost +
+    runMachineOperatingCost +
+    runFixedOverheadCost +
+    runScrapDisposalCost +
+    runReworkTotalCost;
 
-  const shiftRevenue = goodUnits * cfg.sellingPricePerUnit;
-  const shiftNetProfit = shiftRevenue - totalShiftCost;
-  const grossMarginPct = shiftRevenue > 1e-6 ? (shiftNetProfit / shiftRevenue) * 100 : 0;
+  const runRevenue = goodUnitsTotal * cfg.sellingPricePerUnit;
+  const runNetProfit = runRevenue - runTotalCost;
+  const grossMarginPct = runRevenue > 1e-6 ? (runNetProfit / runRevenue) * 100 : 0;
 
-  const copqPerShift =
-    scrappedUnits * (cfg.rawMaterialCostPerUnit + cfg.scrapCostPerUnit) + reworkTotalCost;
-
-  const contributionMarginPerUnit = cfg.sellingPricePerUnit - cfg.rawMaterialCostPerUnit;
-  const fixedShiftCosts = directLaborCost + machineOperatingCost + fixedOverheadCost;
-  const breakEvenUnitsPerShift =
-    contributionMarginPerUnit > 1e-6 ? Math.ceil(fixedShiftCosts / contributionMarginPerUnit) : 0;
+  const runCopq =
+    scrappedUnitsTotal * (cfg.rawMaterialCostPerUnit + cfg.scrapCostPerUnit) + runReworkTotalCost;
 
   // TOC Financial Cost of Unplanned Downtime = lost bottleneck units * positive contribution margin
+  const contributionMarginPerUnit = cfg.sellingPricePerUnit - cfg.rawMaterialCostPerUnit;
   const unplannedDownHours = Math.max(0, (k.unplannedDowntimeSec ?? 0) / 3600);
   const bnRatePerHr =
     k.theoreticalBottleneckCycleSec && k.theoreticalBottleneckCycleSec > 1e-6
       ? 3600 / k.theoreticalBottleneckCycleSec
       : k.hourlyOutput || 0;
   const lostUnitsFromDowntime = unplannedDownHours * bnRatePerHr;
-  const downtimeOpportunityLossPerShift =
+  const runDowntimeOpportunityLoss =
     lostUnitsFromDowntime * Math.max(0, contributionMarginPerUnit);
 
-  const safeGood = goodUnits > 0 ? goodUnits : 0;
-  const unitProductionCost = safeGood > 0 ? totalShiftCost / safeGood : 0;
-  const unitMaterialCost = safeGood > 0 ? (goodUnits * cfg.rawMaterialCostPerUnit) / safeGood : 0;
-  const unitLaborCost = safeGood > 0 ? directLaborCost / safeGood : 0;
-  const unitMachineCost = safeGood > 0 ? machineOperatingCost / safeGood : 0;
-  const unitOverheadCost = safeGood > 0 ? fixedOverheadCost / safeGood : 0;
-  const unitQualityLossCost = safeGood > 0 ? copqPerShift / safeGood : 0;
+  // Per-single-shift normalized figures (invariant to whether the run covered 1, 3, 4, or 21 shifts)
+  const shiftNorm = Math.max(1e-6, effectiveShiftEquivalents);
+  const rawMaterialTotalCost = runRawMaterialCost / shiftNorm;
+  const directLaborCost = runDirectLaborCost / shiftNorm;
+  const machineOperatingCost = runMachineOperatingCost / shiftNorm;
+  const fixedOverheadCost = runFixedOverheadCost / shiftNorm;
+  const scrapDisposalCost = runScrapDisposalCost / shiftNorm;
+  const reworkTotalCost = runReworkTotalCost / shiftNorm;
+  const totalShiftCost = runTotalCost / shiftNorm;
+  const shiftRevenue = runRevenue / shiftNorm;
+  const shiftNetProfit = runNetProfit / shiftNorm;
+  const copqPerShift = runCopq / shiftNorm;
+  const downtimeOpportunityLossPerShift = runDowntimeOpportunityLoss / shiftNorm;
+
+  const fixedShiftCosts = directLaborCost + machineOperatingCost + fixedOverheadCost;
+  const breakEvenUnitsPerShift =
+    contributionMarginPerUnit > 1e-6 ? Math.ceil(fixedShiftCosts / contributionMarginPerUnit) : 0;
+
+  const safeGood = goodUnitsTotal > 0 ? goodUnitsTotal : 0;
+  const unitProductionCost = safeGood > 0 ? runTotalCost / safeGood : 0;
+  const unitMaterialCost = safeGood > 0 ? (goodUnitsTotal * cfg.rawMaterialCostPerUnit) / safeGood : 0;
+  const unitLaborCost = safeGood > 0 ? runDirectLaborCost / safeGood : 0;
+  const unitMachineCost = safeGood > 0 ? runMachineOperatingCost / safeGood : 0;
+  const unitOverheadCost = safeGood > 0 ? runFixedOverheadCost / safeGood : 0;
+  const unitQualityLossCost = safeGood > 0 ? runCopq / safeGood : 0;
+
+  // Annualization basis & shift-calendar mismatch disclosure
+  const annualizationBasisNoteEn = `${(goodUnitsTotal / modelledScheduledHours).toFixed(1)} good u/hr × ${annualScheduledHours.toFixed(0)}h/yr (${cfg.shiftsPerDay} shift(s)/day × ${singleShiftScheduledHours.toFixed(2)}h × ${cfg.workingDaysPerYear} days)${isDefaultEconomics ? ' [Default Economics]' : ''}`;
+  const annualizationBasisNoteAr = `${(goodUnitsTotal / modelledScheduledHours).toFixed(1)} سليم/س × ${annualScheduledHours.toFixed(0)} ساعة/سنة (${cfg.shiftsPerDay} وردية/يوم × ${singleShiftScheduledHours.toFixed(2)}س × ${cfg.workingDaysPerYear} يوم)${isDefaultEconomics ? ' [اقتصاديات افتراضية]' : ''}`;
+
+  let calendarMismatchWarningEn: string | undefined;
+  let calendarMismatchWarningAr: string | undefined;
+  if (cfg.shiftsPerDay !== modelledShiftsPerDay) {
+    calendarMismatchWarningEn = `Economics calendar (${cfg.shiftsPerDay} shift(s)/day) differs from the simulated shift calendar (${modelledShiftsPerDay} shift(s)/day). Annual figures scale hourly rate to ${annualScheduledHours.toFixed(0)}h/yr; align Economics settings to match your plant.`;
+    calendarMismatchWarningAr = `جدول الاقتصاديات (${cfg.shiftsPerDay} وردية/يوم) يختلف عن تقويم المحاكاة (${modelledShiftsPerDay} وردية/يوم). تم التسنين بناءً على معدل الساعة × ${annualScheduledHours.toFixed(0)} ساعة/سنة؛ يُنصح بمطابقة إعدادات الاقتصاديات.`;
+  }
 
   return {
     config: cfg,
-    goodUnits,
-    scrappedUnits,
-    reworkCycles,
+    isDefaultEconomics,
+    simulatedShiftCount,
+    modelledScheduledHours,
+    annualScheduledHours,
+    annualizationBasisNoteEn,
+    annualizationBasisNoteAr,
+    ...(calendarMismatchWarningEn ? { calendarMismatchWarningEn, calendarMismatchWarningAr } : {}),
+    goodUnits: goodUnitsTotal / shiftNorm,
+    scrappedUnits: scrappedUnitsTotal / shiftNorm,
+    reworkCycles: reworkCyclesRun / shiftNorm,
     workerCount,
     activeMachineCount,
     shiftHours,
@@ -215,13 +309,13 @@ export function computeShiftEconomics(
     contributionMarginPerUnit,
     breakEvenUnitsPerShift,
     copqPerShift,
-    copqAnnual: copqPerShift * shiftsPerYear,
+    copqAnnual: runCopq * annualizationFactor,
     downtimeOpportunityLossPerShift,
-    downtimeOpportunityLossAnnual: downtimeOpportunityLossPerShift * shiftsPerYear,
-    annualGoodUnits: goodUnits * shiftsPerYear,
-    annualRevenue: shiftRevenue * shiftsPerYear,
-    annualOperatingCost: totalShiftCost * shiftsPerYear,
-    annualNetProfit: shiftNetProfit * shiftsPerYear,
+    downtimeOpportunityLossAnnual: runDowntimeOpportunityLoss * annualizationFactor,
+    annualGoodUnits: goodUnitsTotal * annualizationFactor,
+    annualRevenue: runRevenue * annualizationFactor,
+    annualOperatingCost: runTotalCost * annualizationFactor,
+    annualNetProfit: runNetProfit * annualizationFactor,
   };
 }
 

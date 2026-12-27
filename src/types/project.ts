@@ -455,6 +455,10 @@ export interface SimulationConfig {
   enableBreakdowns: boolean;
   randomSeed: number;
   shifts: ShiftDefinition[];
+  /** Repeat single-day shift patterns automatically across multi-day horizons (> 24h). Defaults to true. */
+  repeatDailyShifts?: boolean;
+  /** Number of working days per 7-day week when repeating shifts across multi-day runs (1..7, default 7). */
+  workingDaysPerWeek?: number;
   maintenanceWindows?: PlannedMaintenanceWindow[];
   dispatchingRule?: DispatchingRule;
   productSequence?: string[];
@@ -800,10 +804,58 @@ export interface SimulationKPIs {
   reworkCycles?: number;
   reworkBatches?: number;
   changeoverCount?: number;
+  /** Horizon-bounded line changeover time (seconds, never exceeds calendar/scheduled horizon). */
   totalChangeoverTimeSec?: number;
+  /** Raw sum of changeover durations across all stages individually (can exceed horizon on parallel/multi-stage lines). */
+  perStageChangeoverSumSec?: number;
   maintenanceWaitTimeSec?: number;
   maintenanceCrewUtilizationPct?: number;
   maxMaintenanceQueueLength?: number;
+  /** Number of shifts actually simulated inside the horizon (used as denominator for unitsPerShift). */
+  simulatedShiftCount?: number;
+  unitsPerDay?: number;
+  unitsPerWeek?: number;
+  /** Warm-up period excluded from headline KPIs, hourly series, and WIP series (0 when disabled). */
+  warmupExcludedSec?: number;
+  observationWindowSec?: number;
+  /** Explicit Little's Law reconciliation between reported avgWip, hourlyOutput, and avgLeadTimeSec. */
+  littleLawAudit?: LittleLawAudit;
+  /** Calendar summary detailing simulated shifts, repeated daily patterns, and partial days. */
+  calendarSummary?: ShiftCalendarSummary;
+  /** Explicit reason when bottleneck is intentionally left blank (e.g. zero output / no arrivals). */
+  bottleneckReasonEn?: string;
+  bottleneckReasonAr?: string;
+  /** Operator-constrained theoretical hourly capacity (accounting for shared worker sets). */
+  operatorConstrainedCapacityPerHour?: number;
+  /** Named binding constraint explaining gap between theoretical and measured throughput. */
+  capacityGapReasonEn?: string;
+  capacityGapReasonAr?: string;
+  /** Explanation when single-product line OEE disagrees with its limiting stage's OEE. */
+  singleProductOeeNoteEn?: string;
+  singleProductOeeNoteAr?: string;
+}
+
+export interface LittleLawAudit {
+  impliedWipFromGoodRate: number;
+  reportedAvgWip: number;
+  gapPct: number;
+  closesWithin2Pct: boolean;
+  unfinishedWipSharePct: number;
+  scrapWipSharePct: number;
+  scheduledVsCalendarDiffPct: number;
+  reasonEn?: string;
+  reasonAr?: string;
+}
+
+export interface ShiftCalendarSummary {
+  simulatedShiftCount: number;
+  shiftsPerDay: number;
+  simulatedDays: number;
+  fullWorkingDays: number;
+  hasPartialDay: boolean;
+  partialDayHours: number;
+  dailyPatternRepeated: boolean;
+  shiftStartsLogged: number;
 }
 
 export interface SteadyStateWarmupSummary {
@@ -816,6 +868,9 @@ export interface SteadyStateWarmupSummary {
   avgWip: number;
   availabilityPct: number;
   performancePct: number;
+  rawPerformancePct?: number;
+  performanceAnomaly?: boolean;
+  performanceAnomalyReason?: string;
   qualityPct: number;
   oeePct: number;
 }
@@ -898,6 +953,8 @@ export interface FactoryEconomicsConfig {
 export interface ValidationIssue {
   id: string;
   severity: 'error' | 'warning';
+  /** Explicit run-gate classification: true = blocks simulation start, false = advisory warning. Defaults to severity === 'error'. */
+  blocking?: boolean;
   code: string;
   message: string;
   messageAr?: string;

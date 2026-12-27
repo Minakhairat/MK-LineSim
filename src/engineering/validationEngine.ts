@@ -1,5 +1,7 @@
 import { LayoutObject, ProductDefinition, ProjectData, ValidationIssue } from '../types/project';
-import { validateSimulationCalendars } from '../simulation/resourceCalendar';
+import { ResourceCalendarEngine, validateSimulationCalendars } from '../simulation/resourceCalendar';
+import { estimateRunBoundaryBudget } from '../simulation/resourceStateTracker';
+import { computeStageCapacityProfile } from './capacityEngine';
 import { evaluateConveyorPhysics } from './conveyorPhysics';
 
 /**
@@ -407,11 +409,230 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
       issues.push({
         id: `val_co_${entry.fromProductId}_${entry.toProductId}`,
         severity: 'error',
+        blocking: true,
         code: 'INVALID_CHANGEOVER_TIME',
         message: `Changeover time (${entry.fromProductId} -> ${entry.toProductId}) must be >= 0s.`,
         messageAr: `زمن التغيير بين المنتجين (${entry.fromProductId} إلى ${entry.toProductId}) يجب أن يكون >= 0ث.`,
         targetType: 'product',
       });
+    }
+  }
+
+  // Item 24: Reject non-positive simulation duration and arrival interval directly in engineering validations
+  if (!Number.isFinite(simulationConfig.durationSec) || simulationConfig.durationSec <= 0) {
+    issues.push({
+      id: 'val_sim_dur',
+      severity: 'error',
+      blocking: true,
+      code: 'INVALID_SHIFT_DURATION',
+      message: `Simulation duration (${simulationConfig.durationSec}s) must be a finite number greater than 0.`,
+      messageAr: `مدة المحاكاة (${simulationConfig.durationSec}ث) يجب أن تكون أكبر من صفر.`,
+      recommendation: 'Set a positive shift/run duration (e.g. 28800s for 8 hours).',
+      recommendationAr: 'اضبط مدة تشغيل موجبة (مثلاً 28800 ثانية لوردية 8 ساعات).',
+      targetType: 'shift',
+    });
+  }
+  if (!Number.isFinite(simulationConfig.arrivalIntervalSec) || simulationConfig.arrivalIntervalSec <= 0) {
+    issues.push({
+      id: 'val_sim_arrival',
+      severity: 'error',
+      blocking: true,
+      code: 'INVALID_ARRIVAL_INTERVAL',
+      message: `Arrival interval (${simulationConfig.arrivalIntervalSec}s) must be a finite number greater than 0.`,
+      messageAr: `فاصل وصول الوحدات (${simulationConfig.arrivalIntervalSec}ث) يجب أن يكون أكبر من صفر.`,
+      recommendation: 'Set a positive inter-arrival interval greater than 0 seconds.',
+      recommendationAr: 'اضبط فاصل وصول موجب أكبر من صفر ثانية.',
+      targetType: 'shift',
+    });
+  }
+
+  // Item 25: Refuse factories with zero processing equipment and zero stages (no fake conveyor-only pass-through)
+  const hasProcessingEquipment = activeObjects.some(
+    (o) => o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'buffer'
+  );
+  if (!hasProcessingEquipment && project.stages.length === 0) {
+    issues.push({
+      id: 'val_no_processing_equipment',
+      severity: 'error',
+      blocking: true,
+      code: 'NO_PROCESSING_EQUIPMENT',
+      message: 'No processing machines, workstations, or stages exist in the factory. Add at least one machine/stage before running.',
+      messageAr: 'لا توجد أي ماكينات أو محطات تشغيل أو مراحل إنتاج في المصنع. أضف ماكينة أو مرحلة واحدة على الأقل قبل التشغيل.',
+      recommendation: 'Place at least one machine or workstation and connect it to a product route.',
+      recommendationAr: 'أضف ماكينة أو محطة عمل واحدة على الأقل واربطها بمسار الإنتاج.',
+      targetType: 'stage',
+    });
+  }
+
+  // V-1: Pre-run state-boundary budget refusal for extreme horizons / object counts
+  if (
+    Number.isFinite(simulationConfig.durationSec) &&
+    simulationConfig.durationSec > 0 &&
+    Number.isFinite(simulationConfig.arrivalIntervalSec) &&
+    simulationConfig.arrivalIntervalSec > 0
+  ) {
+    const budget = estimateRunBoundaryBudget(project);
+    if (budget.exceedsBudget) {
+      issues.push({
+        id: 'val_boundary_budget_exceeded',
+        severity: 'error',
+        blocking: true,
+        code: 'BOUNDARY_BUDGET_EXCEEDED',
+        message: `Estimated timeline state boundaries (${budget.estimatedBoundaries.toLocaleString()}) exceed the ${budget.maxBoundaries.toLocaleString()} ceiling for a ${budget.horizonHours.toFixed(1)}h run with ${budget.activeObjectCount} objects and ${budget.stationCount} stages.`,
+        messageAr: `عدد حدود الحالات الزمنية المتوقع (${budget.estimatedBoundaries.toLocaleString()}) يتجاوز الحد الأقصى المسموح (${budget.maxBoundaries.toLocaleString()}) لتشغيل مدته ${budget.horizonHours.toFixed(1)} ساعة بـ ${budget.activeObjectCount} معدة و ${budget.stationCount} مرحلة.`,
+        recommendation: 'Shorten the simulation horizon or aggregate high-speed equipment before running.',
+        recommendationAr: 'قلل أفق المحاكاة أو اجمع المعدات عالية السرعة قبل التشغيل.',
+        targetType: 'shift',
+      });
+    }
+  }
+
+  // Package 3 Item 9 & Package 4 Item 7: Scheduled capacity, demand-vs-capacity check, and changeover-vs-horizon check
+  if (
+    Number.isFinite(simulationConfig.durationSec) &&
+    simulationConfig.durationSec > 0 &&
+    Number.isFinite(simulationConfig.arrivalIntervalSec) &&
+    simulationConfig.arrivalIntervalSec > 0 &&
+    project.stages.length > 0 &&
+    products.length > 0
+  ) {
+    const calEng = new ResourceCalendarEngine(simulationConfig, simulationConfig.durationSec);
+    const plantWin = calEng.getPlantCalendarMetrics(layoutObjects, simulationConfig.durationSec);
+    const schedSec = Math.max(0, plantWin.scheduledProductionTimeSec);
+
+    if (schedSec > 0) {
+      // Compute structural theoretical capacity across stages
+      let minStageUnitsPerHr = Infinity;
+      for (const st of project.stages) {
+        const profile = computeStageCapacityProfile(st, layoutObjects);
+        if (profile.theoreticalCapacityPerHour > 0 && profile.theoreticalCapacityPerHour < minStageUnitsPerHr) {
+          minStageUnitsPerHr = profile.theoreticalCapacityPerHour;
+        }
+      }
+      const theoreticalCapacityUnits =
+        Number.isFinite(minStageUnitsPerHr) && minStageUnitsPerHr > 0
+          ? Math.floor(minStageUnitsPerHr * (schedSec / 3600))
+          : 0;
+      const arrivalLimitUnits = Math.floor(schedSec / simulationConfig.arrivalIntervalSec);
+      const plannedFromProducts = products.reduce((s, p) => s + Math.max(0, Number(p.targetQuantity || 0)), 0);
+      const plannedDemand =
+        simulationConfig.maxPlannedUnits > 0 ? simulationConfig.maxPlannedUnits : plannedFromProducts;
+
+      // Item 9: Flag planned demand exceeding theoretical line capacity or arrival limit
+      if (
+        plannedDemand > 0 &&
+        theoreticalCapacityUnits > 0 &&
+        (plannedDemand > Math.ceil(theoreticalCapacityUnits * 1.03) ||
+          (arrivalLimitUnits > 0 && plannedDemand > Math.ceil(arrivalLimitUnits * 1.03)))
+      ) {
+        issues.push({
+          id: 'val_demand_exceeds_capacity',
+          severity: 'warning',
+          blocking: false,
+          code: 'DEMAND_EXCEEDS_CAPACITY',
+          message: `Planned demand (${plannedDemand.toLocaleString()} units) exceeds theoretical line capacity (${theoreticalCapacityUnits.toLocaleString()} units) and/or arrival limit (${arrivalLimitUnits.toLocaleString()} units) over ${(schedSec / 3600).toFixed(2)}h scheduled.`,
+          messageAr: `الطلب المخطط (${plannedDemand.toLocaleString()} وحدة) يتجاوز الطاقة النظرية للخط (${theoreticalCapacityUnits.toLocaleString()} وحدة) و/أو حد الوصول (${arrivalLimitUnits.toLocaleString()} وحدة) خلال ${(schedSec / 3600).toFixed(2)} ساعة مجدولة.`,
+          recommendation: `Lower planned demand to <= ${Math.min(theoreticalCapacityUnits, arrivalLimitUnits || theoreticalCapacityUnits)} units or add parallel capacity at the bottleneck.`,
+          recommendationAr: `خفّض الطلب المخطط إلى <= ${Math.min(theoreticalCapacityUnits, arrivalLimitUnits || theoreticalCapacityUnits)} وحدة أو أضف طاقة موازية في نقطة الاختناق.`,
+          targetType: 'shift',
+        });
+      }
+
+      // Item 7: Check if planned SKU changeover demand exceeds available scheduled time
+      if (products.length >= 2) {
+        const defaultCo = Math.max(0, Number(simulationConfig.defaultChangeoverSec || 0));
+        const matrix = (simulationConfig.changeoverMatrix || []).filter((e) => e.changeoverTimeSec > 0);
+        // Group stage-specific entries or global entries to compute average per-stage changeover time
+        const globalEntries = matrix.filter((e) => !e.stageId);
+        const stageSpecificEntries = matrix.filter((e) => Boolean(e.stageId));
+        let avgSingleStageCoSec = defaultCo;
+        if (globalEntries.length > 0) {
+          avgSingleStageCoSec =
+            globalEntries.reduce((s, e) => s + e.changeoverTimeSec, 0) / globalEntries.length;
+        } else if (stageSpecificEntries.length > 0) {
+          const byStage = new Map<string, number[]>();
+          for (const e of stageSpecificEntries) {
+            const list = byStage.get(e.stageId!) || [];
+            list.push(e.changeoverTimeSec);
+            byStage.set(e.stageId!, list);
+          }
+          let maxAvg = 0;
+          for (const vals of byStage.values()) {
+            const m = vals.reduce((a, b) => a + b, 0) / vals.length;
+            if (m > maxAvg) maxAvg = m;
+          }
+          avgSingleStageCoSec = maxAvg;
+        }
+
+        const sharedStages = project.stages.filter(
+          (st) => products.filter((p) => p.routeStageIds.includes(st.id)).length >= 2
+        );
+
+        if (avgSingleStageCoSec > 0 && sharedStages.length > 0) {
+          const expectedUnits = Math.max(
+            0,
+            Math.min(
+              plannedDemand > 0 ? plannedDemand : arrivalLimitUnits,
+              arrivalLimitUnits > 0 ? arrivalLimitUnits : plannedDemand
+            )
+          );
+          const rule = simulationConfig.dispatchingRule ?? 'weighted_mix';
+          const hasFiniteQuota = products.some((p) => Number(p.targetQuantity || 0) > 0);
+          let expectedSwitches = 0;
+          if (rule === 'round_robin') {
+            expectedSwitches = Math.max(0, expectedUnits - 1);
+          } else if (rule === 'fixed_sequence') {
+            expectedSwitches = hasFiniteQuota ? Math.max(0, products.length - 1) : Math.max(0, expectedUnits - 1);
+          } else if (rule === 'product_priority') {
+            expectedSwitches = Math.max(0, products.length - 1);
+          } else {
+            const weights = products.map((p) => Math.max(0.01, Number(p.mixWeight ?? 1)));
+            const wSum = weights.reduce((a, b) => a + b, 0);
+            const sameProb = weights.reduce((s, w) => s + Math.pow(w / wSum, 2), 0);
+            expectedSwitches = Math.round(expectedUnits * Math.max(0, 1 - sameProb));
+          }
+
+          // Estimate minimum single-stage changeover demand vs available time,
+          // and detect catastrophic alternation (where changeover time per switch > 2x arrival or total changeover > horizon)
+          const singleStageChangeoverDemandSec = expectedSwitches * avgSingleStageCoSec;
+          const totalRouteChangeoverDemandSec = singleStageChangeoverDemandSec * sharedStages.length;
+          // Compute achievable throughput accounting for changeover time per unit on bottleneck
+          const avgSwitchRatePerUnit = expectedUnits > 0 ? expectedSwitches / expectedUnits : 0;
+          const bottleneckCycle =
+            Number.isFinite(minStageUnitsPerHr) && minStageUnitsPerHr > 0 ? 3600 / minStageUnitsPerHr : 0;
+          const maxUnitsWithChangeover =
+            bottleneckCycle + avgSwitchRatePerUnit * avgSingleStageCoSec > 0
+              ? Math.floor(schedSec / (bottleneckCycle + avgSwitchRatePerUnit * avgSingleStageCoSec))
+              : 0;
+
+          // Flag as blocking when changeover demand exceeds available time AND per-unit changeover is severe (>= 180s/switch with high alternation or < 15% of horizon left for work)
+          const changeoverDominatesShift =
+            singleStageChangeoverDemandSec > schedSec &&
+            avgSwitchRatePerUnit >= 0.4 &&
+            avgSingleStageCoSec >= 180;
+
+          if (changeoverDominatesShift) {
+            issues.push({
+              id: 'val_changeover_exceeds_horizon',
+              severity: 'error',
+              blocking: true,
+              code: 'CHANGEOVER_EXCEEDS_HORIZON',
+              message: `Changeover demand (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}s per stage, ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}s across ${sharedStages.length} shared stages) exceeds ${Math.round(schedSec).toLocaleString()}s available scheduled time (max ~${maxUnitsWithChangeover} units feasible). Switch to batched/priority dispatching or reduce changeover time.`,
+              messageAr: `زمن التغيير المطلوب (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}ث للمرحلة، و ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}ث عبر ${sharedStages.length} مراحل مشتركة) يتجاوز الزمن المجدول المتاح (${Math.round(schedSec).toLocaleString()}ث). استخدم نظام تشغيل بالدفعات (Priority/Batch) أو قلل زمن التغيير.`,
+              recommendation: 'Use Product Priority dispatching or campaign batching instead of per-unit alternation when changeover times are large.',
+              recommendationAr: 'استخدم أولوية المنتج أو التجميع بدفعات (Campaign Batching) بدلاً من التبديل مع كل وحدة عندما يكون زمن التغيير كبيراً.',
+              targetType: 'product',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Item 26: Classify every engineering validation finding explicitly as blocking or advisory
+  for (const issue of issues) {
+    if (issue.blocking === undefined) {
+      issue.blocking = issue.severity === 'error';
     }
   }
 

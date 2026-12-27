@@ -319,14 +319,32 @@ export const AnalyticsModule: React.FC = () => {
             {
               label: isAr ? 'الوحدات السليمة (Good)' : 'Good Units',
               val: `${k.goodUnits}`,
-              sub: isAr
-                ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''})`
-                : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''})`,
+              sub: (() => {
+                const shifts = k.simulatedShiftCount ?? 1;
+                const perShiftTxt =
+                  shifts > 1 && k.unitsPerShift !== undefined
+                    ? isAr
+                      ? ` · ${k.unitsPerShift.toFixed(1)}/وردية (${shifts} ورديات)`
+                      : ` · ${k.unitsPerShift.toFixed(1)}/shift (${shifts} shifts)`
+                    : '';
+                const partialTxt = k.calendarSummary?.hasPartialDay
+                  ? isAr
+                    ? ` · يوم جزئي (${k.calendarSummary.partialDayHours.toFixed(1)}س)`
+                    : ` · partial day (${k.calendarSummary.partialDayHours.toFixed(1)}h)`
+                  : '';
+                return isAr
+                  ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''})${perShiftTxt}${partialTxt}`
+                  : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''})${perShiftTxt}${partialTxt}`;
+              })(),
             },
             {
-              label: t.analytics.cards.planned,
-              val: `${k.totalPlannedProduction}`,
-              sub: `${t.labels.attainment}: ${k.productionAttainmentPct.toFixed(1)}%`,
+              label: isAr
+                ? `التحقق مقابل الهدف (${k.totalPlannedProduction})`
+                : `Attainment (vs ${k.totalPlannedProduction} Target)`,
+              val: `${k.productionAttainmentPct.toFixed(1)}%`,
+              sub: isAr
+                ? `${k.goodUnits} سليم ÷ ${k.totalPlannedProduction} مطلوب · توازن الخط (ثابت): ${k.lineEfficiencyPct.toFixed(1)}%`
+                : `${k.goodUnits} good ÷ ${k.totalPlannedProduction} planned · Line Balance (static): ${k.lineEfficiencyPct.toFixed(1)}%`,
             },
             {
               label: isAr ? 'معدل الإنتاج السليم (Good/س)' : 'Good Throughput',
@@ -343,21 +361,35 @@ export const AnalyticsModule: React.FC = () => {
                       ? ` · إجمالي: ${totalRate.toFixed(1)} وحدة/س`
                       : ` · Total: ${totalRate.toFixed(1)} u/hr`
                     : '';
+                const opCapPart =
+                  k.operatorConstrainedCapacityPerHour !== undefined &&
+                  k.theoreticalThroughputPerHour !== undefined &&
+                  k.operatorConstrainedCapacityPerHour < k.theoreticalThroughputPerHour - 0.5
+                    ? isAr
+                      ? ` · سعة العمال: ${k.operatorConstrainedCapacityPerHour.toFixed(1)}/س`
+                      : ` · Op-cap: ${k.operatorConstrainedCapacityPerHour.toFixed(1)}/hr`
+                    : '';
                 return isAr
-                  ? `${k.goodUnits} سليم ÷ ${schedHrs.toFixed(1)}س مجدولة${totalPart} · الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث`
-                  : `${k.goodUnits} good ÷ ${schedHrs.toFixed(1)}h scheduled${totalPart} · Cycle: ${k.avgCycleTimeSec.toFixed(1)}s`;
+                  ? `${k.goodUnits} سليم ÷ ${schedHrs.toFixed(1)}س مجدولة${totalPart}${opCapPart} · الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث`
+                  : `${k.goodUnits} good ÷ ${schedHrs.toFixed(1)}h scheduled${totalPart}${opCapPart} · Cycle: ${k.avgCycleTimeSec.toFixed(1)}s`;
               })(),
             },
             {
               label: stalledRun ? (isAr ? 'موقع التعليق' : 'Stall Location') : t.analytics.cards.bottleneck,
-              val: stalledRun ? stallLocationNames || 'N/A' : k.bottleneckStageName || 'N/A',
+              val: stalledRun
+                ? stallLocationNames || 'N/A'
+                : k.bottleneckStageName || (isAr ? 'لا يوجد (0 إنتاج)' : 'None (0 output)'),
               sub: stalledRun
                 ? isAr
-                  ? `كفاءة الخط: ${k.lineEfficiencyPct.toFixed(1)}% · متوسط WIP: ${k.avgWip.toFixed(1)}`
-                  : `Line Eff: ${k.lineEfficiencyPct.toFixed(1)}% · Avg WIP: ${k.avgWip.toFixed(1)}`
-                : isAr
-                  ? `الأكثر تحميلًا${mostLoadedUtilText(result, true)}: ترتيب مش اختبار سعة`
-                  : `Most-loaded stage${mostLoadedUtilText(result, false)}: a ranking, not a capacity test`,
+                  ? `توازن الخط (ثابت): ${k.lineEfficiencyPct.toFixed(1)}% · متوسط WIP: ${k.avgWip.toFixed(1)}`
+                  : `Line Balance (static): ${k.lineEfficiencyPct.toFixed(1)}% · Avg WIP: ${k.avgWip.toFixed(1)}`
+                : !k.bottleneckStageName && (k.bottleneckReasonEn || k.bottleneckReasonAr)
+                  ? isAr
+                    ? k.bottleneckReasonAr || k.bottleneckReasonEn || ''
+                    : k.bottleneckReasonEn || ''
+                  : isAr
+                    ? `الأكثر تحميلًا${mostLoadedUtilText(result, true)}: ترتيب مش اختبار سعة`
+                    : `Most-loaded stage${mostLoadedUtilText(result, false)}: a ranking, not a capacity test`,
             },
             {
               label: t.analytics.cards.leadTime,
@@ -397,6 +429,18 @@ export const AnalyticsModule: React.FC = () => {
           ))}
         </div>
 
+        {/* Item 12: Capacity Gap Constraint Explanation */}
+        {(k.capacityGapReasonEn || k.capacityGapReasonAr) && (
+          <div
+            role="note"
+            data-testid="capacity-gap-note"
+            className="rounded border border-sky-300 bg-sky-50 px-3.5 py-2 text-[11px] leading-relaxed text-sky-950 dark:border-sky-800 dark:bg-sky-950/35 dark:text-sky-200"
+          >
+            <strong>{isAr ? 'تفسير فجوة السعة النظرية مقابل الفعلية: ' : 'Theoretical vs Measured Capacity Basis: '}</strong>
+            {isAr ? k.capacityGapReasonAr || k.capacityGapReasonEn : k.capacityGapReasonEn}
+          </div>
+        )}
+
         {/* OEE & Formal Time Accounting Hierarchy */}
         <section className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 pb-2.5 mb-3">
@@ -416,6 +460,9 @@ export const AnalyticsModule: React.FC = () => {
               <div className="text-[11px] text-neutral-500">{t.labels.oee}</div>
               <div className="text-base font-semibold font-mono-tabular text-red-600 dark:text-red-400">
                 {(k.oeePct ?? 0).toFixed(1)}%
+              </div>
+              <div className="text-[10px] text-neutral-500">
+                {isAr ? 'الشغل المثالي للاختناق ÷ وقت التشغيل' : 'Bottleneck ideal work / operating time'}
               </div>
             </div>
             <div>
@@ -437,6 +484,27 @@ export const AnalyticsModule: React.FC = () => {
               </div>
             </div>
           </div>
+          {/* Item 10: Reconcile Line OEE vs Attainment vs Static Line Balance explicitly on screen */}
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+            <span>
+              <strong>{isAr ? 'OEE الخط:' : 'Line OEE:'}</strong> {(k.oeePct ?? 0).toFixed(1)}% ({isAr ? 'أداء الاختناق' : 'bottleneck ideal work / scheduled'})
+            </span>
+            <span>
+              <strong>{isAr ? 'نسبة تحقيق الهدف:' : 'Target Attainment:'}</strong> {k.productionAttainmentPct.toFixed(1)}% ({k.goodUnits}/{k.totalPlannedProduction})
+            </span>
+            <span>
+              <strong>{isAr ? 'توازن الخط (ثابت):' : 'Line Balance (Static):'}</strong> {k.lineEfficiencyPct.toFixed(1)}% ({isAr ? 'خاصية مسار ثابتة' : 'static route property, not a run KPI'})
+            </span>
+          </div>
+          {(k.singleProductOeeNoteEn || k.singleProductOeeNoteAr) && (
+            <div
+              role="note"
+              data-testid="single-product-oee-note"
+              className="mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              {isAr ? k.singleProductOeeNoteAr || k.singleProductOeeNoteEn : k.singleProductOeeNoteEn}
+            </div>
+          )}
           {!k.oeeMixedTimeWeighted && (k.actualProduction ?? 0) > 0 && (
             <div data-testid="performance-definition" className="mt-2 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400">
               {performanceDefinitionText(language === 'ar', project.products.length > 1)}
@@ -531,6 +599,7 @@ export const AnalyticsModule: React.FC = () => {
         {/* Factory Physics & Little's Law Executive Strip */}
         {(() => {
           const fp = computeFactoryPhysicsAnalysis(project, result);
+          const ll = k.littleLawAudit;
           return (
             <section className="rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 dark:border-neutral-800 pb-2 mb-3">
@@ -561,14 +630,32 @@ export const AnalyticsModule: React.FC = () => {
                   <div className="font-mono-tabular font-semibold">{fp.flowEfficiencyPct.toFixed(1)}%</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-neutral-500">{isAr ? 'تدقيق ليتل (TH × CT)' : "Little's Law WIP"}</div>
-                  <div className="font-mono-tabular font-semibold">{fp.littlesLawWip.toFixed(1)}</div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'تدقيق ليتل (TH × LT vs WIP)' : "Little's Law (TH × LT vs WIP)"}</div>
+                  <div className="font-mono-tabular font-semibold">
+                    {ll ? `${ll.impliedWipFromGoodRate.toFixed(1)} vs ${ll.reportedAvgWip.toFixed(1)}` : fp.littlesLawWip.toFixed(1)}
+                  </div>
+                  {ll && (
+                    <div className={`text-[10px] font-mono-tabular ${ll.closesWithin2Pct ? 'text-emerald-600' : 'text-amber-600'}`}>
+                      {ll.closesWithin2Pct
+                        ? isAr ? `متطابق (${ll.gapPct.toFixed(1)}%)` : `Closed (${ll.gapPct.toFixed(1)}%)`
+                        : isAr ? `فرق ${ll.gapPct.toFixed(1)}% (انظر السبب)` : `Gap ${ll.gapPct.toFixed(1)}% (see note)`}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <div className="text-[10px] text-neutral-500">{isAr ? 'معيار PWC' : 'PWC Benchmark'}</div>
                   <div className="font-mono-tabular font-semibold">{fp.pwcThroughputAtActualWip.toFixed(1)} u/hr</div>
                 </div>
               </div>
+              {ll && !ll.closesWithin2Pct && (ll.reasonEn || ll.reasonAr) && (
+                <div
+                  role="note"
+                  data-testid="little-law-gap-note"
+                  className="mt-2.5 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
+                >
+                  {isAr ? ll.reasonAr || ll.reasonEn : ll.reasonEn}
+                </div>
+              )}
               {(result.steadyStateSummary ||
                 (k.changeoverCount ?? 0) > 0 ||
                 k.maintenanceWaitTimeSec !== undefined) && (
@@ -577,12 +664,19 @@ export const AnalyticsModule: React.FC = () => {
                     <div className="rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 px-2.5 py-1.5">
                       <div className="font-semibold text-emerald-800 dark:text-emerald-300">
                         {isAr
-                          ? `الحالة المستقرة (بعد إحماء ${formatDuration(result.steadyStateSummary.warmupSec)})`
-                          : `Steady-State (Post ${formatDuration(result.steadyStateSummary.warmupSec)} Warm-Up)`}
+                          ? `الحالة المستقرة (بعد إحماء ${formatDuration(result.steadyStateSummary.warmupSec)} — مطبّقة على النتائج)`
+                          : `Steady-State (Post ${formatDuration(result.steadyStateSummary.warmupSec)} Warm-Up — Applied to Headlines)`}
                       </div>
                       <div className="font-mono-tabular text-neutral-700 dark:text-neutral-200">
                         {result.steadyStateSummary.hourlyOutput.toFixed(1)} u/hr · OEE {result.steadyStateSummary.oeePct.toFixed(1)}% · WIP {result.steadyStateSummary.avgWip.toFixed(1)}
                       </div>
+                      {result.steadyStateSummary.performanceAnomaly && (
+                        <div className="mt-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                          {isAr
+                            ? `تنبيه شذوذ الأداء (>100.05%): ${(result.steadyStateSummary.rawPerformancePct ?? result.steadyStateSummary.performancePct).toFixed(1)}%`
+                            : `Performance anomaly (>100.05%): ${(result.steadyStateSummary.rawPerformancePct ?? result.steadyStateSummary.performancePct).toFixed(1)}%`}
+                        </div>
+                      )}
                     </div>
                   )}
                   {(k.changeoverCount ?? 0) > 0 && (
@@ -592,6 +686,13 @@ export const AnalyticsModule: React.FC = () => {
                       </div>
                       <div className="font-mono-tabular text-neutral-700 dark:text-neutral-200">
                         {k.changeoverCount} {isAr ? 'تغيير' : 'switches'} · {formatDuration(k.totalChangeoverTimeSec ?? 0)}
+                        {k.perStageChangeoverSumSec !== undefined &&
+                          k.perStageChangeoverSumSec > (k.totalChangeoverTimeSec ?? 0) + 1 && (
+                            <span className="text-[10px] text-neutral-500">
+                              {' '}
+                              ({isAr ? 'مجموع المراحل:' : 'stage sum:'} {formatDuration(k.perStageChangeoverSumSec)})
+                            </span>
+                          )}
                       </div>
                     </div>
                   )}

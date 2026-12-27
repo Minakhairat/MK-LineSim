@@ -2,6 +2,7 @@ import {
   LayoutObject,
   PlannedMaintenanceWindow,
   ShiftBreak,
+  ShiftCalendarSummary,
   ShiftDefinition,
   SimulationConfig,
   WorkerDefinition,
@@ -392,19 +393,94 @@ export function validateSimulationCalendars(
  * Resolves shift, break, and planned maintenance calendars per resource
  * (machines, workstations, conveyors, and workers) clipped cleanly to [0, simDurationSec].
  */
+const DAY_SEC = 86400;
+
+/**
+ * Expands a single-day shift pattern (all shifts inside [0, 86400s]) across multi-day horizons (> 24h)
+ * so a 168h week with 3 shifts/day automatically produces 21 shift occurrences without manual entry.
+ */
+export function expandDailyShiftsToHorizon(
+  baseShifts: ShiftDefinition[],
+  horizonSec: number,
+  repeatDailyShifts = true,
+  workingDaysPerWeek = 7
+): { shifts: ShiftDefinition[]; repeated: boolean; shiftsPerDay: number } {
+  if (baseShifts.length === 0) {
+    return { shifts: [], repeated: false, shiftsPerDay: 0 };
+  }
+  const maxConfiguredEnd = baseShifts.reduce(
+    (mx, sh) => Math.max(mx, sh.startSec + Math.max(0, sh.durationSec)),
+    0
+  );
+  // Only repeat when horizon exceeds 24h and the user supplied a single-day shift pattern
+  if (!repeatDailyShifts || horizonSec <= DAY_SEC + 1e-3 || maxConfiguredEnd > DAY_SEC + 1e-3) {
+    return {
+      shifts: baseShifts,
+      repeated: false,
+      shiftsPerDay: Math.max(1, baseShifts.filter((s) => s.startSec < DAY_SEC).length || baseShifts.length),
+    };
+  }
+
+  const workDays = Math.max(1, Math.min(7, Math.round(workingDaysPerWeek || 7)));
+  const totalDays = Math.ceil(horizonSec / DAY_SEC);
+  const expanded: ShiftDefinition[] = [];
+  for (let day = 0; day < totalDays; day++) {
+    if (day % 7 >= workDays) continue;
+    const dayOffset = day * DAY_SEC;
+    if (dayOffset >= horizonSec - 1e-6) break;
+    for (const sh of baseShifts) {
+      const startSec = sh.startSec + dayOffset;
+      if (startSec >= horizonSec - 1e-6) continue;
+      expanded.push({
+        id: sh.id, // Preserve shiftId so worker/machine shift assignments match every repeated day
+        name: day === 0 ? sh.name : `${sh.name} (Day ${day + 1})`,
+        startSec,
+        durationSec: sh.durationSec,
+        breaks: (sh.breaks || []).map((b) => ({
+          ...b,
+          id: day === 0 ? b.id : `${b.id}_d${day + 1}`,
+          startSec: b.startSec + dayOffset,
+        })),
+      });
+    }
+  }
+  return {
+    shifts: expanded,
+    repeated: totalDays > 1,
+    shiftsPerDay: baseShifts.length,
+  };
+}
+
 export class ResourceCalendarEngine {
   private readonly simDurationSec: number;
   private readonly shifts: ShiftDefinition[];
+  private readonly baseShiftNames: Map<string, string>;
   private readonly hasExplicitPlantShifts: boolean;
+  private readonly dailyPatternRepeated: boolean;
+  private readonly shiftsPerDay: number;
   private readonly globalMaintWindows: PlannedMaintenanceWindow[];
 
   constructor(config: SimulationConfig, horizonSec?: number) {
     this.simDurationSec = Math.max(1e-6, horizonSec ?? config.durationSec ?? 1e-6);
+    this.baseShiftNames = new Map<string, string>();
     if (config.shifts && config.shifts.length > 0) {
-      this.shifts = config.shifts;
+      for (const s of config.shifts) {
+        this.baseShiftNames.set(s.id, s.name);
+      }
+      const exp = expandDailyShiftsToHorizon(
+        config.shifts,
+        this.simDurationSec,
+        config.repeatDailyShifts !== false,
+        config.workingDaysPerWeek ?? 7
+      );
+      this.shifts = exp.shifts;
+      this.dailyPatternRepeated = exp.repeated;
+      this.shiftsPerDay = Math.max(1, exp.shiftsPerDay);
       this.hasExplicitPlantShifts = true;
     } else {
       this.hasExplicitPlantShifts = false;
+      this.dailyPatternRepeated = false;
+      this.shiftsPerDay = 1;
       this.shifts = [
         {
           id: 'shift_default',
@@ -422,6 +498,32 @@ export class ResourceCalendarEngine {
     return this.simDurationSec;
   }
 
+  public getShiftCalendarSummary(upToSec?: number): ShiftCalendarSummary {
+    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec ?? this.simDurationSec));
+    let simulatedShiftCount = 0;
+    for (const sh of this.shifts) {
+      const s = Math.max(0, sh.startSec);
+      const e = Math.min(horizon, sh.startSec + Math.max(0, sh.durationSec));
+      if (e > s + 1e-6) {
+        simulatedShiftCount++;
+      }
+    }
+    const simulatedDays = horizon / DAY_SEC;
+    const fullWorkingDays = Math.floor((horizon + 1e-6) / DAY_SEC);
+    const remainderSec = horizon > DAY_SEC ? horizon - fullWorkingDays * DAY_SEC : 0;
+    const hasPartialDay = horizon > DAY_SEC && remainderSec > 60 && Math.abs(DAY_SEC - remainderSec) > 60;
+    return {
+      simulatedShiftCount: Math.max(1, simulatedShiftCount),
+      shiftsPerDay: this.shiftsPerDay,
+      simulatedDays,
+      fullWorkingDays,
+      hasPartialDay,
+      partialDayHours: hasPartialDay ? remainderSec / 3600 : 0,
+      dailyPatternRepeated: this.dailyPatternRepeated,
+      shiftStartsLogged: simulatedShiftCount,
+    };
+  }
+
   public resolveResourceShiftStatus(shiftId?: string, scheduleName?: string): ResourceShiftResolution {
     const cleanShiftId = shiftId?.trim() || '';
     const cleanSchedule = scheduleName?.trim() || '';
@@ -429,7 +531,23 @@ export class ResourceCalendarEngine {
       return { status: 'unassigned', shifts: this.shifts };
     }
     const configuredShifts = this.hasExplicitPlantShifts ? this.shifts : [];
-    return matchShiftsInList(configuredShifts, cleanShiftId, cleanSchedule);
+    const direct = matchShiftsInList(configuredShifts, cleanShiftId, cleanSchedule);
+    if (direct.status === 'matched') return direct;
+    // Also match repeated shifts by their original template shift name (without "(Day N)" suffix)
+    if (cleanSchedule && this.baseShiftNames.size > 0) {
+      const lower = cleanSchedule.toLowerCase();
+      const matchedIds = new Set<string>();
+      for (const [id, name] of this.baseShiftNames.entries()) {
+        if (name.trim().toLowerCase() === lower) matchedIds.add(id);
+      }
+      if (matchedIds.size > 0) {
+        return {
+          status: 'matched',
+          shifts: configuredShifts.filter((s) => matchedIds.has(s.id)),
+        };
+      }
+    }
+    return direct;
   }
 
   private getShiftsForResource(shiftId?: string, scheduleName?: string): ShiftDefinition[] {

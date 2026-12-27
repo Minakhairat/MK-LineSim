@@ -2,9 +2,58 @@ import {
   ConveyorRuntimeStatus,
   MachineRuntimeStatus,
   ObjectRuntimeState,
+  ProjectData,
   WorkerRuntimeState,
   WorkerRuntimeStatus,
 } from '../types/project';
+
+/**
+ * Maximum timeline state boundaries supported safely in result assembly without exhausting memory.
+ * With argument spreads removed, result assembly handles tens of millions of boundaries cleanly;
+ * 30M boundaries comfortably covers a 24h 34,000 u/hr bottling line (~26M boundaries), a 2.5-day
+ * 16-stage automotive line, and a 168h week on the 247m x 151m reference mega-factory.
+ */
+export const MAX_TRACKED_STATE_BOUNDARIES = 30_000_000;
+
+export interface BoundaryBudgetEstimate {
+  estimatedBoundaries: number;
+  maxBoundaries: number;
+  horizonHours: number;
+  activeObjectCount: number;
+  stationCount: number;
+  exceedsBudget: boolean;
+}
+
+/**
+ * Estimates the upper-bound state timeline boundary count for a simulation run before it starts,
+ * based on horizon length, active objects/stations, and the fastest arrival/cycle cadence.
+ */
+export function estimateRunBoundaryBudget(project: ProjectData): BoundaryBudgetEstimate {
+  const durationSec = Math.max(0, Number(project.simulationConfig.durationSec) || 0);
+  const horizonHours = durationSec / 3600;
+  const activeEquip = project.layoutObjects.filter(
+    (o) => o.rendering.visible && (o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'conveyor' || o.kind === 'buffer')
+  );
+  const activeObjectCount = activeEquip.length;
+  const stationCount = Math.max(1, project.stages.length || activeObjectCount);
+  const arrivalSec = Math.max(0.01, Number(project.simulationConfig.arrivalIntervalSec) || 30);
+  const stageCycles = project.stages
+    .map((s) => Math.max(0.05, Number(s.processingTimeSec) || 0))
+    .filter((c) => c > 0);
+  const maxStageCycle = stageCycles.length > 0 ? Math.max(...stageCycles) : arrivalSec;
+  const effectiveCadenceSec = Math.max(arrivalSec, maxStageCycle * 0.5);
+  const estUnits = durationSec > 0 ? durationSec / effectiveCadenceSec : 0;
+  // Each unit triggers ~2-3 state transitions per station along its route
+  const estimatedBoundaries = Math.round(estUnits * Math.max(1, stationCount) * 2.5);
+  return {
+    estimatedBoundaries,
+    maxBoundaries: MAX_TRACKED_STATE_BOUNDARIES,
+    horizonHours,
+    activeObjectCount,
+    stationCount: project.stages.length,
+    exceedsBudget: estimatedBoundaries > MAX_TRACKED_STATE_BOUNDARIES,
+  };
+}
 
 export interface StateIntervalRecord<S extends string = string> {
   resourceId: string;
@@ -413,17 +462,17 @@ export class ResourceStateTracker {
 
   public getRecordedMachineIntervals(id?: string): StateIntervalRecord<MachineRuntimeStatus>[] {
     if (id) {
-      return [...(this.machineIntervalsById.get(id) || [])];
+      return (this.machineIntervalsById.get(id) || []).slice();
     }
-    return [...this.machineIntervals];
+    return this.machineIntervals.slice();
   }
 
   public getRecordedWorkerIntervals(id?: string): StateIntervalRecord<WorkerRuntimeStatus>[] {
-    return id ? this.workerIntervals.filter((i) => i.resourceId === id) : [...this.workerIntervals];
+    return id ? this.workerIntervals.filter((i) => i.resourceId === id) : this.workerIntervals.slice();
   }
 
   public getRecordedConveyorIntervals(id?: string): StateIntervalRecord<ConveyorRuntimeStatus>[] {
-    return id ? this.conveyorIntervals.filter((i) => i.resourceId === id) : [...this.conveyorIntervals];
+    return id ? this.conveyorIntervals.filter((i) => i.resourceId === id) : this.conveyorIntervals.slice();
   }
 
   private buildTimelineSegmentsForIds(
@@ -556,13 +605,15 @@ export class ResourceStateTracker {
       new Set([...validTargets.map((t) => t.id), ...upstreamFlat, ...downstreamFlat])
     );
 
-    const { timelines, boundaries } = this.buildTimelineSegmentsForIds(allIds, horizonSec);
+    const { timelines, boundaries: initialBoundaries } = this.buildTimelineSegmentsForIds(allIds, horizonSec);
+    let boundaries = initialBoundaries;
     if (params.scheduledWindowsById) {
-      const extra = new Set<number>(boundaries);
+      const extra = new Set<number>(initialBoundaries);
       for (const target of validTargets) {
         const wins = params.scheduledWindowsById.get(target.id);
         if (!wins) continue;
-        for (const w of wins) {
+        for (let wi = 0; wi < wins.length; wi++) {
+          const w = wins[wi];
           const ws = Math.max(0, Math.min(horizonSec, w.startSec));
           const we = Math.max(0, Math.min(horizonSec, w.endSec));
           if (we > ws + 1e-12) {
@@ -571,7 +622,8 @@ export class ResourceStateTracker {
           }
         }
       }
-      boundaries.splice(0, boundaries.length, ...Array.from(extra).sort((a, b) => a - b));
+      // Stack-safe reassignment (avoids V8 call-stack overflow from spreading >125k boundaries into splice)
+      boundaries = Array.from(extra).sort((a, b) => a - b);
     }
 
     const isWithinScheduledWindow = (targetId: string, mid: number): boolean => {
