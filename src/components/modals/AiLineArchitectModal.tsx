@@ -657,6 +657,8 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
         timestamp: new Date().toISOString(),
         executedActions: [],
         warningNote: turn.warningNote,
+        parameterAudit: turn.parameterAudit,
+        suppressAuditPassedBadge: turn.suppressAuditPassedBadge,
       };
       setMessages((prev) => [...prev, botMsg]);
 
@@ -737,14 +739,17 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               ? {
                   ...m,
                   executedActions: execRes.logs,
-                  auditReport: execRes.auditReport,
+                  auditReport:
+                    turn.suppressAuditPassedBadge && execRes.auditReport?.passed
+                      ? undefined
+                      : execRes.auditReport,
                   builtProjectSummary: builtSummary,
                 }
               : m
           )
         );
-      } else {
-        // Even on pure Q&A turns, silently audit model integrity and alert user immediately if anything is wrong!
+      } else if (!turn.replyText.includes('missing parameters') && !turn.replyText.includes('بدون افتراضات عشوائية')) {
+        // On non-clarification Q&A turns, silently audit model integrity and alert user if anything is wrong
         const liveAudit = auditProjectAndSimulationIntegrity(useAppStore.getState().project);
         if (!liveAudit.passed) {
           setMessages((prev) =>
@@ -1124,7 +1129,39 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                   </div>
                 )}
 
-                {msg.auditReport && (
+                {msg.parameterAudit && msg.parameterAudit.length > 0 && (
+                  <div
+                    data-testid="ai-parameter-audit"
+                    className="rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-900/70 p-2 text-[10px] space-y-1"
+                  >
+                    <div className="font-semibold text-neutral-700 dark:text-neutral-200">
+                      {isAr ? 'سجل مطابقة المدخلات المطلوبة:' : 'Requested vs Applied Parameters:'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.parameterAudit.map((pa, i) => (
+                        <span
+                          key={i}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono-tabular ${
+                            pa.status === 'honoured'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : pa.status === 'clamped'
+                              ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                              : 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                          }`}
+                        >
+                          <span>{pa.param}:</span>
+                          <span>
+                            {pa.status === 'honoured'
+                              ? `${pa.applied} ✓`
+                              : `${pa.requested} → ${pa.applied} (${pa.status})`}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {msg.auditReport && !(msg.suppressAuditPassedBadge && msg.auditReport.passed) && (
                   <div
                     data-testid="ai-audit-banner"
                     className={`rounded-lg border p-2 space-y-1.5 text-[10px] ${

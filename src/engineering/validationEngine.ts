@@ -629,6 +629,54 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
     }
   }
 
+  // Package 5 (Items 4, 5, 14): Enforce CAD import integrity before running simulation
+  const cadMeta = project.cadImportMeta;
+  if (cadMeta) {
+    if (
+      (cadMeta.droppedItemCount ?? 0) > 0 &&
+      cadMeta.acceptedDropCount !== cadMeta.droppedItemCount
+    ) {
+      issues.push({
+        id: 'val_truncated_cad_import',
+        severity: 'error',
+        blocking: true,
+        code: 'TRUNCATED_CAD_IMPORT',
+        message: `CAD import truncated ${cadMeta.droppedItemCount} detected equipment item(s) out of ${cadMeta.totalDetectedItems ?? cadMeta.droppedItemCount}. Resolve the drop or explicitly accept the partial import in writing before running.`,
+        messageAr: `استيراد المخطط الهندسي أسقط ${cadMeta.droppedItemCount} معدة من أصل ${cadMeta.totalDetectedItems ?? cadMeta.droppedItemCount}. أعد الاستيراد أو وافق كتابياً على الاستيراد الجزئي قبل تشغيل المحاكاة.`,
+        recommendation: 'Re-import with corrected units/filters or record written acceptance of the partial import.',
+        recommendationAr: 'أعد الاستيراد بوحدات صحيحة أو سجّل موافقة صريحة على الاستيراد الجزئي.',
+        targetType: 'factory',
+      });
+    }
+    if (cadMeta.unresolvedBlockRefs && cadMeta.unresolvedBlockRefs.length > 0) {
+      const sampleRefs = cadMeta.unresolvedBlockRefs.slice(0, 6).join(', ');
+      issues.push({
+        id: 'val_unresolved_cad_blocks',
+        severity: 'error',
+        blocking: true,
+        code: 'UNRESOLVED_CAD_BLOCKS',
+        message: `DXF contains ${cadMeta.unresolvedBlockRefs.length} unresolvable block reference(s) (${sampleRefs}) with no matching BLOCK definition.`,
+        messageAr: `ملف DXF يحتوي على ${cadMeta.unresolvedBlockRefs.length} بلوك غير معرّف (${sampleRefs}) بدون تعريف BLOCK مطابق.`,
+        recommendation: 'Explode missing blocks in AutoCAD or re-export the DXF with its BLOCKS table intact.',
+        recommendationAr: 'فجّر البلوكات الناقصة في أوتوكاد أو أعد تصدير ملف DXF مع جدول الـ BLOCKS الكامل.',
+        targetType: 'factory',
+      });
+    }
+    if (cadMeta.unscaledLayout) {
+      issues.push({
+        id: 'val_unscaled_cad_layout',
+        severity: 'warning',
+        blocking: false,
+        code: 'UNSCALED_CAD_LAYOUT',
+        message: `Layout is currently UNSCALED (${cadMeta.assumedScaleDescEn || 'assumed sheet scale'}). Confirm the drawing scale or unit before relying on dimensions or transit times.`,
+        messageAr: `المخطط حالياً بدون مقياس رسم مؤكد (${cadMeta.assumedScaleDescAr || 'مقياس افتراضي'}). أكّد مقياس الرسم أو الوحدة قبل الاعتماد على الأبعاد أو أزمنة النقل.`,
+        recommendation: 'Re-import with the exact drawing scale (e.g. 1:200, 1:500) or explicit drawing unit.',
+        recommendationAr: 'أعد الاستيراد مع تحديد مقياس الرسم الفعلي (مثل 1:200 أو 1:500) أو الوحدة الهندسية.',
+        targetType: 'factory',
+      });
+    }
+  }
+
   // Item 26: Classify every engineering validation finding explicitly as blocking or advisory
   for (const issue of issues) {
     if (issue.blocking === undefined) {

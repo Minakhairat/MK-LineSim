@@ -975,6 +975,24 @@ export interface PlantCalibrationRecord {
   actualLeadTimeMin?: number;
 }
 
+export interface CadImportMeta {
+  sourceFileName?: string;
+  sourceFileHash?: string;
+  format?: 'dxf' | 'dwg' | 'svg' | 'pdf' | 'blueprint_image' | 'ai_master_plan';
+  detectedUnit?: 'm' | 'cm' | 'mm' | 'ft' | 'in';
+  unitWasGuessed?: boolean;
+  requiresUnitConfirmation?: boolean;
+  unscaledLayout?: boolean;
+  assumedScaleDescEn?: string;
+  assumedScaleDescAr?: string;
+  totalDetectedItems?: number;
+  droppedItemCount?: number;
+  acceptedDropCount?: number;
+  acceptedDropAt?: string;
+  unresolvedBlockRefs?: string[];
+  unclassifiedEntities?: string[];
+}
+
 export interface ProjectData {
   schemaVersion: string;
   id: string;
@@ -996,6 +1014,8 @@ export interface ProjectData {
   calibrationHistory?: PlantCalibrationRecord[];
   lastSimulationResult?: SimulationResult;
   importNotes?: string[]; // assumptions made when an older or incomplete file was opened; cleared by the user
+  cadImportMeta?: CadImportMeta;
+  operatorName?: string;
   scenarios: ScenarioRecord[];
 }
 
