@@ -58,6 +58,8 @@ import {
 
 const EYE_HEIGHT_M = 1.68;
 const STEP_LENGTH_M = 0.72;
+/** Package 8 (Item 13): Maximum 3D objects supported in interactive Walkthrough mode. */
+export const MAX_3D_WALKTHROUGH_OBJECTS = 600;
 
 const STATUS_COLORS: Record<MachineRuntimeStatus, number> = {
   running: 0x16a34a,
@@ -303,11 +305,13 @@ export const Workspace3D: React.FC = () => {
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.setAttribute('data-linesim-3d', 'true');
     renderer.domElement.style.display = 'block';
@@ -1617,16 +1621,27 @@ export const Workspace3D: React.FC = () => {
       }
     }
 
-    // Structural Columns
-    if (layersVisible.columns) {
-      const colMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.6 });
-      for (const col of columns) {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(col.width, H, col.depth), colMat);
-        mesh.position.set(col.x, H / 2, col.z);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        fg.add(mesh);
-      }
+    // Structural Columns — single InstancedMesh draw call (Item 13)
+    if (layersVisible.columns && columns.length > 0) {
+      const colMat = isSoftwareGl
+        ? new THREE.MeshLambertMaterial({ color: 0x475569 })
+        : new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.6 });
+      const unitColGeo = new THREE.BoxGeometry(1, 1, 1);
+      const inst = new THREE.InstancedMesh(unitColGeo, colMat, columns.length);
+      inst.castShadow = !isSoftwareGl;
+      inst.receiveShadow = !isSoftwareGl;
+      const mat4 = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scl = new THREE.Vector3();
+      columns.forEach((col, i) => {
+        pos.set(col.x, H / 2, col.z);
+        scl.set(col.width, H, col.depth);
+        mat4.compose(pos, quat, scl);
+        inst.setMatrixAt(i, mat4);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      fg.add(inst);
     }
 
     // Floor Zones
@@ -1634,11 +1649,10 @@ export const Workspace3D: React.FC = () => {
       for (const z of zones) {
         if (!z.visible) continue;
         const zGeo = new THREE.PlaneGeometry(z.dimensions.length, z.dimensions.width);
-        const zMat = new THREE.MeshStandardMaterial({
+        const zMat = new THREE.MeshLambertMaterial({
           color: new THREE.Color(z.color),
           transparent: true,
           opacity: 0.22,
-          roughness: 0.9,
           depthWrite: false,
           polygonOffset: true,
           polygonOffsetFactor: -1,
@@ -1651,6 +1665,7 @@ export const Workspace3D: React.FC = () => {
         fg.add(zMesh);
       }
     }
+    if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
   }, [project.factory, layersVisible.columns, layersVisible.zones, layersVisible.grid, theme, factoryEnvironment, walkMode3D]);
 
   // Sync Layout Objects (Machines, Conveyors, Workstations, Racks, Forklifts)
@@ -1664,15 +1679,50 @@ export const Workspace3D: React.FC = () => {
     }
     objectMeshMap.current.clear();
 
-    for (const obj of project.layoutObjects) {
-      if (!obj.rendering.visible || !layersVisible[obj.rendering.layer]) continue;
-      const { group, statusBeacon } = buildEquipmentGroup(obj, visualVariant);
-      group.position.set(obj.geometry.position.x, obj.geometry.position.y, obj.geometry.position.z);
-      group.rotation.y = (-obj.geometry.rotationDeg * Math.PI) / 180;
-      group.userData = { entityKind: 'object', entityId: obj.id };
-      og.add(group);
-      objectMeshMap.current.set(obj.id, { group, beacon: statusBeacon });
+    // Item 13: On large plants (>= 40 objects) or software WebGL (SwiftShader), use lightweight LOD
+    // geometry (1-2 meshes per object instead of 15-30) so 3D FPS matches the 2D view's frame rate.
+    const visibleObjs = project.layoutObjects.filter(
+      (obj) => obj.rendering.visible && layersVisible[obj.rendering.layer]
+    );
+    const useLightLod = isSoftwareGl && visibleObjs.length >= 25 || visibleObjs.length >= 60;
+    const sharedUnitBox = useLightLod ? new THREE.BoxGeometry(1, 1, 1) : null;
+    const sharedBeaconGeo = useLightLod ? new THREE.SphereGeometry(0.11, 6, 6) : null;
+
+    for (const obj of visibleObjs) {
+      if (useLightLod && sharedUnitBox && sharedBeaconGeo) {
+        const group = new THREE.Group();
+        const { length: L, width: W, height: H } = obj.geometry.dimensions;
+        const bodyMat = new THREE.MeshLambertMaterial({
+          color: new THREE.Color(obj.rendering.color || '#334155'),
+        });
+        const body = new THREE.Mesh(sharedUnitBox, bodyMat);
+        body.scale.set(Math.max(0.2, L), Math.max(0.2, H), Math.max(0.2, W));
+        body.position.y = Math.max(0.2, H) / 2;
+        group.add(body);
+
+        let statusBeacon: THREE.Mesh | undefined;
+        if (obj.kind === 'machine' || obj.kind === 'workstation' || obj.kind === 'conveyor') {
+          const beaconMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+          statusBeacon = new THREE.Mesh(sharedBeaconGeo, beaconMat);
+          statusBeacon.position.set(0, Math.max(0.2, H) + 0.16, 0);
+          group.add(statusBeacon);
+        }
+
+        group.position.set(obj.geometry.position.x, obj.geometry.position.y, obj.geometry.position.z);
+        group.rotation.y = (-obj.geometry.rotationDeg * Math.PI) / 180;
+        group.userData = { entityKind: 'object', entityId: obj.id };
+        og.add(group);
+        objectMeshMap.current.set(obj.id, { group, beacon: statusBeacon });
+      } else {
+        const { group, statusBeacon } = buildEquipmentGroup(obj, visualVariant);
+        group.position.set(obj.geometry.position.x, obj.geometry.position.y, obj.geometry.position.z);
+        group.rotation.y = (-obj.geometry.rotationDeg * Math.PI) / 180;
+        group.userData = { entityKind: 'object', entityId: obj.id };
+        og.add(group);
+        objectMeshMap.current.set(obj.id, { group, beacon: statusBeacon });
+      }
     }
+    if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
   }, [project.layoutObjects, visualVariant, layersVisible]);
 
   // Sync 3D Product Flow Direction Arrows (Conveyor belts & Stage-to-Stage Routing)
@@ -2168,6 +2218,15 @@ export const Workspace3D: React.FC = () => {
 
   const handleEnterOrExitWalk = () => {
     const next = !walkMode3D;
+    if (next && project.layoutObjects.length > MAX_3D_WALKTHROUGH_OBJECTS) {
+      setToast(
+        isAr
+          ? `وضع التجول ثلاثي الأبعاد يدعم حتى ${MAX_3D_WALKTHROUGH_OBJECTS} عنصر كحد أقصى (النموذج الحالي يحتوي على ${project.layoutObjects.length} عنصر). استخدم عرض 2D أو قسّم الصالة إلى مناطق أصغر.`
+          : `3D Walkthrough supports up to ${MAX_3D_WALKTHROUGH_OBJECTS} objects (this model has ${project.layoutObjects.length}). Use 2D view or split the plant into smaller zones.`,
+        'error'
+      );
+      return;
+    }
     setWalkMode3D(next);
     if (next) {
       // Request native 100% browser fullscreen automatically on mobile/touch or user tap for pure 100% screen
@@ -2320,6 +2379,7 @@ export const Workspace3D: React.FC = () => {
               <Building2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <select
                 data-testid="factory-env-select"
+                aria-label={isAr ? 'نوع مبنى وبيئة المصنع ثلاثية الأبعاد' : '3D Factory building environment type'}
                 value={factoryEnvironment}
                 onChange={(e) => setFactoryEnvironment(e.target.value as FactoryEnvironmentTheme)}
                 className="bg-transparent text-[11px] font-medium text-neutral-100 outline-none cursor-pointer"
@@ -2463,6 +2523,7 @@ export const Workspace3D: React.FC = () => {
                 </span>
                 <select
                   data-testid="factory-env-select"
+                  aria-label={isAr ? 'نوع مبنى وبيئة المصنع ثلاثية الأبعاد' : '3D Factory building environment type'}
                   value={factoryEnvironment}
                   onChange={(e) => setFactoryEnvironment(e.target.value as FactoryEnvironmentTheme)}
                   className="rounded bg-neutral-800 border border-neutral-700 px-2 py-1 text-[11px] text-white outline-none"

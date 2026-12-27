@@ -78,6 +78,7 @@ export const FactoryModule: React.FC = () => {
             {t.factory.buildingEnvelope}
           </h3>
           <select
+            aria-label={isAr ? 'وحدة قياس أبعاد المصنع' : 'Factory dimension measurement unit'}
             value={unit}
             onChange={(e) => updateFactory({ unit: e.target.value as MeasurementUnit })}
             className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-0.5 text-[11px] font-mono-tabular shrink-0"
@@ -175,6 +176,7 @@ export const FactoryModule: React.FC = () => {
         </h3>
         <div className="flex gap-1.5 min-w-0">
           <select
+            aria-label={isAr ? 'نوع المنطقة الوظيفية' : 'Functional zone type'}
             value={newZoneType}
             onChange={(e) => setNewZoneType(e.target.value as ZoneType)}
             className="flex-1 min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px]"
@@ -432,6 +434,7 @@ export const FactoryModule: React.FC = () => {
         </h3>
         <div className="flex gap-1.5 min-w-0">
           <select
+            aria-label={isAr ? 'نوع الفتحة (باب/نافذة/بوابة)' : 'Opening type (door, window, loading bay)'}
             value={openType}
             onChange={(e) => setOpenType(e.target.value as OpeningType)}
             className="flex-1 min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-1 text-[11px]"
@@ -442,6 +445,7 @@ export const FactoryModule: React.FC = () => {
             <option value="loading_bay">{t.factory.loadingBay}</option>
           </select>
           <select
+            aria-label={isAr ? 'اتجاه الجدار' : 'Wall side'}
             value={openWall}
             onChange={(e) => setOpenWall(e.target.value as WallSide)}
             className="w-20 shrink-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-1 text-[11px]"

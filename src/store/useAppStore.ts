@@ -63,18 +63,74 @@ import {
 } from '../storage/indexedDb';
 import { uid } from '../utils/units';
 import {
-  export2DFactoryDxf,
-  export3DFactoryObj,
-  export3DFactoryStep,
-  export3DFactoryStl,
-} from '../utils/cadExporter';
-import {
   assignWorkerToConveyorSegmentInDraft,
   assignWorkerToStationSideInDraft,
   CardinalPlacementSide,
   normalizeRotationDeg,
   unassignWorkerFromConveyorInDraft,
 } from '../engineering/conveyorWorkerAssignment';
+import { localizeSampleProject } from '../data/sampleProject';
+
+const SIM_CHECKPOINT_KEY = 'mk_linesim_sim_checkpoint';
+
+export interface SimCheckpointRecord {
+  projectId: string;
+  clockSec: number;
+  status: 'running' | 'paused';
+  savedAt: string;
+}
+
+function readSimCheckpoint(): SimCheckpointRecord | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(SIM_CHECKPOINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SimCheckpointRecord;
+    if (parsed && typeof parsed.projectId === 'string' && Number.isFinite(parsed.clockSec) && parsed.clockSec > 0) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeSimCheckpoint(rec: SimCheckpointRecord | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    if (!rec) window.sessionStorage.removeItem(SIM_CHECKPOINT_KEY);
+    else window.sessionStorage.setItem(SIM_CHECKPOINT_KEY, JSON.stringify(rec));
+  } catch {
+    // ignore
+  }
+}
+
+let activeManifestBlobUrl: string | null = null;
+export function syncManifestLanguage(language: AppLanguage): void {
+  try {
+    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof Blob === 'undefined') return;
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!link) return;
+    if (activeManifestBlobUrl) {
+      URL.revokeObjectURL(activeManifestBlobUrl);
+      activeManifestBlobUrl = null;
+    }
+    const manifestObj = {
+      name: language === 'ar' ? 'MK LineSim — محاكي خطوط الإنتاج الصناعية' : 'MK LineSim — Industrial Production Line Simulator',
+      short_name: 'MK LineSim',
+      lang: language,
+      dir: language === 'ar' ? 'rtl' : 'ltr',
+      display: 'standalone',
+      theme_color: '#0f172a',
+      background_color: '#0f172a',
+    };
+    const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
+    activeManifestBlobUrl = URL.createObjectURL(blob);
+    link.href = activeManifestBlobUrl;
+  } catch {
+    // ignore in non-browser / test environments
+  }
+}
 
 export type CadExportFormat = 'dxf' | 'step' | 'stl' | 'obj';
 
@@ -124,6 +180,8 @@ interface AppState {
   simWorkerBusy: boolean;
   simWorkerProgressPct: number;
   simActiveRequestId: string | null;
+  /** Item 29: Saved mid-run checkpoint across page refreshes so runs are never silently lost. */
+  pendingSimCheckpoint: SimCheckpointRecord | null;
   /** True when the project was edited after the last simulation run so displayed KPIs are stale. */
   resultsStale: boolean;
   /** Blocking modal error shown when simulation cannot start (e.g. a product has no route assigned). */
@@ -250,6 +308,8 @@ interface AppState {
   tickSimulation: (realDeltaSec: number) => void;
   runFullShiftSimulation: () => Promise<SimulationResult | null>;
   cancelFullShiftSimulation: () => void;
+  resumeFromCheckpoint: () => void;
+  dismissSimCheckpoint: () => void;
 
   // Scenarios
   addScenario: (scen: ScenarioRecord) => void;
@@ -291,7 +351,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   selection: { ids: [], kind: null },
 
   activeModule: 'layout',
-  viewportMode: 'split',
+  viewportMode: '2d',
   cameraPreset: 'perspective',
   visualVariant: 'realistic',
   measureMode: false,
@@ -330,6 +390,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   simWorkerBusy: false,
   simWorkerProgressPct: 0,
   simActiveRequestId: null,
+  pendingSimCheckpoint: readSimCheckpoint(),
   resultsStale: false,
   simBlockedError: null,
 
@@ -439,9 +500,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setLanguage: (language) => {
-    document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
-    document.documentElement.lang = language;
-    set({ language });
+    if (typeof document !== 'undefined') {
+      document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
+      document.documentElement.lang = language;
+    }
+    syncManifestLanguage(language);
+    set((s) => {
+      const nextProj = localizeSampleProject(s.project, language);
+      const nextList = s.projectsList.map((p) => (p.id === nextProj.id ? nextProj : localizeSampleProject(p, language)));
+      return {
+        language,
+        project: nextProj,
+        projectsList: nextList,
+      };
+    });
   },
 
   setActiveModule: (activeModule) => set({ activeModule }),
@@ -820,52 +892,53 @@ export const useAppStore = create<AppState>((set, get) => ({
   exportProjectCad: (format) => {
     const { project, language, setToast } = get();
     const isAr = language === 'ar';
-    try {
-      if (format === 'dxf') {
-        export2DFactoryDxf(project);
+    void import('../utils/cadExporter')
+      .then(({ export2DFactoryDxf, export3DFactoryObj, export3DFactoryStep, export3DFactoryStl }) => {
+        if (format === 'dxf') {
+          export2DFactoryDxf(project);
+          setToast(
+            isAr
+              ? 'تم تصدير رسم أوتوكاد 2D (DXF) جاهز لـ AutoCAD و Inventor و SolidWorks'
+              : 'Exported 2D AutoCAD DXF layout (meters)',
+            'success'
+          );
+        } else if (format === 'step') {
+          export3DFactoryStep(project);
+          setToast(
+            isAr
+              ? 'تم تصدير تجميع 3D STEP (AP214 بالمم) جاهز لـ SolidWorks و Autodesk Inventor'
+              : 'Exported 3D STEP AP214 CAD assembly (millimeters, Z-up)',
+            'success'
+          );
+        } else if (format === 'stl') {
+          export3DFactoryStl(project);
+          setToast(
+            isAr
+              ? 'تم تصدير مجسم 3D STL (بالمم) جاهز لـ SolidWorks و Inventor و AutoCAD'
+              : 'Exported 3D Binary STL CAD model (millimeters, Z-up)',
+            'success'
+          );
+        } else if (format === 'obj') {
+          export3DFactoryObj(project);
+          setToast(
+            isAr
+              ? 'تم تصدير تجميع 3D OBJ بمجموعات الماكينات والسيور'
+              : 'Exported 3D Wavefront OBJ grouped CAD assembly (meters)',
+            'success'
+          );
+        }
+      })
+      .catch((err) => {
         setToast(
-          isAr
-            ? 'تم تصدير رسم أوتوكاد 2D (DXF) جاهز لـ AutoCAD و Inventor و SolidWorks'
-            : 'Exported 2D AutoCAD DXF layout (meters)',
-          'success'
+          err instanceof Error
+            ? err.message
+            : isAr
+            ? 'فشل تصدير ملف CAD'
+            : 'Failed to export CAD file',
+          'error'
         );
-      } else if (format === 'step') {
-        export3DFactoryStep(project);
-        setToast(
-          isAr
-            ? 'تم تصدير تجميع 3D STEP (AP214 بالمم) جاهز لـ SolidWorks و Autodesk Inventor'
-            : 'Exported 3D STEP AP214 CAD assembly (millimeters, Z-up)',
-          'success'
-        );
-      } else if (format === 'stl') {
-        export3DFactoryStl(project);
-        setToast(
-          isAr
-            ? 'تم تصدير مجسم 3D STL (بالمم) جاهز لـ SolidWorks و Inventor و AutoCAD'
-            : 'Exported 3D Binary STL CAD model (millimeters, Z-up)',
-          'success'
-        );
-      } else if (format === 'obj') {
-        export3DFactoryObj(project);
-        setToast(
-          isAr
-            ? 'تم تصدير تجميع 3D OBJ بمجموعات الماكينات والسيور'
-            : 'Exported 3D Wavefront OBJ grouped CAD assembly (meters)',
-          'success'
-        );
-      }
-      return true;
-    } catch (err) {
-      setToast(
-        err instanceof Error
-          ? err.message
-          : isAr
-          ? 'فشل تصدير ملف CAD'
-          : 'Failed to export CAD file',
-        'error'
-      );
-      return false;
-    }
+      });
+    return true;
   },
 
   commitProjectEdit: (updater, skipHistory = false) => {
@@ -1553,10 +1626,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     simEngine.status = 'completed';
     const result = stampGeneratedInputs(simEngine.buildResult(), get().project);
     const snap = simEngine.getSnapshot();
+    writeSimCheckpoint(null);
     set((s) => ({
       simSnapshot: { ...snap, status: 'completed', result },
       simAllEvents: simEngine.getAllEvents(),
       project: { ...s.project, lastSimulationResult: result },
+      pendingSimCheckpoint: null,
       resultsStale: false,
     }));
   },
@@ -1564,10 +1639,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   resetSimulation: () => {
     const { project } = get();
     const engine = new DiscreteEventSimulationEngine(project);
+    writeSimCheckpoint(null);
     set({
       simEngine: engine,
       simSnapshot: engine.getSnapshot(),
       simAllEvents: [],
+      pendingSimCheckpoint: null,
       resultsStale: false,
       simBlockedError: null,
     });
@@ -1604,10 +1681,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const stepped = simEngine.stepNextEvent();
     simEngine.status = stepped ? 'paused' : 'completed';
     const snap = simEngine.getSnapshot();
+    if (simEngine.status === 'paused' && simEngine.clockSec > 0) {
+      writeSimCheckpoint({
+        projectId: project.id,
+        clockSec: simEngine.clockSec,
+        status: 'paused',
+        savedAt: new Date().toISOString(),
+      });
+    } else {
+      writeSimCheckpoint(null);
+    }
     set({
       simEngine,
       simSnapshot: { ...snap, status: simEngine.status },
       simAllEvents: simEngine.getAllEvents(),
+      pendingSimCheckpoint: null,
       simBlockedError: null,
     });
   },
@@ -1625,22 +1713,33 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine.clockSec - (simSnapshot.result.kpis.calendarTimeSec || 0) >= Math.max(2, speed * 0.25);
     const snap = simEngine.getSnapshot(shouldRefreshResult);
     if (snap.status === 'completed') {
+      writeSimCheckpoint(null);
       const result = stampGeneratedInputs(snap.result ?? simEngine.buildResult(), get().project);
       set((s) => ({
         simSnapshot: { ...snap, result },
         simAllEvents: simEngine.getAllEvents(),
         project: { ...s.project, lastSimulationResult: result },
+        pendingSimCheckpoint: null,
       }));
       saveProjectToDb({ ...get().project, lastSimulationResult: result }).catch(() => {
         set({ saveStatus: 'unsaved' });
       });
     } else {
+      if (shouldRefreshResult && simEngine.clockSec > 0) {
+        writeSimCheckpoint({
+          projectId: project.id,
+          clockSec: simEngine.clockSec,
+          status: 'running',
+          savedAt: new Date().toISOString(),
+        });
+      }
       set({
         simSnapshot: {
           ...snap,
           result: snap.result ?? simSnapshot?.result,
         },
         simAllEvents: simEngine.getAllEvents(),
+        pendingSimCheckpoint: null,
       });
     }
   },
@@ -1655,6 +1754,36 @@ export const useAppStore = create<AppState>((set, get) => ({
       simWorkerProgressPct: 0,
       simActiveRequestId: null,
     });
+  },
+
+  resumeFromCheckpoint: () => {
+    const { project, pendingSimCheckpoint, language, setToast } = get();
+    if (!pendingSimCheckpoint || pendingSimCheckpoint.projectId !== project.id) return;
+    const engine = new DiscreteEventSimulationEngine(project);
+    engine.status = 'running';
+    engine.advanceTo(Math.min(pendingSimCheckpoint.clockSec, project.simulationConfig.durationSec));
+    if (engine.clockSec < project.simulationConfig.durationSec - 1e-6) {
+      engine.status = 'paused';
+    }
+    const snap = engine.getSnapshot(true);
+    set({
+      simEngine: engine,
+      simSnapshot: snap,
+      simAllEvents: engine.getAllEvents(),
+      pendingSimCheckpoint: null,
+      simBlockedError: null,
+    });
+    setToast(
+      language === 'ar'
+        ? 'تم استئناف التشغيل من آخر نقطة حفظ بنجاح.'
+        : 'Resumed simulation cleanly from saved checkpoint.',
+      'success'
+    );
+  },
+
+  dismissSimCheckpoint: () => {
+    writeSimCheckpoint(null);
+    set({ pendingSimCheckpoint: null });
   },
 
   runFullShiftSimulation: async () => {

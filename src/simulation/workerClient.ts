@@ -2,6 +2,7 @@ import { ProjectData, ScenarioRecord, SimEvent, SimulationResult, SimulationSnap
 import { DiscreteEventSimulationEngine } from './desEngine';
 import type { SimWorkerRequest, SimWorkerResponse } from '../workers/simWorker';
 import { computeStationSidePlacement } from '../engineering/conveyorWorkerAssignment';
+import { buildRunProvenanceMetadata } from '../utils/appVersion';
 
 export interface WorkerSimulationOutput {
   result: SimulationResult;
@@ -102,6 +103,7 @@ export function runFullSimulationInWorker(
   if (!worker) {
     const engine = new DiscreteEventSimulationEngine(project);
     const result = engine.runToCompletion();
+    result.provenanceRecord = buildRunProvenanceMetadata(project, result);
     const snapshot = { ...engine.getSnapshot(), status: 'completed' as const, result };
     const allEvents = engine.getAllEvents();
     opts?.onProgress?.(100);

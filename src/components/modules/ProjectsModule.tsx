@@ -1,10 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { projectJsonText } from '../../utils/importNotes';
-import { Building2, Check, Copy, Download, FolderOpen, Pencil, Plus, Save, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Archive, Building2, Check, Copy, Download, FolderOpen, Pencil, Plus, Save, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { createDesertAirCoolerProject } from '../../data/sampleProject';
 import { createMegaFactoryReferenceProject } from '../../data/megaFactoryReferenceProject';
-import { saveProjectToDb } from '../../storage/indexedDb';
+import {
+  exportFullLibraryFromDb,
+  importFullLibraryToDb,
+  requestPersistentStorage,
+  saveProjectToDb,
+  StoragePersistenceStatus,
+} from '../../storage/indexedDb';
+import { APP_VERSION } from '../../utils/appVersion';
 import { getT } from '../../i18n/translations';
 
 export const ProjectsModule: React.FC = () => {
@@ -24,11 +31,14 @@ export const ProjectsModule: React.FC = () => {
   const clearImportError = useAppStore((s) => s.clearImportError);
   const setViewportMode = useAppStore((s) => s.setViewportMode);
   const setToast = useAppStore((s) => s.setToast);
+  const commitProjectEdit = useAppStore((s) => s.commitProjectEdit);
 
   const t = getT(language);
   const isAr = language === 'ar';
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const libraryInputRef = useRef<HTMLInputElement | null>(null);
+  const [storageStatus, setStorageStatus] = useState<StoragePersistenceStatus | null>(null);
   const [newName, setNewName] = useState('');
   const [newFactory, setNewFactory] = useState('');
   const [newIndustry, setNewIndustry] = useState('Discrete Assembly');
@@ -40,6 +50,61 @@ export const ProjectsModule: React.FC = () => {
   const [editProjFactory, setEditProjFactory] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [megaRefPromptOpen, setMegaRefPromptOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void requestPersistentStorage().then((res) => {
+      if (active) setStorageStatus(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleExportFullLibrary = async () => {
+    try {
+      const { json, projectCount } = await exportFullLibraryFromDb(APP_VERSION);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mk_linesim_library_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setToast(
+        isAr
+          ? `تم تصدير المكتبة الكاملة (${projectCount} مشروع) في ملف واحد`
+          : `Exported full library archive (${projectCount} project${projectCount === 1 ? '' : 's'})`,
+        'success'
+      );
+    } catch (err) {
+      setToast(err instanceof Error ? err.message : 'Library export failed', 'error');
+    }
+  };
+
+  const handleImportFullLibrary = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const res = await importFullLibraryToDb(text);
+      await useAppStore.getState().bootstrap();
+      setToast(
+        isAr
+          ? `تم استيراد ${res.importedProjects} مشروع من أرشيف المكتبة${res.skippedCount > 0 ? ` (تخطي ${res.skippedCount})` : ''}`
+          : `Imported ${res.importedProjects} project(s) from library archive${res.skippedCount > 0 ? ` (${res.skippedCount} skipped)` : ''}`,
+        'success'
+      );
+    } catch (err) {
+      setToast(
+        isAr
+          ? `تعذر استيراد المكتبة: ${err instanceof Error ? err.message : 'ملف غير صالح'}`
+          : `Failed to import library: ${err instanceof Error ? err.message : 'Invalid file'}`,
+        'error'
+      );
+    }
+    e.target.value = '';
+  };
 
   const handleExportJson = () => {
     const blob = new Blob([projectJsonText(project)], { type: 'application/json' });
@@ -210,6 +275,24 @@ export const ProjectsModule: React.FC = () => {
             className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-xs"
           />
         </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-[11px] text-neutral-500">
+            {isAr ? 'المهندس / المُشغّل (لسجل التقارير PDF)' : 'Operator / Engineer (Provenance Trail)'}
+          </span>
+          <input
+            type="text"
+            data-testid="project-operator-input"
+            placeholder={isAr ? 'مثال: م. مينا خيرت' : 'e.g. Eng. Mina Khairat'}
+            value={project.operatorName || ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              commitProjectEdit((draft) => {
+                draft.operatorName = val;
+              }, true);
+            }}
+            className="rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 text-xs"
+          />
+        </label>
 
         <div className="flex items-center gap-2 pt-1">
           <button
@@ -233,6 +316,75 @@ export const ProjectsModule: React.FC = () => {
             onChange={handleImportFile}
             className="hidden"
           />
+        </div>
+
+        {/* Item 19: Full Library Backup/Restore & Browser Storage Persistence Indicator */}
+        <div
+          data-testid="library-storage-panel"
+          className="mt-1 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950/60 p-2.5 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 flex items-center gap-1">
+              <Archive className="w-3.5 h-3.5 text-indigo-600" />
+              <span>{isAr ? `المكتبة الكاملة (${projectsList.length} مشروع)` : `Full Library (${projectsList.length} projects)`}</span>
+            </span>
+            {storageStatus && (
+              <span
+                data-testid="storage-persistence-badge"
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  storageStatus.persisted
+                    ? 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300'
+                    : 'bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300'
+                }`}
+              >
+                {storageStatus.persisted ? (
+                  <>
+                    <ShieldCheck className="w-3 h-3" />
+                    <span>{isAr ? 'تخزين محمي' : 'Persistent'}</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>{isAr ? 'غير محمي (قد يُمسح)' : 'Unprotected'}</span>
+                  </>
+                )}
+              </span>
+            )}
+          </div>
+          {storageStatus && !storageStatus.persisted && (
+            <p className="text-[10px] leading-snug text-amber-800 dark:text-amber-300">
+              {isAr
+                ? 'تخزين المتصفح في وضع best-effort وقد يحذفه النظام تلقائياً. صدّر المكتبة الكاملة بانتظام للاحتفاظ بنسخة احتياطية.'
+                : 'Browser storage is in best-effort mode and may be evicted. Use Export Full Library regularly to back up all projects.'}
+            </p>
+          )}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="export-full-library-btn"
+              onClick={() => void handleExportFullLibrary()}
+              className="flex flex-1 items-center justify-center gap-1 rounded border border-indigo-300 dark:border-indigo-800 bg-white dark:bg-neutral-900 px-2 py-1.5 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+            >
+              <Download className="w-3 h-3" />
+              <span>{isAr ? 'تصدير المكتبة الكاملة' : 'Export Full Library'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="import-full-library-btn"
+              onClick={() => libraryInputRef.current?.click()}
+              className="flex flex-1 items-center justify-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 text-[10px] font-semibold text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            >
+              <Upload className="w-3 h-3" />
+              <span>{isAr ? 'استيراد مكتبة' : 'Import Library'}</span>
+            </button>
+            <input
+              ref={libraryInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFullLibrary(e)}
+              className="hidden"
+            />
+          </div>
         </div>
         {lastImportError && (
           <div

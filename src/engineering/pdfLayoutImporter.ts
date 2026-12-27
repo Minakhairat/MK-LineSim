@@ -12,6 +12,7 @@ import {
   mergeNearbyCadTexts,
 } from './cadLayoutImporter';
 import type { FactoryBlueprintUnderlay } from '../types/project';
+import { sha256HexSync } from '../utils/appVersion';
 
 interface Mat2D {
   a: number;
@@ -606,6 +607,7 @@ export async function parsePdfLayoutToProject(params: {
     );
   }
 
+  const sourceFileHash = sha256HexSync(bytes);
   const cleanName = params.fileName.replace(/\.pdf$/i, '').trim() || 'PDF Factory Layout';
 
   let extracted: PdfPageExtractedData | null = null;
@@ -790,6 +792,7 @@ export async function parsePdfLayoutToProject(params: {
           return buildProjectFromCadGeometry({
             name: (vision.data.factoryName || cleanName).trim(),
             sourceFileName: params.fileName,
+            sourceFileHash,
             rawBoxes: vBoxes,
             rawTexts: [],
             unitScaleToMeters: 1,
@@ -849,6 +852,7 @@ export async function parsePdfLayoutToProject(params: {
     return buildProjectFromCadGeometry({
       name: cleanName,
       sourceFileName: params.fileName,
+      sourceFileHash,
       rawBoxes: semanticBoxes,
       rawTexts: [],
       unitScaleToMeters: ptToM,
@@ -875,6 +879,7 @@ export async function parsePdfLayoutToProject(params: {
   return buildProjectFromCadGeometry({
     name: cleanName,
     sourceFileName: params.fileName,
+    sourceFileHash,
     rawBoxes: extracted.rawBoxes,
     rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: ptToM,

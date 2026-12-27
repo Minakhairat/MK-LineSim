@@ -38,6 +38,9 @@ export const BottomSimPanel: React.FC = () => {
   const cancelFullShiftSimulation = useAppStore((s) => s.cancelFullShiftSimulation);
   const updateSimConfig = useAppStore((s) => s.updateSimConfig);
   const autoWireForSimulation = useAppStore((s) => s.autoWireForSimulation);
+  const pendingSimCheckpoint = useAppStore((s) => s.pendingSimCheckpoint);
+  const resumeFromCheckpoint = useAppStore((s) => s.resumeFromCheckpoint);
+  const dismissSimCheckpoint = useAppStore((s) => s.dismissSimCheckpoint);
 
   const [logOpen, setLogOpen] = useState(false);
   const [eventFilter, setEventFilter] = useState<string>('ALL');
@@ -58,6 +61,40 @@ export const BottomSimPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
+      {/* Item 29: Resume Interrupted Run Checkpoint Banner */}
+      {pendingSimCheckpoint &&
+        pendingSimCheckpoint.projectId === project.id &&
+        pendingSimCheckpoint.clockSec > 0 &&
+        simSnapshot.clockSec === 0 && (
+          <div
+            data-testid="sim-checkpoint-banner"
+            className="flex flex-wrap items-center justify-between gap-2 bg-sky-50 dark:bg-sky-950/60 border-b border-sky-300 dark:border-sky-800 px-3 py-1.5 text-xs text-sky-950 dark:text-sky-100"
+          >
+            <span className="font-medium">
+              {isAr
+                ? `تم حفظ نقطة استئناف عند ${formatDuration(pendingSimCheckpoint.clockSec)} قبل التحديث — يمكنك استكمال التشغيل.`
+                : `Interrupted run checkpoint saved at ${formatDuration(pendingSimCheckpoint.clockSec)} before refresh.`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="resume-checkpoint-btn"
+                onClick={resumeFromCheckpoint}
+                className="rounded bg-sky-600 hover:bg-sky-700 px-2.5 py-1 text-[11px] font-semibold text-white min-h-[36px] sm:min-h-0"
+              >
+                {isAr ? 'استئناف من نقطة الحفظ' : 'Resume Checkpoint'}
+              </button>
+              <button
+                type="button"
+                onClick={dismissSimCheckpoint}
+                className="rounded border border-sky-300 dark:border-sky-700 px-2 py-1 text-[11px] font-medium hover:bg-sky-100 dark:hover:bg-sky-900 min-h-[36px] sm:min-h-0"
+              >
+                {isAr ? 'تجاهل' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Blocking Simulation Error Dialog (e.g. unrouted product) */}
       {simBlockedError && (
         <div
@@ -129,6 +166,7 @@ export const BottomSimPanel: React.FC = () => {
               {t.labels.eventLog} ({simSnapshot.totalEventsExecuted})
             </span>
             <select
+              aria-label={isAr ? 'تصفية نوع الحدث' : 'Filter simulation event type'}
               value={eventFilter}
               onChange={(e) => setEventFilter(e.target.value)}
               className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-0.5 text-[11px]"
@@ -191,11 +229,11 @@ export const BottomSimPanel: React.FC = () => {
       {/* Primary Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3 px-2.5 sm:px-4 py-1.5 sm:py-2">
         {/* Simulation transport buttons */}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {simSnapshot.status === 'idle' || simSnapshot.status === 'completed' ? (
             <button
               onClick={startSimulation}
-              className="flex items-center gap-1 rounded bg-red-600 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 whitespace-nowrap shrink-0"
+              className="flex items-center justify-center gap-1 rounded bg-red-600 px-3 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium text-white hover:bg-red-700 whitespace-nowrap shrink-0"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{t.actions.start}</span>
@@ -203,7 +241,7 @@ export const BottomSimPanel: React.FC = () => {
           ) : simSnapshot.status === 'running' ? (
             <button
               onClick={pauseSimulation}
-              className="flex items-center gap-1 rounded bg-neutral-900 dark:bg-neutral-100 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white dark:text-neutral-900 whitespace-nowrap shrink-0"
+              className="flex items-center justify-center gap-1 rounded bg-neutral-900 dark:bg-neutral-100 px-3 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium text-white dark:text-neutral-900 whitespace-nowrap shrink-0"
             >
               <Pause className="w-3.5 h-3.5" />
               <span>{t.actions.pause}</span>
@@ -211,7 +249,7 @@ export const BottomSimPanel: React.FC = () => {
           ) : (
             <button
               onClick={resumeSimulation}
-              className="flex items-center gap-1 rounded bg-red-600 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 whitespace-nowrap shrink-0"
+              className="flex items-center justify-center gap-1 rounded bg-red-600 px-3 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium text-white hover:bg-red-700 whitespace-nowrap shrink-0"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{t.actions.resume}</span>
@@ -221,7 +259,8 @@ export const BottomSimPanel: React.FC = () => {
           <button
             onClick={stepSimulationEvent}
             title={t.actions.step}
-            className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2 sm:px-2.5 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+            aria-label={t.actions.step}
+            className="flex items-center justify-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2.5 py-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
           >
             <StepForward className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t.actions.step}</span>
@@ -231,7 +270,8 @@ export const BottomSimPanel: React.FC = () => {
             onClick={stopSimulation}
             disabled={simSnapshot.status === 'idle'}
             title={t.actions.stop}
-            className="p-1.5 rounded border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
+            aria-label={t.actions.stop}
+            className="flex items-center justify-center p-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
           >
             <Square className="w-3.5 h-3.5" />
           </button>
@@ -239,7 +279,8 @@ export const BottomSimPanel: React.FC = () => {
           <button
             onClick={resetSimulation}
             title={t.actions.reset}
-            className="p-1.5 rounded border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+            aria-label={t.actions.reset}
+            className="flex items-center justify-center p-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
@@ -248,7 +289,8 @@ export const BottomSimPanel: React.FC = () => {
             onClick={() => runFullShiftSimulation()}
             disabled={simWorkerBusy}
             title={t.actions.runFullShift}
-            className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-2 sm:px-2.5 py-1.5 text-xs font-medium text-neutral-800 dark:text-neutral-100 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 whitespace-nowrap shrink-0"
+            aria-label={t.actions.runFullShift}
+            className="flex items-center justify-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 px-2.5 py-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium text-neutral-800 dark:text-neutral-100 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <FastForward className="w-3.5 h-3.5 text-red-600" />
             <span className="hidden md:inline">
@@ -262,7 +304,8 @@ export const BottomSimPanel: React.FC = () => {
             <button
               onClick={cancelFullShiftSimulation}
               title={t.labels.cancelWorkerSim}
-              className="flex items-center gap-1 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-2 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 whitespace-nowrap shrink-0"
+              aria-label={t.labels.cancelWorkerSim}
+              className="flex items-center justify-center gap-1 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-2 py-1.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/60 whitespace-nowrap shrink-0"
             >
               <X className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t.labels.cancelWorkerSim}</span>
@@ -272,7 +315,7 @@ export const BottomSimPanel: React.FC = () => {
           {needsAutoWire && (
             <button
               onClick={() => autoWireForSimulation()}
-              className="flex items-center gap-1 rounded border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-2 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-100 whitespace-nowrap shrink-0"
+              className="flex items-center justify-center gap-1 rounded border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-100 whitespace-nowrap shrink-0"
             >
               <Link2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t.actions.autoWire}</span>
@@ -280,9 +323,10 @@ export const BottomSimPanel: React.FC = () => {
           )}
 
           <select
+            aria-label={isAr ? 'سرعة المحاكاة' : 'Simulation speed multiplier'}
             value={project.simulationConfig.speedMultiplier}
             onChange={(e) => updateSimConfig({ speedMultiplier: Number(e.target.value) })}
-            className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 sm:px-2 py-1.5 text-xs font-mono-tabular"
+            className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-mono-tabular"
             title={t.labels.speedMultiplier}
           >
             <option value={1}>{language === 'ar' ? '1× حقيقي' : '1× Real'}</option>
@@ -294,18 +338,21 @@ export const BottomSimPanel: React.FC = () => {
           </select>
         </div>
 
-        {/* Timeline Scrub / Clock */}
-        <div className="flex flex-1 items-center gap-2 sm:gap-3 min-w-0 max-w-md overflow-hidden">
-          <span className="text-[11px] sm:text-xs font-mono-tabular text-neutral-700 dark:text-neutral-200 whitespace-nowrap">
+        {/* Timeline Scrub / Clock — never clipped on 390px mobile */}
+        <div className="flex flex-1 items-center gap-2 sm:gap-3 min-w-[125px] max-w-md">
+          <span
+            data-testid="sim-clock-display"
+            className="text-[11px] sm:text-xs font-mono-tabular text-neutral-700 dark:text-neutral-200 whitespace-nowrap shrink-0"
+          >
             {formatDuration(simSnapshot.clockSec)} / {formatDuration(duration)}
           </span>
-          <div className="h-2 flex-1 min-w-[12px] overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 hidden xs:block sm:block">
+          <div className="h-2 flex-1 min-w-[16px] overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800 hidden sm:block">
             <div
               className="h-full bg-red-600 transition-all duration-150"
               style={{ width: `${progressPct}%` }}
             />
           </div>
-          <span className="hidden sm:inline text-[11px] font-medium text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
+          <span className="hidden sm:inline text-[11px] font-medium text-neutral-600 dark:text-neutral-400 whitespace-nowrap shrink-0">
             {simSnapshot.onBreak
               ? t.simStatus.onBreak
               : t.simStatus[simSnapshot.status] || simSnapshot.status}
@@ -335,7 +382,8 @@ export const BottomSimPanel: React.FC = () => {
           </div>
           <button
             onClick={() => setLogOpen(!logOpen)}
-            className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2 py-1 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+            aria-label={t.labels.events}
+            className="flex items-center justify-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2.5 py-1 min-h-[44px] sm:min-h-0 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
           >
             {logOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
             <span className="hidden sm:inline">{t.labels.events}</span>

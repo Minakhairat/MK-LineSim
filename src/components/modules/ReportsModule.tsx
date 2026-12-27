@@ -6,7 +6,9 @@ import {
   export2DFactoryCanvasPdf,
   exportExecutiveDecisionPdf,
   exportKpiCanvasPdf,
+  exportKpiCsv,
   exportScenariosCanvasPdf,
+  exportStageTableCsv,
 } from '../../utils/reportExporter';
 import { downloadDataUrl, sanitizeFilename } from '../../utils/mediaCapture';
 import { isEventLogTruncated } from '../../utils/units';
@@ -53,7 +55,37 @@ export const ReportsModule: React.FC = () => {
     }
     exportKpiCanvasPdf(project, result, { orientation, paperSize, isAr });
     setToast(
-      isAr ? 'تم تصدير تقرير مؤشرات الأداء PDF باللغة العربية' : 'Exported Simulation KPI PDF Report',
+      isAr ? 'تم تصدير تقرير مؤشرات الأداء PDF (بنص قابل للنسخ + OEE وسجل المصدر)' : 'Exported Selectable-Text Simulation KPI & OEE PDF Report',
+      'success'
+    );
+  };
+
+  const handleExportKpiCsv = () => {
+    if (!result) {
+      setToast(
+        isAr ? 'قم بتشغيل المحاكاة أولاً لتصدير مؤشرات الأداء CSV.' : 'Run a simulation first to export KPIs CSV.',
+        'error'
+      );
+      return;
+    }
+    exportKpiCsv(project, result, isAr);
+    setToast(
+      isAr ? 'تم تصدير جدول مؤشرات الأداء KPIs CSV لبرنامج Excel' : 'Exported KPI Summary CSV for Excel',
+      'success'
+    );
+  };
+
+  const handleExportStageCsv = () => {
+    if (!result) {
+      setToast(
+        isAr ? 'قم بتشغيل المحاكاة أولاً لتصدير جدول المراحل CSV.' : 'Run a simulation first to export Stage Table CSV.',
+        'error'
+      );
+      return;
+    }
+    exportStageTableCsv(project, result, isAr);
+    setToast(
+      isAr ? 'تم تصدير جدول أداء المراحل Stage Table CSV لبرنامج Excel' : 'Exported Stage Performance Table CSV for Excel',
       'success'
     );
   };
@@ -218,6 +250,7 @@ export const ReportsModule: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
+              aria-label={isAr ? 'اتجاه الصفحة PDF' : 'PDF Page Orientation'}
               value={orientation}
               onChange={(e) => setOrientation(e.target.value as 'landscape' | 'portrait')}
               className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5"
@@ -226,6 +259,7 @@ export const ReportsModule: React.FC = () => {
               <option value="portrait">{t.reports.portrait}</option>
             </select>
             <select
+              aria-label={isAr ? 'مقاس ورق PDF' : 'PDF Paper Size'}
               value={paperSize}
               onChange={(e) => setPaperSize(e.target.value as 'a4' | 'letter')}
               className="rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2.5 py-1.5"
@@ -250,6 +284,52 @@ export const ReportsModule: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* Item 21: Dedicated Excel-ready KPI CSV & Stage-Table CSV export cards */}
+          <div className="flex flex-col justify-between gap-4 rounded border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-neutral-900 p-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-1.5">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{isAr ? 'ملخص مؤشرات الأداء (KPI CSV)' : 'KPI & OEE Summary CSV'}</span>
+              </div>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                {isAr
+                  ? 'صف لكل مؤشر (الإنتاج، OEE، A/P/Q، متوسط 95% CI، قانون ليتل، وسجل المصدر والبذرة) متوافق مباشرة مع Excel.'
+                  : 'One row per KPI (Good Units, OEE/A/P/Q, Replicated 95% CI, Little\'s Law, Seed, App Version & SHA-256) matching screen and PDF precision.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="export-kpi-csv-btn"
+              onClick={handleExportKpiCsv}
+              className="flex items-center justify-center gap-1.5 rounded bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تصدير مؤشرات KPIs CSV' : 'Export KPIs CSV'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 rounded border border-emerald-200 dark:border-emerald-900 bg-white dark:bg-neutral-900 p-4">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-neutral-900 dark:text-neutral-100 mb-1.5">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{isAr ? 'جدول أداء المراحل (Stage Table CSV)' : 'Stage Performance Table CSV'}</span>
+              </div>
+              <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                {isAr
+                  ? 'صف لكل مرحلة (الداخل، المكتمل، الهالك، الدورة، الانتظار، أقصى طابور، الاستغلال، الحجب، وOEE) مع سجل المصدر.'
+                  : 'One row per stage (Entered, Done, Scrap, Cycle, Wait, Max Q, Util %, Blocked %, OEE %) with exact PDF parity and provenance.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="export-stage-csv-btn"
+              onClick={handleExportStageCsv}
+              className="flex items-center justify-center gap-1.5 rounded bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تصدير جدول المراحل CSV' : 'Export Stage Table CSV'}</span>
+            </button>
+          </div>
           {t.reports.cards.map((card, i) => {
             const Icon = icons[i];
             return (

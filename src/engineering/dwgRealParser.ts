@@ -1,5 +1,6 @@
 import type { DwgDatabase, DwgEntity, LibreDwgEx } from '@mlightcad/libredwg-web';
 import type { FactoryBlueprintUnderlay } from '../types/project';
+import { sha256HexSync } from '../utils/appVersion';
 import {
   CadImportSummary,
   CadUnitOption,
@@ -853,6 +854,8 @@ export async function parseDwgBinaryToProject(params: {
       if (vBoxes.length > 0 && !visionIsTooSparse) {
         return buildProjectFromCadGeometry({
           name: (vision.data.factoryName || cleanName).trim(),
+          sourceFileName: params.fileName,
+          sourceFileHash: sha256HexSync(new Uint8Array(params.arrayBuffer)),
           rawBoxes: vBoxes,
           rawTexts: [],
           unitScaleToMeters: 1,
@@ -877,9 +880,13 @@ export async function parseDwgBinaryToProject(params: {
     }
   }
 
+  const dwgHash = sha256HexSync(new Uint8Array(params.arrayBuffer));
+
   if (isDenseAutoCadDwg && semanticBoxes.length >= 4) {
     return buildProjectFromCadGeometry({
       name: cleanName,
+      sourceFileName: params.fileName,
+      sourceFileHash: dwgHash,
       rawBoxes: semanticBoxes,
       rawTexts: [],
       unitScaleToMeters: extracted.unitScaleToMeters,
@@ -910,6 +917,8 @@ export async function parseDwgBinaryToProject(params: {
 
   return buildProjectFromCadGeometry({
     name: cleanName,
+    sourceFileName: params.fileName,
+    sourceFileHash: dwgHash,
     rawBoxes: extracted.rawBoxes,
     rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: extracted.unitScaleToMeters,

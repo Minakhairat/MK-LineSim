@@ -228,12 +228,14 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const machinePhotoInputRef = useRef<HTMLInputElement | null>(null);
   const lastCadFileRef = useRef<File | null>(null);
 
-  // Load saved Gemini key & cached model list on first mount
+  // Load session-only Gemini key & cached model list on first mount (Item 31: never persist API key in localStorage!)
   useEffect(() => {
     try {
-      const savedKey = window.localStorage.getItem(GEMINI_KEY_STORAGE) || '';
-      const savedModel = window.localStorage.getItem(GEMINI_MODEL_STORAGE) || '';
-      const cachedModelsRaw = window.localStorage.getItem(GEMINI_MODELS_CACHE_STORAGE);
+      // Purge any legacy plain-text key stored in localStorage by earlier versions
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE);
+      const savedKey = window.sessionStorage.getItem(GEMINI_KEY_STORAGE) || '';
+      const savedModel = window.sessionStorage.getItem(GEMINI_MODEL_STORAGE) || '';
+      const cachedModelsRaw = window.sessionStorage.getItem(GEMINI_MODELS_CACHE_STORAGE);
       if (savedKey) {
         setApiKey(savedKey);
         setMode('gemini_api');
@@ -252,7 +254,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
     }
   }, []);
 
-  // Auto-verify saved Gemini key silently when drawer opens so the green Connected badge stays accurate across reloads
+  // Auto-verify session Gemini key silently when drawer opens so the green Connected badge stays accurate
   useEffect(() => {
     if (open && mode === 'gemini_api' && apiKey.trim() && keyStatus === 'idle') {
       void handleVerifyKey(apiKey);
@@ -269,11 +271,13 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
   const persistSettings = (nextKey: string, nextModel: string, nextModels?: GeminiModelInfo[]) => {
     try {
-      if (nextKey.trim()) window.localStorage.setItem(GEMINI_KEY_STORAGE, nextKey.trim());
-      else window.localStorage.removeItem(GEMINI_KEY_STORAGE);
-      if (nextModel.trim()) window.localStorage.setItem(GEMINI_MODEL_STORAGE, nextModel.trim());
+      // Never write the user's API key to localStorage; keep it in tab sessionStorage only!
+      window.localStorage.removeItem(GEMINI_KEY_STORAGE);
+      if (nextKey.trim()) window.sessionStorage.setItem(GEMINI_KEY_STORAGE, nextKey.trim());
+      else window.sessionStorage.removeItem(GEMINI_KEY_STORAGE);
+      if (nextModel.trim()) window.sessionStorage.setItem(GEMINI_MODEL_STORAGE, nextModel.trim());
       if (nextModels) {
-        window.localStorage.setItem(GEMINI_MODELS_CACHE_STORAGE, JSON.stringify(nextModels));
+        window.sessionStorage.setItem(GEMINI_MODELS_CACHE_STORAGE, JSON.stringify(nextModels));
       }
     } catch {
       // ignore
@@ -935,6 +939,11 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                   <span>{isAr ? 'تحقق وجلب الموديلات' : 'Verify & Load Models'}</span>
                 </button>
               </div>
+              <p data-testid="ai-key-session-notice" className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                {isAr
+                  ? '🔒 أمان المفتاح: يُحفظ مفتاح API لهذه الجلسة فقط (sessionStorage) ولا يُكتب أبداً في localStorage ويُمسح فور إغلاق التبويب.'
+                  : '🔒 Session-only key: your API key is kept in tab sessionStorage only, never written to localStorage, and clears when the tab closes.'}
+              </p>
 
               {/* Live Connection Status Banner */}
               {keyStatus !== 'idle' && (
@@ -991,6 +1000,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                 ) : (
                   <select
                     data-testid="ai-model-select"
+                    aria-label={isAr ? 'اختيار موديل Gemini' : 'Select Gemini Model'}
                     value={selectedModel}
                     onChange={(e) => {
                       setSelectedModel(e.target.value);
@@ -1470,6 +1480,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           />
           <select
             data-testid="ai-cad-unit-select"
+            aria-label={isAr ? 'وحدة قياس ملف CAD' : 'CAD drawing units'}
             value={cadUnitOverride}
             onChange={(e) => setCadUnitOverride(e.target.value as CadUnitOption)}
             title={isAr ? 'وحدة قياس ملف CAD (تلقائي أو اختيار يدوي)' : 'CAD drawing units (Auto or manual override)'}
