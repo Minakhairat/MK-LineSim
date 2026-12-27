@@ -52,6 +52,12 @@ export interface CadImportSummary {
   detectedUnit: 'm' | 'cm' | 'mm' | 'in' | 'ft';
   unitSource?: 'override' | 'header' | 'inferred';
   unitWasGuessed?: boolean;
+  requiresUnitConfirmation?: boolean;
+  unscaledLayout?: boolean;
+  assumedScaleDescEn?: string;
+  assumedScaleDescAr?: string;
+  unresolvedBlockRefs?: string[];
+  unclassifiedEntities?: string[];
   entityCount: number;
   machineCount: number;
   conveyorCount: number;
@@ -64,6 +70,35 @@ export interface CadImportSummary {
   notesEn: string[];
   warningsAr?: string[];
   warningsEn?: string[];
+}
+
+/**
+ * Item 15: Layers representing hatch, fill, dimensions, annotations, borders, or viewports
+ * must never be promoted into placed floor equipment.
+ */
+export const NON_EQUIPMENT_CAD_LAYER_RE =
+  /(?:^|[\s_\-/])(?:hatch(?:es|ing)?|fill(?:s|ed)?|solid(?:_?fill)?|patt(?:ern)?|annot(?:ation)?s?|dims?|dimensions?|defpoints|viewports?|title\s*block|titleblock|border|frame|notes?|legend|grid(?:line)?s?|axis|center(?:line)?s?|construction|hidden|xref)(?:$|[\s_\-/])/i;
+
+export const NON_EQUIPMENT_DXF_ENTITY_TYPES = new Set([
+  'HATCH',
+  'SOLID',
+  '3DFACE',
+  'DIMENSION',
+  'LEADER',
+  'MLEADER',
+  'MULTILEADER',
+  'VIEWPORT',
+  'XLINE',
+  'RAY',
+  'POINT',
+  'WIPEOUT',
+  'IMAGE',
+]);
+
+export function isNonEquipmentCadLayer(layer: string): boolean {
+  const clean = (layer || '').trim();
+  if (!clean || clean === '0') return false;
+  return NON_EQUIPMENT_CAD_LAYER_RE.test(clean);
 }
 
 export interface RawCadBox {
@@ -744,7 +779,8 @@ function classifyCadItem(
   label: string,
   layer: string,
   wM: number,
-  hM: number
+  hM: number,
+  unitWasGuessed = false
 ): {
   kind: LayoutObjectKind;
   category: EquipmentCategory;
@@ -803,12 +839,17 @@ function classifyCadItem(
   }
 
   // Large floor zones (warehouses, supermarkets, mezzanines, CKD, workshops, offices, utility areas)
-  if (
+  // Item 18: Never reclassify equipment as zones by raw area heuristic when units were guessed!
+  const explicitZoneName =
     /\b(?:zone|area|storage|warehouse|super\s*market|supermarket|ckd|mezzanine|receiving|dispatch|shipping|aisle|office|admin|qc_area|room|store|workshop|rest\s*room|data\s*entry|production\s*s\.?v|cooling\s*towers?|sda\s+finished)\b|مخزن|ميزانين|سوبرماركت|شحن|ممر|مكاتب|مكتب|منطقة|استلام|إدارة|صالة|ورشة/i.test(
       combined
-    ) ||
-    (wM * hM > 36 && aspect < 3.6 && !/\bmc\s*\d+t\b|press|weld|cnc|inject|mixer|printing/i.test(combined))
-  ) {
+    );
+  const areaHeuristicZone =
+    !unitWasGuessed &&
+    wM * hM > 36 &&
+    aspect < 3.6 &&
+    !/\bmc\s*\d+t\b|press|weld|cnc|inject|mixer|printing|machine|station|equip|ماكين|محط/i.test(combined);
+  if (explicitZoneName || areaHeuristicZone) {
     let zoneType: ZoneType = 'safety';
     if (/raw|super\s*market|supermarket|components|plastic\s*warehouse|ckd|خام|سوبرماركت/i.test(combined))
       zoneType = 'raw_storage';
@@ -913,6 +954,12 @@ export function buildProjectFromCadGeometry(params: {
   dwgVersion?: string;
   engineLabel?: string;
   allowTextOnlyFallback?: boolean;
+  sourceFileName?: string;
+  unscaledLayout?: boolean;
+  assumedScaleDescEn?: string;
+  assumedScaleDescAr?: string;
+  unresolvedBlockRefs?: string[];
+  unclassifiedEntities?: string[];
 }): CadImportSummary {
   const { name, rawTexts, unitScaleToMeters, detectedUnit, format } = params;
   const lang = params.language ?? 'en';
@@ -920,11 +967,21 @@ export function buildProjectFromCadGeometry(params: {
   const base = createDesertAirCoolerProject();
   const now = new Date().toISOString();
 
+  // Item 15: Filter out non-equipment layers (HATCH, FILL, ANNOT, DIM, DEFPOINTS, VIEWPORT)
+  const skippedLayerClasses = new Set<string>(params.unclassifiedEntities || []);
+  const equipCandidateBoxes = params.rawBoxes.filter((b) => {
+    if (isNonEquipmentCadLayer(b.layer)) {
+      skippedLayerClasses.add(`layer:${b.layer}`);
+      return false;
+    }
+    return true;
+  });
+
   // Reject extreme stray outlier boxes far outside the main drawing cluster (common in AutoCAD files)
-  let filteredInputBoxes = params.rawBoxes;
-  if (params.rawBoxes.length >= 6 && !params.explicitHallDims) {
-    const sortedXs = params.rawBoxes.map((b) => b.cx).sort((a, b) => a - b);
-    const sortedYs = params.rawBoxes.map((b) => b.cy).sort((a, b) => a - b);
+  let filteredInputBoxes = equipCandidateBoxes;
+  if (equipCandidateBoxes.length >= 6 && !params.explicitHallDims) {
+    const sortedXs = equipCandidateBoxes.map((b) => b.cx).sort((a, b) => a - b);
+    const sortedYs = equipCandidateBoxes.map((b) => b.cy).sort((a, b) => a - b);
     const q1x = sortedXs[Math.floor(sortedXs.length * 0.25)];
     const q3x = sortedXs[Math.floor(sortedXs.length * 0.75)];
     const q1y = sortedYs[Math.floor(sortedYs.length * 0.25)];
@@ -933,7 +990,7 @@ export function buildProjectFromCadGeometry(params: {
     const iqrY = Math.max(q3y - q1y, 1e-3);
     const padX = Math.max(iqrX * 4.5, iqrY * 2.5);
     const padY = Math.max(iqrY * 4.5, iqrX * 2.5);
-    const inliers = params.rawBoxes.filter(
+    const inliers = equipCandidateBoxes.filter(
       (b) =>
         b.cx >= q1x - padX &&
         b.cx <= q3x + padX &&
@@ -987,6 +1044,7 @@ export function buildProjectFromCadGeometry(params: {
   let scale = inferred.scale;
   let unit = inferred.unit;
   const unitSource = inferred.unitSource;
+  const prelimUnitWasGuessed = unitSource === 'inferred';
 
   // Deduplicate nested detail boxes & filter tiny screws/hardware with full drop tracking
   let dedup = deduplicateNestedCadBoxesWithStats(filteredInputBoxes, scale);
@@ -1103,7 +1161,8 @@ export function buildProjectFromCadGeometry(params: {
       return { ...b, label, bxM, bzM, bwM, bhM };
     });
 
-  const MAX_CAD_PLACED_ITEMS = 500;
+  // Item 14: Raise cap from 500 to 4000 so full plant DXFs (e.g. 3,000 machines) import completely; any cap triggers a blocking validation gate
+  const MAX_CAD_PLACED_ITEMS = 4000;
   const cappedCount = Math.max(0, boxesWithLabels.length - MAX_CAD_PLACED_ITEMS);
 
   const zones: FactoryZone[] = [];
@@ -1115,7 +1174,7 @@ export function buildProjectFromCadGeometry(params: {
   let rackIdx = 1;
 
   for (const item of boxesWithLabels.slice(0, MAX_CAD_PLACED_ITEMS)) {
-    const cls = classifyCadItem(item.label || '', item.layer, item.bwM, item.bhM);
+    const cls = classifyCadItem(item.label || '', item.layer, item.bwM, item.bhM, prelimUnitWasGuessed);
     if (cls.isColumn) {
       const colW = Math.max(0.3, Math.min(1.0, Number(item.bwM.toFixed(2))));
       const colD = Math.max(0.3, Math.min(1.0, Number(item.bhM.toFixed(2))));
@@ -1470,6 +1529,34 @@ export function buildProjectFromCadGeometry(params: {
     }
   }
 
+  const unresolvedBlockRefs = params.unresolvedBlockRefs?.length ? [...params.unresolvedBlockRefs] : undefined;
+  const unclassifiedEntities = skippedLayerClasses.size > 0 ? Array.from(skippedLayerClasses) : undefined;
+  const unscaledLayout = Boolean(params.unscaledLayout);
+  const requiresUnitConfirmation = Boolean(
+    unitWasGuessed && (format === 'dxf' || format === 'dwg' || format === 'svg')
+  );
+
+  if (unscaledLayout && (params.assumedScaleDescEn || params.assumedScaleDescAr)) {
+    warningsAr.push(params.assumedScaleDescAr || params.assumedScaleDescEn || '');
+    warningsEn.push(params.assumedScaleDescEn || params.assumedScaleDescAr || '');
+  }
+
+  if (unresolvedBlockRefs && unresolvedBlockRefs.length > 0) {
+    const sampleNames = unresolvedBlockRefs.slice(0, 6).join(', ');
+    warningsAr.push(
+      `بلوكات غير معرّفة (Unresolved INSERT): لم يُعثر على تعريف BLOCK للرموز (${sampleNames}) — تم إيقاف التشغيل لحين توفير جدول البلوكات أو تفجيرها.`
+    );
+    warningsEn.push(
+      `Unresolved block references (INSERT): no BLOCK definition found for (${sampleNames}) — simulation is blocked until resolved.`
+    );
+  }
+
+  if (unclassifiedEntities && unclassifiedEntities.length > 0) {
+    const clsList = unclassifiedEntities.slice(0, 8).join(', ');
+    warningsAr.push(`عناصر غير معدات تم استبعادها من التخطيط (Hatch/Fill/Annotations): ${clsList}.`);
+    warningsEn.push(`Skipped non-equipment entity classes/layers (hatch/fill/annotations): ${clsList}.`);
+  }
+
   const importNotes =
     warningsEn.length > 0
       ? warningsEn.map((msg) =>
@@ -1477,8 +1564,32 @@ export function buildProjectFromCadGeometry(params: {
             ? `CAD_SCALE_CLAMPED: ${msg}`
             : msg.startsWith('Scale notice:')
             ? `CAD_UNIT_INFERRED: ${msg}`
+            : msg.startsWith('Unresolved block')
+            ? `CAD_UNRESOLVED_BLOCKS: ${msg}`
+            : msg.startsWith('Skipped non-equipment')
+            ? `CAD_NON_EQUIP_SKIPPED: ${msg}`
+            : msg.includes('UNSCALED') || msg.startsWith('Assumed')
+            ? `CAD_UNSCALED_LAYOUT: ${msg}`
             : `CAD_ITEMS_DROPPED: ${msg}`
         )
+      : undefined;
+
+  const cadImportMeta =
+    format !== 'ai_master_plan'
+      ? {
+          sourceFileName: params.sourceFileName || name,
+          format,
+          detectedUnit: unit,
+          unitWasGuessed,
+          requiresUnitConfirmation,
+          unscaledLayout,
+          ...(params.assumedScaleDescEn ? { assumedScaleDescEn: params.assumedScaleDescEn } : {}),
+          ...(params.assumedScaleDescAr ? { assumedScaleDescAr: params.assumedScaleDescAr } : {}),
+          totalDetectedItems: boxesWithLabels.length,
+          droppedItemCount: cappedCount,
+          ...(unresolvedBlockRefs ? { unresolvedBlockRefs } : {}),
+          ...(unclassifiedEntities ? { unclassifiedEntities } : {}),
+        }
       : undefined;
 
   const rawProject: ProjectData = {
@@ -1517,6 +1628,7 @@ export function buildProjectFromCadGeometry(params: {
     scenarios: [],
     lastSimulationResult: undefined,
     ...(importNotes ? { importNotes } : {}),
+    ...(cadImportMeta ? { cadImportMeta } : {}),
   };
 
   // Run 1-pass auto-fix on normal lines; for large multi-department master plans keep parallel lines decoupled
@@ -1525,11 +1637,11 @@ export function buildProjectFromCadGeometry(params: {
   const headerNoteAr =
     format === 'ai_master_plan'
       ? `تم بناء مخطط المصنع المتكامل بالذكاء الاصطناعي — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م.`
-      : `تم استيراد المخطط الهندسي (${format.toUpperCase()}) — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م (الوحدة: ${unit}${unitWasGuessed ? ' — تقدير تلقائي' : ''}).`;
+      : `تم استيراد المخطط الهندسي (${format.toUpperCase()}) — أبعاد الصالة: ${project.factory.lengthM}م × ${project.factory.widthM}م (الوحدة: ${unit}${unitWasGuessed ? ' — تقدير تلقائي' : ''}${unscaledLayout ? ' — بدون مقياس مؤكد' : ''}).`;
   const headerNoteEn =
     format === 'ai_master_plan'
       ? `Built AI Master-Plan layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m.`
-      : `Imported ${format.toUpperCase()} engineering layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m (unit: ${unit}${unitWasGuessed ? ' — auto-inferred' : ''}).`;
+      : `Imported ${format.toUpperCase()} engineering layout — Hall: ${project.factory.lengthM}m × ${project.factory.widthM}m (unit: ${unit}${unitWasGuessed ? ' — auto-inferred' : ''}${unscaledLayout ? ' — UNSCALED' : ''}).`;
 
   const notesAr = [
     headerNoteAr,
@@ -1550,6 +1662,12 @@ export function buildProjectFromCadGeometry(params: {
     detectedUnit: unit,
     unitSource,
     unitWasGuessed,
+    requiresUnitConfirmation,
+    unscaledLayout,
+    assumedScaleDescEn: params.assumedScaleDescEn,
+    assumedScaleDescAr: params.assumedScaleDescAr,
+    unresolvedBlockRefs,
+    unclassifiedEntities,
     entityCount: rawBoxes.length + rawTexts.length,
     machineCount: machineItems.length,
     conveyorCount: conveyors.length,
@@ -1613,6 +1731,97 @@ export function parseDxfToProject(
   const rawBoxes: RawCadBox[] = [];
   const rawTexts: RawCadText[] = [];
   const rawSegments: RawCadSegment[] = [];
+  const unresolvedBlockRefSet = new Set<string>();
+  const unclassifiedEntitySet = new Set<string>();
+
+  // Item 5: Parse BLOCKS section first so INSERT entities resolve to true block footprints
+  interface DxfBlockDef {
+    name: string;
+    baseX: number;
+    baseY: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    hasGeometry: boolean;
+  }
+  const blockDefs = new Map<string, DxfBlockDef>();
+  {
+    let inBlocks = false;
+    let bi = 0;
+    let currentBlock: DxfBlockDef | null = null;
+    while (bi < pairs.length) {
+      const p = pairs[bi];
+      if (!inBlocks && p.code === 2 && p.val.toUpperCase() === 'BLOCKS') {
+        inBlocks = true;
+        bi++;
+        continue;
+      }
+      if (inBlocks && p.code === 0 && p.val.toUpperCase() === 'ENDSEC') {
+        break;
+      }
+      if (!inBlocks || p.code !== 0) {
+        bi++;
+        continue;
+      }
+      const etype = p.val.toUpperCase();
+      bi++;
+      const props: Array<{ code: number; val: string }> = [];
+      while (bi < pairs.length && pairs[bi].code !== 0) {
+        props.push(pairs[bi]);
+        bi++;
+      }
+      if (etype === 'BLOCK') {
+        const bName = (props.find((x) => x.code === 2)?.val || '').trim();
+        const baseX = Number(props.find((x) => x.code === 10)?.val || 0) || 0;
+        const baseY = Number(props.find((x) => x.code === 20)?.val || 0) || 0;
+        currentBlock = bName
+          ? {
+              name: bName,
+              baseX,
+              baseY,
+              minX: Infinity,
+              maxX: -Infinity,
+              minY: Infinity,
+              maxY: -Infinity,
+              hasGeometry: false,
+            }
+          : null;
+      } else if (etype === 'ENDBLK') {
+        if (currentBlock && currentBlock.hasGeometry) {
+          blockDefs.set(currentBlock.name.toUpperCase(), currentBlock);
+        }
+        currentBlock = null;
+      } else if (currentBlock) {
+        const bLayer = props.find((x) => x.code === 8)?.val || '0';
+        if (NON_EQUIPMENT_DXF_ENTITY_TYPES.has(etype) || isNonEquipmentCadLayer(bLayer)) continue;
+        const addPt = (px: number, py: number) => {
+          if (!Number.isFinite(px) || !Number.isFinite(py) || !currentBlock) return;
+          currentBlock.minX = Math.min(currentBlock.minX, px);
+          currentBlock.maxX = Math.max(currentBlock.maxX, px);
+          currentBlock.minY = Math.min(currentBlock.minY, py);
+          currentBlock.maxY = Math.max(currentBlock.maxY, py);
+          currentBlock.hasGeometry = true;
+        };
+        if (etype === 'LWPOLYLINE' || etype === 'VERTEX') {
+          const xs = props.filter((x) => x.code === 10).map((x) => Number(x.val));
+          const ys = props.filter((x) => x.code === 20).map((x) => Number(x.val));
+          for (let k = 0; k < Math.min(xs.length, ys.length); k++) addPt(xs[k], ys[k]);
+        } else if (etype === 'LINE') {
+          addPt(Number(props.find((x) => x.code === 10)?.val), Number(props.find((x) => x.code === 20)?.val));
+          addPt(Number(props.find((x) => x.code === 11)?.val), Number(props.find((x) => x.code === 21)?.val));
+        } else if (etype === 'CIRCLE' || etype === 'ARC') {
+          const cx = Number(props.find((x) => x.code === 10)?.val);
+          const cy = Number(props.find((x) => x.code === 20)?.val);
+          const r = Math.abs(Number(props.find((x) => x.code === 40)?.val || 0));
+          if (Number.isFinite(cx) && Number.isFinite(cy) && r > 0) {
+            addPt(cx - r, cy - r);
+            addPt(cx + r, cy + r);
+          }
+        }
+      }
+    }
+  }
 
   // Walk ENTITIES section
   let inEntities = false;
@@ -1642,6 +1851,21 @@ export function parseDxfToProject(
 
     const layer = props.find((x) => x.code === 8)?.val || '0';
 
+    // Item 15: Skip HATCH, SOLID, DIMENSION, VIEWPORT, LEADER, and non-equipment layers cleanly
+    if (NON_EQUIPMENT_DXF_ENTITY_TYPES.has(entityType)) {
+      unclassifiedEntitySet.add(entityType);
+      continue;
+    }
+    if (
+      entityType !== 'TEXT' &&
+      entityType !== 'MTEXT' &&
+      entityType !== 'ATTRIB' &&
+      isNonEquipmentCadLayer(layer)
+    ) {
+      unclassifiedEntitySet.add(`layer:${layer}`);
+      continue;
+    }
+
     if (entityType === 'LWPOLYLINE') {
       const xs: number[] = [];
       const ys: number[] = [];
@@ -1669,23 +1893,44 @@ export function parseDxfToProject(
         }
       }
     } else if (entityType === 'INSERT') {
-      const blockName = props.find((x) => x.code === 2)?.val || 'Machine';
+      const blockName = (props.find((x) => x.code === 2)?.val || '').trim() || 'Machine';
       const x = Number(props.find((x) => x.code === 10)?.val);
       const y = Number(props.find((x) => x.code === 20)?.val);
-      const sx = Math.abs(Number(props.find((x) => x.code === 41)?.val || 1)) || 1;
-      const sy = Math.abs(Number(props.find((x) => x.code === 42)?.val || 1)) || 1;
+      const rawSx = Number(props.find((x) => x.code === 41)?.val);
+      const rawSy = Number(props.find((x) => x.code === 42)?.val);
+      const sx = Number.isFinite(rawSx) && Math.abs(rawSx) > 1e-6 ? Math.abs(rawSx) : 1;
+      const sy = Number.isFinite(rawSy) && Math.abs(rawSy) > 1e-6 ? Math.abs(rawSy) : 1;
       const rot = Number(props.find((x) => x.code === 50)?.val || 0) || 0;
       if (Number.isFinite(x) && Number.isFinite(y)) {
-        rawBoxes.push({
-          cx: x,
-          cy: y,
-          w: (1.8 * sx) / scale,
-          h: (1.3 * sy) / scale,
-          rotationDeg: Math.round(rot),
-          layer,
-          label: decodeAutocadText(blockName.replace(/[_-]+/g, ' ')),
-          source: 'insert',
-        });
+        const def = blockDefs.get(blockName.toUpperCase());
+        if (def) {
+          const bw = Math.max(0.05, (def.maxX - def.minX) * sx);
+          const bh = Math.max(0.05, (def.maxY - def.minY) * sy);
+          const localCx = ((def.minX + def.maxX) / 2 - def.baseX) * sx;
+          const localCy = ((def.minY + def.maxY) / 2 - def.baseY) * sy;
+          const rad = (rot * Math.PI) / 180;
+          const cosR = Math.cos(rad);
+          const sinR = Math.sin(rad);
+          const worldCx = x + localCx * cosR - localCy * sinR;
+          const worldCy = y + localCx * sinR + localCy * cosR;
+          // Apply 90/270-degree rotation cleanly to footprint axes while preserving exact angle
+          const normRot = ((Math.round(rot) % 360) + 360) % 360;
+          const swapAxes =
+            (normRot >= 45 && normRot < 135) || (normRot >= 225 && normRot < 315);
+          rawBoxes.push({
+            cx: worldCx,
+            cy: worldCy,
+            w: swapAxes ? bh : bw,
+            h: swapAxes ? bw : bh,
+            rotationDeg: normRot,
+            layer,
+            label: decodeAutocadText(blockName.replace(/[_-]+/g, ' ')),
+            source: 'insert',
+          });
+        } else {
+          // Item 5: Never silently substitute a fake 1.8x1.3m box for an unresolved block definition
+          unresolvedBlockRefSet.add(blockName);
+        }
       }
     } else if (entityType === 'CIRCLE') {
       const x = Number(props.find((x) => x.code === 10)?.val);
@@ -1736,6 +1981,8 @@ export function parseDxfToProject(
       if (Number.isFinite(x) && Number.isFinite(y) && txt) {
         rawTexts.push({ x, y, text: txt, layer });
       }
+    } else if (entityType !== 'POLYLINE' && entityType !== 'VERTEX' && entityType !== 'SEQEND') {
+      unclassifiedEntitySet.add(entityType);
     }
   }
 
@@ -1746,6 +1993,7 @@ export function parseDxfToProject(
   const cleanName = fileName.replace(/\.(dxf|dwg|svg)$/i, '').trim() || 'CAD Factory Layout';
   return buildProjectFromCadGeometry({
     name: cleanName,
+    sourceFileName: fileName,
     rawBoxes,
     rawTexts,
     unitScaleToMeters: scale,
@@ -1756,11 +2004,25 @@ export function parseDxfToProject(
     format: 'dxf',
     invertY: true,
     engineLabel: 'CAD DXF Importer',
+    unresolvedBlockRefs: Array.from(unresolvedBlockRefSet),
+    unclassifiedEntities: Array.from(unclassifiedEntitySet),
   });
+}
+
+function parseSvgLengthAttr(raw?: string): { value: number; unit: string } | null {
+  if (!raw) return null;
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m|in|ft|pt|px)?$/i);
+  if (!m) return null;
+  const value = Number(m[1]);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return { value, unit: (m[2] || '').toLowerCase() };
 }
 
 /**
  * Parses an SVG architectural / CAD floorplan into a live 2D + 3D ProjectData.
+ * Item 3: Honors declared physical units & viewBox; when neither exists, either honors
+ * user unitOverride, infers mm for large CAD-coordinate SVGs with explicit disclosure, or
+ * marks any fallback scale explicitly as assumed/UNSCALED.
  */
 export function parseSvgToProject(
   svgText: string,
@@ -1769,6 +2031,15 @@ export function parseSvgToProject(
 ): CadImportSummary {
   const rawBoxes: RawCadBox[] = [];
   const rawTexts: RawCadText[] = [];
+
+  // Parse root <svg> physical width/height units and viewBox
+  const svgTagMatch = svgText.match(/<svg\b([^>]*)>/i);
+  const svgAttrs = svgTagMatch?.[1] || '';
+  const rootWidth = parseSvgLengthAttr(svgAttrs.match(/\bwidth=["']([^"']+)["']/i)?.[1]);
+  const rootHeight = parseSvgLengthAttr(svgAttrs.match(/\bheight=["']([^"']+)["']/i)?.[1]);
+  const vbMatch = svgAttrs.match(/\bviewBox=["']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)\s*["']/i);
+  const vbW = vbMatch ? Number(vbMatch[3]) : undefined;
+  const vbH = vbMatch ? Number(vbMatch[4]) : undefined;
 
   const rectRe = /<rect\b([^>]*)\/?>/gi;
   let m: RegExpExecArray | null;
@@ -1802,24 +2073,102 @@ export function parseSvgToProject(
     if (content) rawTexts.push({ x, y, text: content, layer: 'text' });
   }
 
-  // Scale SVG pixels into realistic factory meters
   let maxCoord = 0;
   for (const b of rawBoxes) maxCoord = Math.max(maxCoord, b.cx + b.w / 2, b.cy + b.h / 2);
-  const scale = maxCoord > 120 ? 32 / maxCoord : 1;
+
+  const svgUnitMap: Record<string, { toMeters: number; unit: CadImportSummary['detectedUnit'] }> = {
+    mm: { toMeters: 0.001, unit: 'mm' },
+    cm: { toMeters: 0.01, unit: 'cm' },
+    m: { toMeters: 1, unit: 'm' },
+    in: { toMeters: 0.0254, unit: 'in' },
+    ft: { toMeters: 0.3048, unit: 'ft' },
+    pt: { toMeters: 0.000352778, unit: 'mm' },
+  };
+
+  let scale = 1;
+  let detectedUnit: CadImportSummary['detectedUnit'] = 'm';
+  let hasExplicitUnitHeader = false;
+  let preserveBaseScale = false;
+  let unscaledLayout = false;
+  let assumedScaleDescEn: string | undefined;
+  let assumedScaleDescAr: string | undefined;
+
+  const overrideUnit = options?.unitOverride && options.unitOverride !== 'auto' ? options.unitOverride : undefined;
+  const physicalDim = (rootWidth && svgUnitMap[rootWidth.unit] ? rootWidth : undefined) ||
+    (rootHeight && svgUnitMap[rootHeight.unit] ? rootHeight : undefined);
+
+  if (overrideUnit) {
+    scale = CAD_UNIT_TO_METERS[overrideUnit];
+    detectedUnit = overrideUnit;
+    hasExplicitUnitHeader = true;
+    preserveBaseScale = true;
+  } else if (physicalDim && svgUnitMap[physicalDim.unit]) {
+    const uInfo = svgUnitMap[physicalDim.unit];
+    if (rootWidth && svgUnitMap[rootWidth.unit] && vbW && vbW > 0) {
+      const physMetersW = rootWidth.value * svgUnitMap[rootWidth.unit].toMeters;
+      scale = physMetersW / vbW;
+    } else if (rootHeight && svgUnitMap[rootHeight.unit] && vbH && vbH > 0) {
+      const physMetersH = rootHeight.value * svgUnitMap[rootHeight.unit].toMeters;
+      scale = physMetersH / vbH;
+    } else {
+      scale = uInfo.toMeters;
+    }
+    detectedUnit = scale <= 0.002 ? 'mm' : scale <= 0.02 ? 'cm' : uInfo.unit;
+    hasExplicitUnitHeader = true;
+    preserveBaseScale = true;
+  } else {
+    // Unitless SVG: check if coordinates are millimeter CAD coordinates (e.g. 12,000x8,000 or 50,000x30,000)
+    const nonBoundaryDims = rawBoxes
+      .map((b) => Math.max(b.w, b.h))
+      .filter((d) => d > 0 && d < maxCoord * 0.7)
+      .sort((a, b) => a - b);
+    const medDim = nonBoundaryDims.length > 0 ? nonBoundaryDims[Math.floor(nonBoundaryDims.length / 2)] : 0;
+
+    if (maxCoord >= 4000 && medDim >= 300) {
+      scale = 0.001;
+      detectedUnit = 'mm';
+      hasExplicitUnitHeader = false;
+      preserveBaseScale = true;
+      unscaledLayout = true;
+      assumedScaleDescEn = `Assumed SVG scale 1 unit = 1 mm (0.001 m/unit) because SVG declared no physical unit — select the true unit and Re-import if different.`;
+      assumedScaleDescAr = `مقياس SVG افتراضي (1 وحدة = 1 مم = 0.001 م) لعدم وجود وحدة صريحة داخل ملف الـ SVG — اختر الوحدة الصحيحة وأعد الاستيراد إذا اختلفت.`;
+    } else if (maxCoord > 120) {
+      scale = 32 / maxCoord;
+      detectedUnit = 'm';
+      hasExplicitUnitHeader = false;
+      preserveBaseScale = true;
+      unscaledLayout = true;
+      assumedScaleDescEn = `Assumed SVG fallback scale (${scale.toFixed(4)} m/unit, mapping ${Math.round(maxCoord)} SVG units to 32m) because SVG declared no physical unit — layout marked UNSCALED until unit is confirmed.`;
+      assumedScaleDescAr = `مقياس SVG افتراضي (${scale.toFixed(4)} م/وحدة بتحويل ${Math.round(maxCoord)} وحدة إلى 32م) لعدم وجود وحدة صريحة داخل الـ SVG — المخطط غير مؤكد المقياس حتى اختيار الوحدة.`;
+    } else {
+      scale = 1;
+      detectedUnit = 'm';
+      hasExplicitUnitHeader = false;
+      preserveBaseScale = true;
+      unscaledLayout = true;
+      assumedScaleDescEn = `Assumed SVG scale 1 unit = 1 m because SVG declared no physical unit — confirm unit if drawing is in cm/mm/ft/in.`;
+      assumedScaleDescAr = `مقياس SVG افتراضي (1 وحدة = 1 متر) لعدم وجود وحدة صريحة داخل الـ SVG — أكّد الوحدة إذا كان الرسم بـ سم/مم/قدم/بوصة.`;
+    }
+  }
 
   const cleanName = fileName.replace(/\.svg$/i, '').trim() || 'SVG Factory Layout';
   return buildProjectFromCadGeometry({
     name: cleanName,
+    sourceFileName: fileName,
     rawBoxes,
     rawTexts,
     unitScaleToMeters: scale,
-    detectedUnit: 'm',
-    hasExplicitUnitHeader: true,
+    detectedUnit,
+    hasExplicitUnitHeader,
+    preserveBaseScale,
     unitOverride: options?.unitOverride,
     language: options?.language,
     format: 'svg',
     invertY: false,
     engineLabel: 'CAD SVG Importer',
+    unscaledLayout,
+    assumedScaleDescEn,
+    assumedScaleDescAr,
   });
 }
 

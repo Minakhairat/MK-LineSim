@@ -173,6 +173,24 @@ export const EngineeringValidationCenterModule: React.FC = () => {
                         {t.labels.recommendation}: {isAr && issue.recommendationAr ? issue.recommendationAr : issue.recommendation}
                       </div>
                     )}
+                    {issue.code === 'TRUNCATED_CAD_IMPORT' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          useAppStore.getState().commitProjectEdit((draft) => {
+                            if (draft.cadImportMeta && (draft.cadImportMeta.droppedItemCount ?? 0) > 0) {
+                              draft.cadImportMeta.acceptedDropCount = draft.cadImportMeta.droppedItemCount;
+                              draft.cadImportMeta.acceptedDropAt = new Date().toISOString();
+                            }
+                          });
+                        }}
+                        className="mt-1.5 rounded border border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100"
+                      >
+                        {isAr
+                          ? 'أقبل الاستيراد الجزئي كتابياً (سيُوثّق عدد العناصر المفقودة في كل تقرير وPDF)'
+                          : 'Accept Partial Import in Writing (drop count will be printed on every result & PDF)'}
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

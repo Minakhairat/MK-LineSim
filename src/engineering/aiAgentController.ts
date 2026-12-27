@@ -615,11 +615,23 @@ export async function executeAiCommands(
         const extraSpecNotesEn: string[] = [];
         if (cmd.workerCount || cmd.shiftCount || cmd.targetUnitsPerShift) {
           const shiftCnt = compiled.simulationConfig.shifts.length;
+          const totalTarget = compiled.products[0]?.targetQuantity ?? 500;
+          const targetPerShift = cmd.targetUnitsPerShift
+            ? Math.max(10, Math.min(250_000, Math.round(Number(cmd.targetUnitsPerShift))))
+            : Math.round(totalTarget / Math.max(1, shiftCnt));
+          const targetTxtAr =
+            shiftCnt > 1
+              ? `${targetPerShift.toLocaleString()} وحدة/وردية (${shiftCnt} ورديات = ${totalTarget.toLocaleString()} وحدة/يوم)`
+              : `${targetPerShift.toLocaleString()} وحدة/وردية`;
+          const targetTxtEn =
+            shiftCnt > 1
+              ? `${targetPerShift.toLocaleString()} units/shift (${shiftCnt} shifts = ${totalTarget.toLocaleString()} units/day)`
+              : `${targetPerShift.toLocaleString()} units/shift`;
           extraSpecNotesAr.push(
-            `العمالة والورديات: ${compiled.workers.length} عامل · ${shiftCnt} وردية (${Math.round(compiled.simulationConfig.durationSec / 3600)} ساعة) · المستهدف: ${(compiled.products[0]?.targetQuantity ?? 500).toLocaleString()} وحدة.`
+            `العمالة والورديات: ${compiled.workers.length} عامل · ${shiftCnt} وردية (${Math.round(compiled.simulationConfig.durationSec / 3600)} ساعة) · المستهدف: ${targetTxtAr}.`
           );
           extraSpecNotesEn.push(
-            `Workforce & Shifts: ${compiled.workers.length} workers · ${shiftCnt} shift(s) (${Math.round(compiled.simulationConfig.durationSec / 3600)}h) · Target: ${(compiled.products[0]?.targetQuantity ?? 500).toLocaleString()} units.`
+            `Workforce & Shifts: ${compiled.workers.length} workers · ${shiftCnt} shift(s) (${Math.round(compiled.simulationConfig.durationSec / 3600)}h) · Target: ${targetTxtEn}.`
           );
         }
 

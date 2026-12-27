@@ -38,6 +38,8 @@ export interface ConsultantChatMessage {
   timestamp: string;
   executedActions?: ExecutedActionLog[];
   auditReport?: EngineeringAuditReport;
+  parameterAudit?: ParameterReconciliationEntry[];
+  suppressAuditPassedBadge?: boolean;
   builtProjectSummary?: {
     projectName: string;
     stageCount: number;
@@ -65,6 +67,14 @@ export interface AiGenerationOutcome {
   warningNote?: string;
 }
 
+export interface ParameterReconciliationEntry {
+  param: string;
+  requested: string;
+  applied: string;
+  status: 'honoured' | 'clamped' | 'unparsed';
+  reason?: string;
+}
+
 export interface ConsultantTurnOutcome {
   replyText: string;
   engineUsed: AiEngineMode;
@@ -72,6 +82,8 @@ export interface ConsultantTurnOutcome {
   actions?: AiAppCommand[];
   generated?: AiGenerationOutcome;
   warningNote?: string;
+  parameterAudit?: ParameterReconciliationEntry[];
+  suppressAuditPassedBadge?: boolean;
 }
 
 const ARABIC_DIGITS: Record<string, string> = {
@@ -346,12 +358,14 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     )
     .replace(/\s+/g, ' ');
 
-  // 1. Target daily output
+  // 1. Target output (supports both with and without unit noun, e.g. "target 12000 per shift", "12,000/shift", "هدف 12000 في الوردية")
+  const targetCleanText = scopedText.replace(/(\d),(\d{3})/g, '$1$2');
   const targetDailyUnits =
-    extractNumberBeforeOrAfter(scopedText, [
+    extractNumberBeforeOrAfter(targetCleanText, [
       /(?:قوة\s*إنتاج[هة]?|إنتاج[هة]?|هدف|المستهدف|target(?:ing)?|output|capacity|produce[sd]?)\s*(?:هو|حوالي|حوالى|:|=|of)?\s*(\d{2,6})/i,
-      /(\d{2,6})\s*(?:كابين[ةه]|قطع[ةه]|وحد[ةه]|منتج|جهاز|كرتون[ةه]|cabinets?|units?|pcs|pieces?)\s*(?:في\s*اليوم|يومياً|يوميا|\/day|per\s*day|في\s*الوردي[ةه]|\/shift|per\s*shift)/i,
-      /(\d{3,6})\s*(?:كابين[ةه]|وحد[ةه]|قطع[ةه]|cabinets?|units?)/i,
+      /(\d{2,6})\s*(?:كابين[ةه]|قطع[ةه]|وحد[ةه]|وحدات|منتج|جهاز|كرتون[ةه]|cabinets?|units?|pcs|pieces?)\s*(?:في\s*اليوم|يومياً|يوميا|\/day|per\s*day|في\s*الوردي[ةه]|بالوردي[ةه]|\/shift|per\s*shift)/i,
+      /(\d{2,6})\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|في\s*اليوم|يومياً|per\s*day|\/\s*day)/i,
+      /(\d{3,6})\s*(?:كابين[ةه]|وحد[ةه]|وحدات|قطع[ةه]|cabinets?|units?)/i,
     ]) ?? 500;
 
   // 2. Shift hours
@@ -417,7 +431,7 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     : undefined;
 
   const genericStageCount = extractNumberBeforeOrAfter(scopedText, [
-    /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,2})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i,
+    /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i,
   ]);
 
   const testingDistFromEndM = extractNumberBeforeOrAfter(scopedText, [
@@ -1465,16 +1479,24 @@ function detectOfflineAgenticCommands(
 export function tryParseLargeMultiDeptPromptOffline(
   userMessage: string,
   isAr: boolean
-): { replyText: string; actions: AiAppCommand[] } | null {
+): {
+  replyText: string;
+  actions: AiAppCommand[];
+  parameterAudit: ParameterReconciliationEntry[];
+  suppressAuditPassedBadge: boolean;
+} | null {
   const norm = normalizePromptText(userMessage);
   const lower = norm.toLowerCase();
+  const normNoCommas = norm.replace(/(\d),(\d{3})/g, '$1$2');
 
   // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "247m x 151m"
   const hallDimMatch = norm.match(
-    /(\d{2,3}(?:\.\d+)?)\s*(?:متر|م|m)?\s*[x×*في]\s*(\d{2,3}(?:\.\d+)?)\s*(?:متر|م|m)?/i
+    /(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|m)?\s*[x×*في]\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|m)?/i
   );
-  let hallL = hallDimMatch ? Math.max(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
-  let hallW = hallDimMatch ? Math.min(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
+  const rawHallL = hallDimMatch ? Math.max(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
+  const rawHallW = hallDimMatch ? Math.min(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
+  let hallL = rawHallL;
+  let hallW = rawHallW;
 
   // Count distinct plant departments mentioned
   const hasInjection = /حقن|injection|molding|بلاستيك/i.test(lower);
@@ -1493,6 +1515,7 @@ export function tryParseLargeMultiDeptPromptOffline(
   const multiLineMatch = norm.match(
     /(\d{1,2})\s*(?:خطوط|خط|lines?)\s*(?:تجميع|إنتاج|انتاج|assembly|production)?/i
   );
+  const rawNumLines = multiLineMatch ? Number(multiLineMatch[1]) : undefined;
   const numAssemblyLines = multiLineMatch
     ? Math.max(1, Math.min(8, Number(multiLineMatch[1])))
     : /خطوط\s*(?:إنتاج|انتاج|تجميع)|خطين|multiple\s*lines/i.test(lower)
@@ -1507,14 +1530,17 @@ export function tryParseLargeMultiDeptPromptOffline(
   const stagesPerLineMatch =
     norm.match(/(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)\s*(?:في\s*كل\s*خط|لكل\s*خط|على\s*كل\s*خط|علي\s*كل\s*خط|per\s*line|each\s*line|\/\s*line)/i) ||
     norm.match(/(?:كل\s*خط|each\s*line)\s*(?:فيه|به|يحتوي|contains?|has|with)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)/i);
-  const stagesPerLine = stagesPerLineMatch ? Math.max(1, Math.min(60, Number(stagesPerLineMatch[1]))) : 0;
+  const rawStagesPerLine = stagesPerLineMatch ? Number(stagesPerLineMatch[1]) : undefined;
+  const stagesPerLine = rawStagesPerLine !== undefined ? Math.max(1, Math.min(60, rawStagesPerLine)) : 0;
 
   // Detect explicit worker count ("120 عامل", "120 workers")
   const workersMatch = norm.match(/(\d{1,4})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
-  const requestedWorkers = workersMatch ? Math.max(1, Math.min(500, Number(workersMatch[1]))) : undefined;
+  const rawWorkers = workersMatch ? Number(workersMatch[1]) : undefined;
+  const requestedWorkers = rawWorkers !== undefined ? Math.max(1, Math.min(500, rawWorkers)) : undefined;
 
   // Detect explicit shift count ("3 ورديات", "3 shifts", "ورديتين")
-  const shiftsMatch = norm.match(/(\d{1})\s*(?:وردي[ةه]|ورديات|shifts?)/i);
+  const shiftsMatch = norm.match(/(\d{1,2})\s*(?:وردي[ةه]|ورديات|shifts?)/i);
+  const rawShifts = shiftsMatch ? Number(shiftsMatch[1]) : undefined;
   const requestedShifts = shiftsMatch
     ? Math.max(1, Math.min(3, Number(shiftsMatch[1])))
     : /ورديتين|two\s*shifts/i.test(lower)
@@ -1523,11 +1549,25 @@ export function tryParseLargeMultiDeptPromptOffline(
     ? 3
     : undefined;
 
-  // Detect explicit target output ("12,000 وحدة في الوردية", "12000 units per shift", "12000 قطعة")
-  const targetMatch = norm
-    .replace(/(\d),(\d{3})/g, '$1$2')
-    .match(/(\d{2,6})\s*(?:وحد[ةه]|وحدات|قطع[ةه]|قطع|منتج|جهاز|كابين[ةه]|units?|pcs|pieces|parts?)(?:\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|يومياً|في\s*اليوم|per\s*day))?/i);
-  const requestedTargetUnits = targetMatch ? Math.max(10, Math.min(250_000, Number(targetMatch[1]))) : undefined;
+  // Item 6: Detect explicit target output WITH OR WITHOUT a unit noun
+  // Supports "target 12000 per shift", "12,000/shift", "12000 units per shift", "12,000 وحدة في الوردية", "هدف 12000 في الوردية"
+  const targetMatchWithNoun = normNoCommas.match(
+    /(\d{2,6})\s*(?:وحد[ةه]|وحدات|قطع[ةه]|قطع|منتج|جهاز|كابين[ةه]|units?|pcs|pieces|parts?)(\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|يومياً|في\s*اليوم|per\s*day|\/\s*day))?/i
+  );
+  const targetMatchNoNoun =
+    normNoCommas.match(
+      /(?:target(?:ing)?|output|capacity|هدف|المستهدف|إنتاج[هة]?)\s*(?:هو|حوالي|:|=|of)?\s*(\d{2,6})(\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|يومياً|في\s*اليوم|per\s*day|\/\s*day))?/i
+    ) ||
+    normNoCommas.match(
+      /(\d{2,6})(\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|يومياً|في\s*اليوم|per\s*day|\/\s*day))/i
+    );
+  const targetMatch = targetMatchWithNoun || targetMatchNoNoun;
+  const rawTargetUnits = targetMatch ? Number(targetMatch[1]) : undefined;
+  const targetPeriodText = (targetMatch?.[2] || '').toLowerCase();
+  const targetPeriod: 'shift' | 'day' =
+    /يوم|day/i.test(targetPeriodText) && !/وردي|shift/i.test(targetPeriodText) ? 'day' : 'shift';
+  const requestedTargetUnits =
+    rawTargetUnits !== undefined ? Math.max(10, Math.min(250_000, rawTargetUnits)) : undefined;
 
   const deptCount =
     (hasInjection ? 1 : 0) +
@@ -1724,6 +1764,7 @@ export function tryParseLargeMultiDeptPromptOffline(
 
   // Parallel Assembly / Production Conveyor Lines (honoring explicit stagesPerLine when requested!)
   const linesCount = Math.max(numAssemblyLines, items.length < 4 ? 2 : 0);
+  let appliedStationsPerLine = 0;
   if (linesCount > 0) {
     const lineLen = Math.max(16, Math.min(Math.min(64, coreSpanX - 6), Math.round(coreSpanX * 0.84)));
     const availY = Math.max(12, coreY1 - cursorY);
@@ -1731,6 +1772,7 @@ export function tryParseLargeMultiDeptPromptOffline(
     const maxStationsPerLine = Math.max(1, Math.floor(360 / linesCount));
     const stationsPerLineToBuild =
       stagesPerLine > 0 ? Math.min(stagesPerLine, maxStationsPerLine) : 0;
+    appliedStationsPerLine = stationsPerLineToBuild;
 
     for (let l = 0; l < linesCount; l++) {
       const ly = Math.min(coreY1 - 4, cursorY + l * stepY + 2);
@@ -1792,6 +1834,72 @@ export function tryParseLargeMultiDeptPromptOffline(
   const rackCount = items.filter((it) => it.layer === 'rack').length;
   const machineCount = Math.max(0, items.length - zoneCount - convCount - rackCount);
 
+  // Item 6: Record every explicitly requested parameter as honoured / clamped / unparsed
+  const parameterAudit: ParameterReconciliationEntry[] = [];
+  if (hallDimMatch) {
+    const clampedDims = hallL !== Math.round(rawHallL) || hallW !== Math.round(rawHallW);
+    parameterAudit.push({
+      param: isAr ? 'أبعاد الصالة' : 'Hall Dimensions',
+      requested: `${rawHallL}×${rawHallW}m`,
+      applied: `${hallL}×${hallW}m`,
+      status: clampedDims ? 'clamped' : 'honoured',
+      ...(clampedDims ? { reason: isAr ? 'تم تحديد الأبعاد ضمن الحد الأقصى 600×400م' : 'Clamped to 600×400m hall limits' } : {}),
+    });
+  }
+  if (rawNumLines !== undefined) {
+    parameterAudit.push({
+      param: isAr ? 'عدد الخطوط' : 'Production Lines',
+      requested: `${rawNumLines}`,
+      applied: `${linesCount}`,
+      status: rawNumLines !== linesCount ? 'clamped' : 'honoured',
+      ...(rawNumLines !== linesCount ? { reason: isAr ? 'الحد الأقصى للخطوط المتوازية 8 خطوط' : 'Clamped to 8 parallel lines max' } : {}),
+    });
+  }
+  if (rawStagesPerLine !== undefined) {
+    const clampedSt = appliedStationsPerLine !== rawStagesPerLine;
+    parameterAudit.push({
+      param: isAr ? 'المراحل لكل خط' : 'Stages / Line',
+      requested: `${rawStagesPerLine}`,
+      applied: `${appliedStationsPerLine}`,
+      status: clampedSt ? 'clamped' : 'honoured',
+      ...(clampedSt
+        ? {
+            reason: isAr
+              ? `تم تقليص المراحل إلى ${appliedStationsPerLine} مرحلة/خط`
+              : `Clamped to ${appliedStationsPerLine} stages/line`,
+          }
+        : {}),
+    });
+  }
+  if (rawWorkers !== undefined && requestedWorkers !== undefined) {
+    parameterAudit.push({
+      param: isAr ? 'العمال' : 'Workers',
+      requested: `${rawWorkers}`,
+      applied: `${requestedWorkers}`,
+      status: rawWorkers !== requestedWorkers ? 'clamped' : 'honoured',
+      ...(rawWorkers !== requestedWorkers ? { reason: isAr ? 'الحد الأقصى 500 عامل' : 'Clamped to 500 workers max' } : {}),
+    });
+  }
+  if (rawShifts !== undefined && requestedShifts !== undefined) {
+    parameterAudit.push({
+      param: isAr ? 'الورديات' : 'Shifts',
+      requested: `${rawShifts}`,
+      applied: `${requestedShifts}`,
+      status: rawShifts !== requestedShifts ? 'clamped' : 'honoured',
+      ...(rawShifts !== requestedShifts ? { reason: isAr ? 'الحد الأقصى 3 ورديات/يوم' : 'Clamped to 3 shifts/day max' } : {}),
+    });
+  }
+  if (rawTargetUnits !== undefined && requestedTargetUnits !== undefined) {
+    const periodLabel = targetPeriod === 'shift' ? (isAr ? '/وردية' : '/shift') : isAr ? '/يوم' : '/day';
+    parameterAudit.push({
+      param: isAr ? 'المستهدف' : 'Target',
+      requested: `${rawTargetUnits.toLocaleString()}${periodLabel}`,
+      applied: `${requestedTargetUnits.toLocaleString()}${periodLabel}`,
+      status: rawTargetUnits !== requestedTargetUnits ? 'clamped' : 'honoured',
+    });
+  }
+  const suppressAuditPassedBadge = parameterAudit.some((p) => p.status !== 'honoured');
+
   const product = detectProductProfile(norm);
   const factoryName = isAr
     ? `مخطط المصنع المتكامل (${hallL}م × ${hallW}م)`
@@ -1816,14 +1924,35 @@ export function tryParseLargeMultiDeptPromptOffline(
     specPartsEn.push(`${requestedShifts} shifts`);
   }
   if (requestedTargetUnits) {
-    specPartsAr.push(`مستهدف ${requestedTargetUnits.toLocaleString()} وحدة/وردية`);
-    specPartsEn.push(`target ${requestedTargetUnits.toLocaleString()} units/shift`);
+    const pAr = targetPeriod === 'shift' ? 'وحدة/وردية' : 'وحدة/يوم';
+    const pEn = targetPeriod === 'shift' ? 'units/shift' : 'units/day';
+    specPartsAr.push(`مستهدف ${requestedTargetUnits.toLocaleString()} ${pAr}`);
+    specPartsEn.push(`target ${requestedTargetUnits.toLocaleString()} ${pEn}`);
   }
+
+  const clampedNotes = parameterAudit.filter((p) => p.status !== 'honoured');
+  const clampedLineAr =
+    clampedNotes.length > 0
+      ? `\n⚠️ ملاحظة تعديل المدخلات: ${clampedNotes.map((c) => `${c.param} (المطلوب ${c.requested} ← المطبّق ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
+      : '';
+  const clampedLineEn =
+    clampedNotes.length > 0
+      ? `\n⚠️ Parameter adjustment notice: ${clampedNotes.map((c) => `${c.param} (requested ${c.requested} -> applied ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
+      : '';
+
+  const targetPerShiftForAction =
+    requestedTargetUnits !== undefined
+      ? targetPeriod === 'day' && requestedShifts && requestedShifts > 1
+        ? Math.max(10, Math.round(requestedTargetUnits / requestedShifts))
+        : requestedTargetUnits
+      : undefined;
 
   return {
     replyText: isAr
-      ? `تم بناء مخطط المصنع الكبير بالكامل (${hallL}م × ${hallW}م): ${specPartsAr.join('، ')} — جاهز للعرض 2D و3D والتجوّل والمحاكاة!`
-      : `Built your complete multi-department factory master plan (${hallL}m × ${hallW}m): ${specPartsEn.join(', ')} — ready for 2D/3D walkthrough and simulation!`,
+      ? `تم بناء مخطط المصنع الكبير (${hallL}م × ${hallW}م): ${specPartsAr.join('، ')} — جاهز للعرض 2D و3D والتجوّل والمحاكاة!${clampedLineAr}`
+      : `Built multi-department factory master plan (${hallL}m × ${hallW}m): ${specPartsEn.join(', ')} — ready for 2D/3D walkthrough and simulation!${clampedLineEn}`,
+    parameterAudit,
+    suppressAuditPassedBadge,
     actions: [
       {
         type: 'build_master_plan',
@@ -1835,12 +1964,33 @@ export function tryParseLargeMultiDeptPromptOffline(
         description: userMessage.trim().slice(0, 320),
         workerCount: requestedWorkers,
         shiftCount: requestedShifts,
-        targetUnitsPerShift: requestedTargetUnits,
+        targetUnitsPerShift: targetPerShiftForAction,
         items,
       },
       { type: 'run_simulation' },
     ],
   };
+}
+
+/**
+ * Item 16: Detects vague/underspecified factory creation prompts (e.g. "عايز مصنع", "build a factory")
+ * that carry no buildable numbers or equipment specs, so the assistant asks for missing parameters
+ * instead of dumping the open project's report!
+ */
+export function isAmbiguousFactoryBuildRequest(prompt: string): boolean {
+  const norm = normalizePromptText(prompt).trim();
+  if (!norm) return true;
+  const hasWantFactory =
+    /(?:عايز|عاوز|أريد|اريد|محتاج|ابني|ابنِ|اعمل|صمم|انشئ|أنشئ|ممكن\s*تعمل|build|create|design|make|want|need|new)\s*(?:لي|لى|a|an|me\s+a)?\s*(?:مصنع|خط\s*(?:إنتاج|انتاج|تجميع)?|factory|plant|production\s*line|assembly\s*line)(?=$|[\s.,!؟?؛:()\-])/i.test(
+      norm
+    );
+  if (!hasWantFactory) return false;
+  const hasAnyNumber = /\d/.test(norm);
+  const hasSpecificEquipOrProduct =
+    /(?:لحام|مكبس|مكابس|تناي|حقن|بلاستيك|ايبوكسي|دهان|ميكروويف|مبرد|مبردات|غسال|ثلاج|تكييف|cnc|مخرط|فريز|ليزر|سير|welder|press|injection|epoxy|microwave|cooler|cnc|lathe|conveyor|belt)/i.test(
+      norm
+    );
+  return !hasAnyNumber && !hasSpecificEquipOrProduct;
 }
 
 function buildOfflineConsultantReply(
@@ -1849,6 +1999,16 @@ function buildOfflineConsultantReply(
   validationIssues: ValidationIssue[],
   isAr: boolean
 ): ConsultantTurnOutcome {
+  // 0. Item 16: Ambiguous build request with no parameters -> ask for missing specs instead of printing another project's report!
+  if (isAmbiguousFactoryBuildRequest(userMessage)) {
+    return {
+      replyText: isAr
+        ? `أكيد! عشان أصمملك مصنع أو خط إنتاج دقيق فعلاً بدون افتراضات عشوائية، قولّي المواصفات دي:\n• **أبعاد الصالة** (الطول × العرض بالمتر، مثلاً 120×60م)\n• **عدد الخطوط وعدد المراحل في كل خط** (مثلاً 2 خط × 15 مرحلة)\n• **عدد العمال** و **عدد الورديات** (مثلاً 40 عامل، ورديتين)\n• **المستهدف الإنتاجي وفترته** (مثلاً 1,000 وحدة/وردية) ونوع المنتج أو الماكينات.`
+        : `I can build that for you — please share the missing parameters so I do not invent numbers or report on the currently open project:\n• **Hall dimensions** (L × W in meters, e.g. 120m × 60m)\n• **Number of lines & stages per line** (e.g. 2 lines × 15 stages)\n• **Workers & shifts** (e.g. 40 workers, 2 shifts)\n• **Target output & period** (e.g. 1,000 units/shift) and main equipment/product type.`,
+      engineUsed: 'offline_smart',
+    };
+  }
+
   // 1. Check live agentic app-control commands first (Monte Carlo, TOC, apply fix, SMED, shift, nav)
   const agentic = detectOfflineAgenticCommands(userMessage, project, isAr);
   if (agentic) {
@@ -1866,21 +2026,73 @@ function buildOfflineConsultantReply(
       replyText: megaPlan.replyText,
       engineUsed: 'offline_smart',
       actions: megaPlan.actions,
+      parameterAudit: megaPlan.parameterAudit,
+      suppressAuditPassedBadge: megaPlan.suppressAuditPassedBadge,
     };
   }
 
   // 2b. If user is describing / requesting a brand-new single production line build -> emit build_factory + run_simulation!
   if (looksLikeBuildRequest(userMessage)) {
+    const normPrompt = normalizePromptText(userMessage);
     const bp = parsePromptOfflineToBlueprint(userMessage);
     const compiled = compileBlueprintToProject(bp);
     const hl = summarizeHighlights(bp, compiled);
+
+    // Item 6: Audit requested vs built parameters on single-line builds too (e.g. "100 stages" clamped to 40)
+    const parameterAudit: ParameterReconciliationEntry[] = [];
+    const reqStageMatch = normPrompt.match(
+      /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i
+    );
+    if (reqStageMatch) {
+      const reqSt = Number(reqStageMatch[1]);
+      const builtSt = compiled.stages.length;
+      const clamped = reqSt !== builtSt && reqSt > 40;
+      parameterAudit.push({
+        param: isAr ? 'المراحل' : 'Stages',
+        requested: `${reqSt}`,
+        applied: `${builtSt}`,
+        status: clamped ? 'clamped' : 'honoured',
+        ...(clamped
+          ? {
+              reason: isAr
+                ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${builtSt} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
+                : `Single-line builder max is 40 stages — clamped to ${builtSt} stages`,
+            }
+          : {}),
+      });
+    }
+    const reqTargetMatch = normPrompt
+      .replace(/(\d),(\d{3})/g, '$1$2')
+      .match(/(?:target(?:ing)?|output|هدف|المستهدف)\s*(?::|=|of)?\s*(\d{2,6})/i);
+    if (reqTargetMatch) {
+      const reqT = Number(reqTargetMatch[1]);
+      parameterAudit.push({
+        param: isAr ? 'المستهدف' : 'Target',
+        requested: `${reqT.toLocaleString()}`,
+        applied: `${bp.targetDailyUnits.toLocaleString()}`,
+        status: reqT === bp.targetDailyUnits ? 'honoured' : 'clamped',
+      });
+    }
+    const suppressAuditPassedBadge = parameterAudit.some((p) => p.status !== 'honoured');
+    const clampedEntries = parameterAudit.filter((p) => p.status !== 'honoured');
+    const clampNoticeAr =
+      clampedEntries.length > 0
+        ? `\n⚠️ ملاحظة تعديل المدخلات: ${clampedEntries.map((c) => `${c.param}: المطلوب ${c.requested} ← المطبّق ${c.applied}${c.reason ? ` (${c.reason})` : ''}`).join(' | ')}`
+        : '';
+    const clampNoticeEn =
+      clampedEntries.length > 0
+        ? `\n⚠️ Parameter adjustment notice: ${clampedEntries.map((c) => `${c.param}: requested ${c.requested} -> applied ${c.applied}${c.reason ? ` (${c.reason})` : ''}`).join(' | ')}`
+        : '';
+
     const replyText = isAr
-      ? `تم تصميم وبناء "${compiled.name}" بالكامل (${compiled.stages.length} مرحلة، ${compiled.workers.length} عامل، 0 أخطاء هندسية) وتشغيل المحاكاة تلقائياً! تقدر دلوقتي تطلب مني أشغّلك Monte Carlo أو أطبّقلك تحسينات مباشرة.`
-      : `Built "${compiled.name}" (${compiled.stages.length} stages, ${compiled.workers.length} workers, 0 layout errors) and triggered a live simulation! Ask me to run Monte Carlo, TOC Optimizer, or apply improvements live anytime.`;
+      ? `تم تصميم وبناء "${compiled.name}" (${compiled.stages.length} مرحلة، ${compiled.workers.length} عامل) وتشغيل المحاكاة تلقائياً!${clampNoticeAr}`
+      : `Built "${compiled.name}" (${compiled.stages.length} stages, ${compiled.workers.length} workers) and triggered a live simulation!${clampNoticeEn}`;
     return {
       replyText,
       engineUsed: 'offline_smart',
       actions: [{ type: 'build_factory', blueprint: bp }, { type: 'run_simulation' }],
+      parameterAudit,
+      suppressAuditPassedBadge,
       generated: {
         blueprint: bp,
         project: compiled,

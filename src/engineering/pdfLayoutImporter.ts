@@ -131,6 +131,71 @@ export function estimateMetersPerPointFromDimensionTexts(
   return estimates[0];
 }
 
+export interface PdfScaleResolution {
+  scale: number;
+  source: 'override' | 'scale_note' | 'dimension_text' | 'assumed_fallback';
+  scaleDenominator?: number;
+  unscaledLayout: boolean;
+  assumedDescEn?: string;
+  assumedDescAr?: string;
+}
+
+/**
+ * Resolves PDF points-to-meters scale with explicit provenance so drawings lacking
+ * both a SCALE 1:N note and dimension labels are clearly marked UNSCALED with the
+ * named fallback assumption instead of silently pretending to be scaled.
+ */
+export function computePdfScaleWithSource(
+  pageWidthPt: number,
+  pageHeightPt: number,
+  extractedTexts: string[],
+  rawTextsWithCoords?: RawCadText[],
+  scaleDenominatorOverride?: number
+): PdfScaleResolution {
+  if (
+    typeof scaleDenominatorOverride === 'number' &&
+    Number.isFinite(scaleDenominatorOverride) &&
+    scaleDenominatorOverride > 0
+  ) {
+    return {
+      scale: 0.000352778 * scaleDenominatorOverride,
+      source: 'override',
+      scaleDenominator: scaleDenominatorOverride,
+      unscaledLayout: false,
+    };
+  }
+  const denom = detectScaleDenominatorFromTexts(extractedTexts);
+  if (denom) {
+    return {
+      scale: 0.000352778 * denom,
+      source: 'scale_note',
+      scaleDenominator: denom,
+      unscaledLayout: false,
+    };
+  }
+  if (rawTextsWithCoords && rawTextsWithCoords.length > 0) {
+    const dimScale = estimateMetersPerPointFromDimensionTexts(pageWidthPt, pageHeightPt, rawTextsWithCoords);
+    if (dimScale) {
+      return {
+        scale: dimScale,
+        source: 'dimension_text',
+        unscaledLayout: false,
+      };
+    }
+  }
+  const maxDimPt = Math.max(pageWidthPt, pageHeightPt, 100);
+  const assumedScale = 36 / maxDimPt;
+  const approxDenom = Math.round(assumedScale / 0.000352778);
+  return {
+    scale: assumedScale,
+    source: 'assumed_fallback',
+    scaleDenominator: approxDenom,
+    unscaledLayout: true,
+    assumedDescEn: `Assumed sheet scale ~1:${approxDenom} (36m / ${Math.round(maxDimPt)}pt = ${assumedScale.toFixed(4)} m/pt) — no SCALE note or dimension text found; layout marked UNSCALED until confirmed.`,
+    assumedDescAr: `مقياس افتراضي ~1:${approxDenom} (36م ÷ ${Math.round(maxDimPt)} نقطة = ${assumedScale.toFixed(4)} م/نقطة) — لم يُعثر على مقياس رسم أو أبعاد مكتوبة؛ المخطط غير مؤكد المقياس (UNSCALED) حتى التأكيد.`,
+  };
+}
+
 /**
  * Converts extracted PDF vector boxes & text labels (in PDF points, top-down) into realistic meters.
  */
@@ -138,20 +203,16 @@ export function computePdfPointsToMetersScale(
   pageWidthPt: number,
   pageHeightPt: number,
   extractedTexts: string[],
-  rawTextsWithCoords?: RawCadText[]
+  rawTextsWithCoords?: RawCadText[],
+  scaleDenominatorOverride?: number
 ): number {
-  const denom = detectScaleDenominatorFromTexts(extractedTexts);
-  if (denom) {
-    // 1 PDF point = 1/72 inch = 0.000352778 meters on paper
-    return 0.000352778 * denom;
-  }
-  if (rawTextsWithCoords && rawTextsWithCoords.length > 0) {
-    const dimScale = estimateMetersPerPointFromDimensionTexts(pageWidthPt, pageHeightPt, rawTextsWithCoords);
-    if (dimScale) return dimScale;
-  }
-  // Default heuristic: map the long side of a standard architectural sheet (~842pt A3/A4) to ~36m
-  const maxDimPt = Math.max(pageWidthPt, pageHeightPt, 100);
-  return 36 / maxDimPt;
+  return computePdfScaleWithSource(
+    pageWidthPt,
+    pageHeightPt,
+    extractedTexts,
+    rawTextsWithCoords,
+    scaleDenominatorOverride
+  ).scale;
 }
 
 export interface PdfPageExtractedData {
@@ -532,6 +593,7 @@ export async function parsePdfLayoutToProject(params: {
   model?: string;
   fallbackModels?: string[];
   language?: 'en' | 'ar';
+  scaleDenominator?: number;
 }): Promise<CadImportSummary> {
   const lang = params.language ?? 'en';
   const bytes = new Uint8Array(params.arrayBuffer);
@@ -554,16 +616,25 @@ export async function parsePdfLayoutToProject(params: {
     pdfJsError = err instanceof Error ? err.message : 'PDF decode error';
   }
 
-  // Pre-compute scale, merged semantic labels, and dense AutoCAD master-plan geometry if PDF.js succeeded
-  const ptToM = extracted
-    ? computePdfPointsToMetersScale(
+  // Pre-compute scale with explicit provenance so missing SCALE notes are flagged UNSCALED
+  const scaleRes = extracted
+    ? computePdfScaleWithSource(
         extracted.pageWidthPt,
         extracted.pageHeightPt,
         extracted.rawTexts.map((t) => t.text),
-        extracted.rawTexts
+        extracted.rawTexts,
+        params.scaleDenominator
       )
-    : 0.05;
-  const detectedScaleDenom = extracted ? detectScaleDenominatorFromTexts(extracted.rawTexts.map((t) => t.text)) : null;
+    : {
+        scale: 0.05,
+        source: 'assumed_fallback' as const,
+        scaleDenominator: undefined,
+        unscaledLayout: true,
+        assumedDescEn: 'Assumed PDF fallback scale (0.05 m/pt) — layout marked UNSCALED until confirmed.',
+        assumedDescAr: 'مقياس PDF افتراضي (0.05 م/نقطة) — المخطط غير مؤكد المقياس حتى التأكيد.',
+      };
+  const ptToM = scaleRes.scale;
+  const detectedScaleDenom = scaleRes.scaleDenominator ?? null;
 
   // Merge multi-line CAD text fragments and fix legacy SHX Arabic labels
   const mergedTexts = extracted
@@ -718,6 +789,7 @@ export async function parsePdfLayoutToProject(params: {
         if (vBoxes.length > 0 && !visionIsTooSparse) {
           return buildProjectFromCadGeometry({
             name: (vision.data.factoryName || cleanName).trim(),
+            sourceFileName: params.fileName,
             rawBoxes: vBoxes,
             rawTexts: [],
             unitScaleToMeters: 1,
@@ -729,6 +801,9 @@ export async function parsePdfLayoutToProject(params: {
                 ? { lengthM: Number(vision.data.lengthM), widthM: Number(vision.data.widthM) }
                 : { lengthM: estLengthM, widthM: estWidthM },
             blueprintUnderlay,
+            unscaledLayout: scaleRes.unscaledLayout,
+            assumedScaleDescEn: scaleRes.assumedDescEn,
+            assumedScaleDescAr: scaleRes.assumedDescAr,
             engineLabel: `PDF + ${vision.modelUsed}`,
             extraNotesAr: [
               `تمت قراءة مخطط المصنع من ملف PDF (${extracted ? `${extracted.pageCount} صفحة` : 'PDF'}) وتحليله بصرياً بدقة عالية عبر ${vision.modelUsed} واستخراج ${vBoxes.length} عنصر فعلي في 2D و 3D مع إظهار خلفية المخطط الأصلي.`,
@@ -768,19 +843,12 @@ export async function parsePdfLayoutToProject(params: {
     );
   }
 
-  const hasExplicitPdfScale = Boolean(
-    detectedScaleDenom ||
-      (extracted &&
-        estimateMetersPerPointFromDimensionTexts(
-          extracted.pageWidthPt,
-          extracted.pageHeightPt,
-          extracted.rawTexts
-        ))
-  );
+  const hasExplicitPdfScale = !scaleRes.unscaledLayout;
 
   if (isDenseAutoCadPdf && semanticBoxes.length >= 4) {
     return buildProjectFromCadGeometry({
       name: cleanName,
+      sourceFileName: params.fileName,
       rawBoxes: semanticBoxes,
       rawTexts: [],
       unitScaleToMeters: ptToM,
@@ -791,6 +859,9 @@ export async function parsePdfLayoutToProject(params: {
       format: 'pdf',
       invertY: false,
       blueprintUnderlay,
+      unscaledLayout: scaleRes.unscaledLayout,
+      assumedScaleDescEn: scaleRes.assumedDescEn,
+      assumedScaleDescAr: scaleRes.assumedDescAr,
       engineLabel: 'AutoCAD PDF Semantic Extractor',
       extraNotesAr: [
         `تمت قراءة مخطط المصنع الكامل من AutoCAD PDF بدقة هندسية (استخراج ${semanticBoxes.length} ماكينة وخط إنتاج ومخزن من ${extracted.rawTexts.length} تسمية حقيقية و${extracted.totalRawSegments.toLocaleString()} خط Vector في مواقعها الأصلية تماماً).`,
@@ -803,6 +874,7 @@ export async function parsePdfLayoutToProject(params: {
 
   return buildProjectFromCadGeometry({
     name: cleanName,
+    sourceFileName: params.fileName,
     rawBoxes: extracted.rawBoxes,
     rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: ptToM,
@@ -813,15 +885,18 @@ export async function parsePdfLayoutToProject(params: {
     format: 'pdf',
     invertY: false,
     blueprintUnderlay,
+    unscaledLayout: scaleRes.unscaledLayout,
+    assumedScaleDescEn: scaleRes.assumedDescEn,
+    assumedScaleDescAr: scaleRes.assumedDescAr,
     engineLabel: 'PDF Vector CAD Extractor',
     extraNotesAr: [
-      `تمت قراءة ملف الـ PDF هندسياً أوفلاين (استخراج ${extracted.rawBoxes.length} شكل Vector و${extracted.rawTexts.length} نص${detectedScaleDenom ? ` بمقياس 1:${detectedScaleDenom}` : ''}).`,
+      `تمت قراءة ملف الـ PDF هندسياً أوفلاين (استخراج ${extracted.rawBoxes.length} شكل Vector و${extracted.rawTexts.length} نص${detectedScaleDenom && !scaleRes.unscaledLayout ? ` بمقياس 1:${detectedScaleDenom}` : ' — بدون مقياس مؤكد'}).`,
       ...(params.apiKey?.trim()
         ? []
         : ['نصيحة: لتصنيف وتسمية أدق لمخططات الـ PDF المعقدة، يمكنك تفعيل مفتاح Gemini API من الإعدادات لقراءة المخطط بصرياً أيضاً.']),
     ],
     extraNotesEn: [
-      `Parsed vector PDF layout offline (${extracted.rawBoxes.length} vector shapes, ${extracted.rawTexts.length} text labels${detectedScaleDenom ? `, scale 1:${detectedScaleDenom}` : ''}).`,
+      `Parsed vector PDF layout offline (${extracted.rawBoxes.length} vector shapes, ${extracted.rawTexts.length} text labels${detectedScaleDenom && !scaleRes.unscaledLayout ? `, scale 1:${detectedScaleDenom}` : ', UNSCALED'}).`,
     ],
   });
 }
