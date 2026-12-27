@@ -39,6 +39,7 @@ import { FactoryAudioEngine } from '../../three/factoryAudioEngine';
 import {
   HUMAN_SPRINT_SPEED_MPS,
   HUMAN_WALK_SPEED_MPS,
+  findSafeWalkSpawn,
   resolveWalkCollision,
 } from '../../three/walkCollision';
 import {
@@ -805,6 +806,7 @@ export const Workspace3D: React.FC = () => {
             factory: st.project.factory,
             layoutObjects: st.project.layoutObjects,
             activeAdmin: activeAdminBefore ?? null,
+            hasWalls: st.factoryEnvironment !== 'open_daylight',
           });
           movedDist = Math.hypot(resolved.x - w.x, resolved.z - w.z);
           w.x = resolved.x;
@@ -1422,6 +1424,7 @@ export const Workspace3D: React.FC = () => {
         factory: project.factory,
         layoutObjects: project.layoutObjects,
         activeAdmin: activeAdm ?? null,
+        hasWalls: factoryEnvironment !== 'open_daylight',
       });
       w.distanceM += Math.hypot(resolved.x - w.x, resolved.z - w.z);
       w.x = resolved.x;
@@ -1456,9 +1459,10 @@ export const Workspace3D: React.FC = () => {
         project.layoutObjects[0];
       const fL = project.factory.lengthM;
       const fW = project.factory.widthM;
-      const spawnX = firstMachine ? Math.max(1.2, firstMachine.geometry.position.x - 2.6) : 2.0;
-      const spawnZ = firstMachine ? Math.min(fW - 1.2, firstMachine.geometry.position.z + 2.8) : fW - 2.0;
-      placeEngineerAt(spawnX, spawnZ, fL * 0.5, fW * 0.5, true);
+      const desiredX = firstMachine ? Math.max(1.5, firstMachine.geometry.position.x - 2.6) : 2.0;
+      const desiredZ = firstMachine ? Math.min(fW - 2.0, firstMachine.geometry.position.z + 4.4) : fW - 2.0;
+      const safeSpawn = findSafeWalkSpawn(desiredX, desiredZ, project.factory, project.layoutObjects);
+      placeEngineerAt(safeSpawn.x, safeSpawn.z, fL * 0.5, fW * 0.5, true);
     } else {
       clearGrabbedItem(false);
       handleClearLaser();
@@ -1555,24 +1559,62 @@ export const Workspace3D: React.FC = () => {
       fg.add(gridHelper);
     }
 
-    // Full Factory Building Shell (Industrial Hangar with Steel Trusses, Open Gates, Sun, Outdoor Yard & Multi-Story Admin Buildings)
+    // Full Factory Building Shell (Industrial Hangar with Steel Trusses, Open Gates aligned 1:1 with openings, Sun, Outdoor Yard & Admin Buildings)
     adminSpecsRef.current = getAdminBuildingsForFactory(L, W, H, zones);
-    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D, zones));
+    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D, zones, openings));
 
-    // Openings markers (doors / loading bays)
-    const bayMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.3 });
+    // Windows (translucent panes) & open-daylight doorway frames (never block walkable doors with a solid slab!)
+    const windowMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.2,
+      transparent: true,
+      opacity: 0.45,
+      roughness: 0.15,
+    });
+    const openFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.25 });
     for (const op of openings) {
-      let ox = L / 2;
-      let oz = 0;
-      let bw = op.widthM;
-      let bd = 0.24;
-      if (op.wall === 'north') { ox = op.offsetM + op.widthM / 2; oz = -0.08; }
-      else if (op.wall === 'south') { ox = op.offsetM + op.widthM / 2; oz = W + 0.08; }
-      else if (op.wall === 'west') { ox = -0.08; oz = op.offsetM + op.widthM / 2; bw = 0.24; bd = op.widthM; }
-      else if (op.wall === 'east') { ox = L + 0.08; oz = op.offsetM + op.widthM / 2; bw = 0.24; bd = op.widthM; }
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(bw, Math.min(H, op.heightM), bd), bayMat);
-      frame.position.set(ox, op.sillHeightM + Math.min(H, op.heightM) / 2, oz);
-      fg.add(frame);
+      const opH = Math.min(H, Math.max(0.4, op.heightM || 3.0));
+      const sill = Math.max(0, op.sillHeightM || 0);
+      if (op.type === 'window') {
+        let ox = L / 2;
+        let oz = 0;
+        let bw = op.widthM;
+        let bd = 0.16;
+        if (op.wall === 'north') { ox = op.offsetM + op.widthM / 2; oz = -0.06; }
+        else if (op.wall === 'south') { ox = op.offsetM + op.widthM / 2; oz = W + 0.06; }
+        else if (op.wall === 'west') { ox = -0.06; oz = op.offsetM + op.widthM / 2; bw = 0.16; bd = op.widthM; }
+        else if (op.wall === 'east') { ox = L + 0.06; oz = op.offsetM + op.widthM / 2; bw = 0.16; bd = op.widthM; }
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(bw, opH, bd), windowMat);
+        pane.position.set(ox, sill + opH / 2, oz);
+        fg.add(pane);
+      } else if (factoryEnvironment === 'open_daylight') {
+        // Draw an open walk-through portal frame (two side posts + top header, completely open in the middle)
+        const postT = 0.16;
+        if (op.wall === 'north' || op.wall === 'south') {
+          const oz = op.wall === 'north' ? -0.08 : W + 0.08;
+          const x0 = op.offsetM;
+          const x1 = op.offsetM + op.widthM;
+          const pLeft = new THREE.Mesh(new THREE.BoxGeometry(postT, opH, postT), openFrameMat);
+          pLeft.position.set(x0, opH / 2, oz);
+          const pRight = new THREE.Mesh(new THREE.BoxGeometry(postT, opH, postT), openFrameMat);
+          pRight.position.set(x1, opH / 2, oz);
+          const lintel = new THREE.Mesh(new THREE.BoxGeometry(op.widthM + postT, postT, postT), openFrameMat);
+          lintel.position.set((x0 + x1) / 2, opH + postT / 2, oz);
+          fg.add(pLeft, pRight, lintel);
+        } else {
+          const ox = op.wall === 'west' ? -0.08 : L + 0.08;
+          const z0 = op.offsetM;
+          const z1 = op.offsetM + op.widthM;
+          const pLeft = new THREE.Mesh(new THREE.BoxGeometry(postT, opH, postT), openFrameMat);
+          pLeft.position.set(ox, opH / 2, z0);
+          const pRight = new THREE.Mesh(new THREE.BoxGeometry(postT, opH, postT), openFrameMat);
+          pRight.position.set(ox, opH / 2, z1);
+          const lintel = new THREE.Mesh(new THREE.BoxGeometry(postT, postT, op.widthM + postT), openFrameMat);
+          lintel.position.set(ox, opH + postT / 2, (z0 + z1) / 2);
+          fg.add(pLeft, pRight, lintel);
+        }
+      }
     }
 
     // Structural Columns

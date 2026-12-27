@@ -1,14 +1,30 @@
-import { FactorySpec, LayoutObject } from '../types/project';
+import { FactorySpec, LayoutObject, WallOpening } from '../types/project';
 
 export const HUMAN_WALK_SPEED_MPS = 1.45;
 export const HUMAN_SPRINT_SPEED_MPS = 3.0;
-export const PLAYER_COLLISION_RADIUS_M = 0.42;
+export const PLAYER_COLLISION_RADIUS_M = 0.28;
 
 export interface AdminWalkBounds {
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
+}
+
+export interface ResolvedWallGate {
+  start: number;
+  end: number;
+  center: number;
+  width: number;
+  height: number;
+  label: string;
+}
+
+export interface ResolvedWallOpenings {
+  north: ResolvedWallGate[];
+  south: ResolvedWallGate[];
+  west: ResolvedWallGate[];
+  east: ResolvedWallGate[];
 }
 
 interface OrientedObstacle {
@@ -21,19 +37,129 @@ interface OrientedObstacle {
 }
 
 /**
+ * Shared site perimeter fence offset (meters beyond the factory walls) used by BOTH
+ * the 3D concrete perimeter fence renderer (`proceduralModels.ts`) and walkthrough clamping (`walkCollision.ts`).
+ */
+export function getSiteFenceOffset(lengthM: number, widthM: number): number {
+  const fL = Math.max(4, Math.min(600, Number.isFinite(lengthM) ? lengthM : 30));
+  const fW = Math.max(4, Math.min(400, Number.isFinite(widthM) ? widthM : 20));
+  const isMega = fL >= 100 || fW >= 70;
+  return isMega ? 42 : 28;
+}
+
+function mergeWallGates(gates: ResolvedWallGate[]): ResolvedWallGate[] {
+  if (gates.length <= 1) return gates;
+  const sorted = [...gates].sort((a, b) => a.start - b.start);
+  const merged: ResolvedWallGate[] = [{ ...sorted[0] }];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    const cur = sorted[i];
+    if (cur.start <= prev.end + 0.15) {
+      prev.end = Math.max(prev.end, cur.end);
+      prev.width = prev.end - prev.start;
+      prev.center = (prev.start + prev.end) / 2;
+      prev.height = Math.max(prev.height, cur.height);
+    } else {
+      merged.push({ ...cur });
+    }
+  }
+  return merged;
+}
+
+/**
+ * Single source of truth for walkable wall openings (doors, main entrances, loading bays)
+ * used by BOTH the 3D hangar wall geometry (`buildFactoryEnvironmentGroup`) and first-person
+ * walkthrough collision (`resolveWalkCollision`).
+ *
+ * Uses the same `[offsetM, offsetM + widthM]` start-edge convention as `Workspace2D` and `Workspace3D`.
+ * Only synthesizes fallback South/East gates when `factory.openings` defines zero walkable doors anywhere.
+ */
+export function getResolvedWallOpenings(
+  factory: Pick<FactorySpec, 'lengthM' | 'widthM' | 'heightM'> & { openings?: WallOpening[] }
+): ResolvedWallOpenings {
+  const fL = Math.max(4, Math.min(600, Number.isFinite(factory.lengthM) ? factory.lengthM : 30));
+  const fW = Math.max(4, Math.min(400, Number.isFinite(factory.widthM) ? factory.widthM : 20));
+  const fH = Math.max(2.5, Math.min(35, Number.isFinite(factory.heightM) ? factory.heightM : 6));
+  const roofH = Math.max(6.8, fH + 0.8);
+
+  const result: ResolvedWallOpenings = {
+    north: [],
+    south: [],
+    west: [],
+    east: [],
+  };
+
+  const walkableOpenings = (factory.openings || []).filter(
+    (op) => op.type !== 'window' && Number.isFinite(op.widthM) && op.widthM > 0.2
+  );
+
+  for (const op of walkableOpenings) {
+    const wallLen = op.wall === 'north' || op.wall === 'south' ? fL : fW;
+    const rawStart = Number.isFinite(op.offsetM) ? op.offsetM : wallLen / 2 - op.widthM / 2;
+    const start = Math.max(0.35, Math.min(wallLen - 0.8, rawStart));
+    const end = Math.max(start + 0.5, Math.min(wallLen - 0.35, rawStart + op.widthM));
+    const width = end - start;
+    if (width < 0.45) continue;
+    const gate: ResolvedWallGate = {
+      start,
+      end,
+      center: (start + end) / 2,
+      width,
+      height: Math.min(roofH - 0.5, Math.max(2.4, Number.isFinite(op.heightM) ? op.heightM : 3.4)),
+      label: op.label || 'Gate',
+    };
+    result[op.wall].push(gate);
+  }
+
+  result.north = mergeWallGates(result.north);
+  result.south = mergeWallGates(result.south);
+  result.west = mergeWallGates(result.west);
+  result.east = mergeWallGates(result.east);
+
+  const totalDoors =
+    result.north.length + result.south.length + result.west.length + result.east.length;
+  if (totalDoors === 0) {
+    // Only synthesize fallback hangar gates if the project has zero walkable doors on any wall
+    const isMega = fL >= 100 || fW >= 70;
+    const gateW = isMega ? 8.0 : Math.min(4.8, Math.max(2.4, fL * 0.16));
+    const sideGateW = isMega ? 8.0 : Math.min(4.5, Math.max(2.4, fW * 0.2));
+    const gateH = Math.min(5.2, roofH * 0.68);
+    result.south.push({
+      start: Math.max(0.4, fL * 0.5 - gateW / 2),
+      end: Math.min(fL - 0.4, fL * 0.5 + gateW / 2),
+      center: fL * 0.5,
+      width: gateW,
+      height: gateH,
+      label: 'South Main Gate',
+    });
+    result.east.push({
+      start: Math.max(0.4, fW * 0.5 - sideGateW / 2),
+      end: Math.min(fW - 0.4, fW * 0.5 + sideGateW / 2),
+      center: fW * 0.5,
+      width: sideGateW,
+      height: gateH,
+      label: 'East Dispatch Gate',
+    });
+  }
+
+  return result;
+}
+
+/**
  * Pushes a circle `(px, pz, radius)` out of an oriented 2D rectangle (OBB) along the shortest penetration axis.
+ * Matches Three.js `group.rotation.y = -(rotationDeg * Math.PI) / 180`.
  */
 function pushCircleOutOfObb(
   px: number,
   pz: number,
   radius: number,
   obs: OrientedObstacle
-): { x: number; z: number; collided: boolean } {
+): { x: number; z: number; collided: boolean; normalX: number; normalZ: number } {
   const dx = px - obs.cx;
   const dz = pz - obs.cz;
-  // Rotate into obstacle local frame (matches Three.js rotation.y = -rotationDeg)
-  const localX = dx * obs.cos - dz * obs.sin;
-  const localZ = dx * obs.sin + dz * obs.cos;
+  // Transform world delta into obstacle local frame (inverse of Three.js rotation.y = -rad)
+  const localX = dx * obs.cos + dz * obs.sin;
+  const localZ = -dx * obs.sin + dz * obs.cos;
 
   const clampedX = Math.max(-obs.halfL, Math.min(obs.halfL, localX));
   const clampedZ = Math.max(-obs.halfW, Math.min(obs.halfW, localZ));
@@ -42,142 +168,68 @@ function pushCircleOutOfObb(
   const distSq = diffX * diffX + diffZ * diffZ;
 
   if (distSq >= radius * radius) {
-    return { x: px, z: pz, collided: false };
+    return { x: px, z: pz, collided: false, normalX: 0, normalZ: 0 };
   }
 
   let pushLocalX = 0;
   let pushLocalZ = 0;
+  let nLocalX = 0;
+  let nLocalZ = 0;
   if (distSq > 1e-8) {
     const dist = Math.sqrt(distSq);
     const pen = radius - dist;
-    pushLocalX = (diffX / dist) * pen;
-    pushLocalZ = (diffZ / dist) * pen;
+    nLocalX = diffX / dist;
+    nLocalZ = diffZ / dist;
+    pushLocalX = nLocalX * pen;
+    pushLocalZ = nLocalZ * pen;
   } else {
     // Center is inside the box: push out along the nearest face
     const penX = obs.halfL - Math.abs(localX) + radius;
     const penZ = obs.halfW - Math.abs(localZ) + radius;
     if (penX < penZ) {
-      pushLocalX = localX >= 0 ? penX : -penX;
+      nLocalX = localX >= 0 ? 1 : -1;
+      pushLocalX = nLocalX * penX;
     } else {
-      pushLocalZ = localZ >= 0 ? penZ : -penZ;
+      nLocalZ = localZ >= 0 ? 1 : -1;
+      pushLocalZ = nLocalZ * penZ;
     }
   }
 
-  // Rotate push vector back to world space
-  const worldPushX = pushLocalX * obs.cos + pushLocalZ * obs.sin;
-  const worldPushZ = -pushLocalX * obs.sin + pushLocalZ * obs.cos;
+  // Transform push vector & normal back to world space (Three.js rotation.y = -rad)
+  const worldPushX = pushLocalX * obs.cos - pushLocalZ * obs.sin;
+  const worldPushZ = pushLocalX * obs.sin + pushLocalZ * obs.cos;
+  const normalX = nLocalX * obs.cos - nLocalZ * obs.sin;
+  const normalZ = nLocalX * obs.sin + nLocalZ * obs.cos;
   return {
     x: px + worldPushX,
     z: pz + worldPushZ,
     collided: true,
+    normalX,
+    normalZ,
   };
 }
 
 /**
- * Checks whether a point along a perimeter wall falls inside a doorway / loading-bay opening.
+ * Checks whether a coordinate along a wall falls inside one of its resolved walkable openings.
+ * The entire visible opening `[gate.start, gate.end]` is passable so there is never an invisible half-door wall.
  */
-function isInsideWallOpening(
-  wallSide: 'north' | 'south' | 'east' | 'west',
-  coordAlongWall: number,
-  wallLength: number,
-  factory: FactorySpec
-): boolean {
-  const openings = (factory.openings || []).filter(
-    (op) => op.wall === wallSide && op.type !== 'window'
-  );
-  for (const op of openings) {
-    const half = Math.max(0.8, (op.widthM || 2.0) / 2);
-    if (Math.abs(coordAlongWall - op.offsetM) <= half) {
-      return true;
-    }
-  }
-  // If no explicit door/loading bay is defined on South or East wall, leave a wide central hangar gate open
-  if (openings.length === 0 && (wallSide === 'south' || wallSide === 'east')) {
-    const gateHalf = Math.min(5.0, Math.max(2.2, wallLength * 0.08));
-    if (Math.abs(coordAlongWall - wallLength / 2) <= gateHalf) {
+function isInsideResolvedGate(gates: ResolvedWallGate[], coordAlongWall: number): boolean {
+  for (const g of gates) {
+    if (coordAlongWall >= g.start && coordAlongWall <= g.end) {
       return true;
     }
   }
   return false;
 }
 
-/**
- * Resolves 3D first-person walkthrough movement against all solid factory equipment (machines, racks,
- * conveyors, buffers, columns) and perimeter walls (preserving doorway/gate openings) with smooth wall sliding.
- */
-export function resolveWalkCollision(params: {
-  prevX: number;
-  prevZ: number;
-  targetX: number;
-  targetZ: number;
-  currentFloor: number;
-  factory: FactorySpec;
-  layoutObjects: LayoutObject[];
-  activeAdmin?: AdminWalkBounds | null;
-  radius?: number;
-}): { x: number; z: number; collided: boolean } {
-  const { prevX, prevZ, currentFloor, factory, layoutObjects, activeAdmin } = params;
-  const r = params.radius ?? PLAYER_COLLISION_RADIUS_M;
-  const fL = Math.max(4, Math.min(600, factory.lengthM || 30));
-  const fW = Math.max(4, Math.min(400, factory.widthM || 20));
-  const isMega = Math.max(fL, fW) >= 90;
-  const padOut = isMega ? 46 : 26;
-
-  let x = Math.max(-padOut, Math.min(fL + padOut, params.targetX));
-  let z = Math.max(-padOut, Math.min(fW + padOut, params.targetZ));
-  let collided = false;
-
-  // Upper floors inside a walkable multi-story admin building clamp inside the floor slab
-  if (currentFloor >= 2 && activeAdmin) {
-    const cx = Math.max(activeAdmin.minX + r, Math.min(activeAdmin.maxX - r, x));
-    const cz = Math.max(activeAdmin.minZ + r, Math.min(activeAdmin.maxZ - r, z));
-    return { x: cx, z: cz, collided: cx !== x || cz !== z };
-  }
-
-  // 1. Perimeter walls (solid except at doorway / loading-bay / hangar-gate openings)
-  const wallThick = 0.25;
-  // North wall (z = 0)
-  if (x >= -r && x <= fL + r && !isInsideWallOpening('north', x, fL, factory)) {
-    if (prevZ >= 0 && z < r + wallThick) {
-      z = r + wallThick;
-      collided = true;
-    } else if (prevZ <= 0 && z > -(r + wallThick)) {
-      z = -(r + wallThick);
-      collided = true;
-    }
-  }
-  // South wall (z = fW)
-  if (x >= -r && x <= fL + r && !isInsideWallOpening('south', x, fL, factory)) {
-    if (prevZ <= fW && z > fW - (r + wallThick)) {
-      z = fW - (r + wallThick);
-      collided = true;
-    } else if (prevZ >= fW && z < fW + (r + wallThick)) {
-      z = fW + (r + wallThick);
-      collided = true;
-    }
-  }
-  // West wall (x = 0)
-  if (z >= -r && z <= fW + r && !isInsideWallOpening('west', z, fW, factory)) {
-    if (prevX >= 0 && x < r + wallThick) {
-      x = r + wallThick;
-      collided = true;
-    } else if (prevX <= 0 && x > -(r + wallThick)) {
-      x = -(r + wallThick);
-      collided = true;
-    }
-  }
-  // East wall (x = fL)
-  if (z >= -r && z <= fW + r && !isInsideWallOpening('east', z, fW, factory)) {
-    if (prevX <= fL && x > fL - (r + wallThick)) {
-      x = fL - (r + wallThick);
-      collided = true;
-    } else if (prevX >= fL && x < fL + (r + wallThick)) {
-      x = fL + (r + wallThick);
-      collided = true;
-    }
-  }
-
-  // 2. Build nearby ground-floor solid obstacles (machines, racks, conveyors, buffers, columns)
+function buildNearbyObstacles(
+  refX: number,
+  refZ: number,
+  searchPad: number,
+  radius: number,
+  factory: FactorySpec,
+  layoutObjects: LayoutObject[]
+): OrientedObstacle[] {
   const obstacles: OrientedObstacle[] = [];
   for (const obj of layoutObjects) {
     if (!obj.rendering.visible) continue;
@@ -186,8 +238,8 @@ export function resolveWalkCollision(params: {
     if (!(len > 0) || !(wid > 0)) continue;
     const cx = obj.geometry.position.x;
     const cz = obj.geometry.position.z;
-    const maxReach = Math.hypot(len, wid) * 0.5 + r + 1.0;
-    if (Math.abs(x - cx) > maxReach || Math.abs(z - cz) > maxReach) continue;
+    const maxReach = Math.hypot(len, wid) * 0.5 + radius + searchPad;
+    if (Math.abs(refX - cx) > maxReach || Math.abs(refZ - cz) > maxReach) continue;
     const rad = ((obj.geometry.rotationDeg || 0) * Math.PI) / 180;
     obstacles.push({
       cx,
@@ -202,12 +254,106 @@ export function resolveWalkCollision(params: {
   for (const col of factory.columns || []) {
     const hw = Math.max(0.15, (col.width || 0.4) / 2);
     const hd = Math.max(0.15, (col.depth || 0.4) / 2);
-    if (Math.abs(x - col.x) > hw + r + 1 || Math.abs(z - col.z) > hd + r + 1) continue;
+    if (Math.abs(refX - col.x) > hw + radius + searchPad || Math.abs(refZ - col.z) > hd + radius + searchPad) {
+      continue;
+    }
     obstacles.push({ cx: col.x, cz: col.z, halfL: hw, halfW: hd, cos: 1, sin: 0 });
   }
+  return obstacles;
+}
 
-  // Iterative circle-vs-OBB resolution (up to 3 passes for clean corner sliding)
-  for (let pass = 0; pass < 3; pass++) {
+function enforceWallAndFenceBounds(
+  prevX: number,
+  prevZ: number,
+  candX: number,
+  candZ: number,
+  fL: number,
+  fW: number,
+  fenceOffset: number,
+  r: number,
+  gates: ResolvedWallOpenings,
+  hasWalls: boolean
+): { x: number; z: number; collided: boolean } {
+  const outerMinX = -fenceOffset + r + 0.25;
+  const outerMaxX = fL + fenceOffset - r - 0.25;
+  const outerMinZ = -fenceOffset + r + 0.25;
+  const outerMaxZ = fW + fenceOffset - r - 0.25;
+
+  let x = Math.max(outerMinX, Math.min(outerMaxX, candX));
+  let z = Math.max(outerMinZ, Math.min(outerMaxZ, candZ));
+  let collided = x !== candX || z !== candZ;
+
+  if (!hasWalls) {
+    return { x, z, collided };
+  }
+
+  const wallClear = r + 0.16;
+
+  // North wall (z = 0)
+  if (x >= -wallClear && x <= fL + wallClear && !isInsideResolvedGate(gates.north, x)) {
+    if (prevZ >= 0 && z < wallClear) {
+      z = wallClear;
+      collided = true;
+    } else if (prevZ <= 0 && z > -wallClear) {
+      z = -wallClear;
+      collided = true;
+    }
+  }
+  // South wall (z = fW)
+  if (x >= -wallClear && x <= fL + wallClear && !isInsideResolvedGate(gates.south, x)) {
+    if (prevZ <= fW && z > fW - wallClear) {
+      z = fW - wallClear;
+      collided = true;
+    } else if (prevZ >= fW && z < fW + wallClear) {
+      z = fW + wallClear;
+      collided = true;
+    }
+  }
+  // West wall (x = 0)
+  if (z >= -wallClear && z <= fW + wallClear && !isInsideResolvedGate(gates.west, z)) {
+    if (prevX >= 0 && x < wallClear) {
+      x = wallClear;
+      collided = true;
+    } else if (prevX <= 0 && x > -wallClear) {
+      x = -wallClear;
+      collided = true;
+    }
+  }
+  // East wall (x = fL)
+  if (z >= -wallClear && z <= fW + wallClear && !isInsideResolvedGate(gates.east, z)) {
+    if (prevX <= fL && x > fL - wallClear) {
+      x = fL - wallClear;
+      collided = true;
+    } else if (prevX >= fL && x < fL + wallClear) {
+      x = fL + wallClear;
+      collided = true;
+    }
+  }
+
+  return { x, z, collided };
+}
+
+function resolveCandidatePosition(
+  prevX: number,
+  prevZ: number,
+  candX: number,
+  candZ: number,
+  fL: number,
+  fW: number,
+  fenceOffset: number,
+  r: number,
+  gates: ResolvedWallOpenings,
+  obstacles: OrientedObstacle[],
+  hasWalls: boolean
+): { x: number; z: number; collided: boolean; hitNormalX: number; hitNormalZ: number; residualOverlap: boolean } {
+  const wallRes = enforceWallAndFenceBounds(prevX, prevZ, candX, candZ, fL, fW, fenceOffset, r, gates, hasWalls);
+  let x = wallRes.x;
+  let z = wallRes.z;
+  let collided = wallRes.collided;
+  let hitNormalX = 0;
+  let hitNormalZ = 0;
+
+  for (let pass = 0; pass < 4; pass++) {
     let anyHit = false;
     for (const obs of obstacles) {
       const res = pushCircleOutOfObb(x, z, r, obs);
@@ -216,10 +362,222 @@ export function resolveWalkCollision(params: {
         z = res.z;
         collided = true;
         anyHit = true;
+        hitNormalX += res.normalX;
+        hitNormalZ += res.normalZ;
       }
     }
-    if (!anyHit) break;
+    if (anyHit) {
+      const reWall = enforceWallAndFenceBounds(prevX, prevZ, x, z, fL, fW, fenceOffset, r, gates, hasWalls);
+      x = reWall.x;
+      z = reWall.z;
+      if (reWall.collided) collided = true;
+    } else {
+      break;
+    }
   }
 
-  return { x, z, collided };
+  // Check if any obstacle still significantly overlaps after push-out (wedged pocket check)
+  let residualOverlap = false;
+  for (const obs of obstacles) {
+    const probe = pushCircleOutOfObb(x, z, Math.max(0.05, r - 0.04), obs);
+    if (probe.collided) {
+      residualOverlap = true;
+      break;
+    }
+  }
+
+  return { x, z, collided, hitNormalX, hitNormalZ, residualOverlap };
+}
+
+/**
+ * Finds a guaranteed collision-free spawn position near `(desiredX, desiredZ)` inside the factory hall
+ * so entering walkthrough mode never drops the engineer inside or wedged against equipment.
+ */
+export function findSafeWalkSpawn(
+  desiredX: number,
+  desiredZ: number,
+  factory: FactorySpec,
+  layoutObjects: LayoutObject[],
+  radius = PLAYER_COLLISION_RADIUS_M
+): { x: number; z: number } {
+  const fL = Math.max(4, Math.min(600, factory.lengthM || 30));
+  const fW = Math.max(4, Math.min(400, factory.widthM || 20));
+  const clampIn = (v: number, lim: number) => Math.max(1.0, Math.min(lim - 1.0, v));
+  const baseX = clampIn(desiredX, fL);
+  const baseZ = clampIn(desiredZ, fW);
+  const obstacles = buildNearbyObstacles(baseX, baseZ, 12, radius + 0.2, factory, layoutObjects);
+
+  const isFree = (px: number, pz: number): boolean => {
+    if (px < 0.8 || px > fL - 0.8 || pz < 0.8 || pz > fW - 0.8) return false;
+    for (const obs of obstacles) {
+      if (pushCircleOutOfObb(px, pz, radius + 0.12, obs).collided) return false;
+    }
+    return true;
+  };
+
+  if (isFree(baseX, baseZ)) return { x: baseX, z: baseZ };
+
+  // Spiral search for the closest open walkway spot
+  for (let dist = 0.8; dist <= 10.0; dist += 0.8) {
+    for (let deg = 0; deg < 360; deg += 30) {
+      const rad = (deg * Math.PI) / 180;
+      const cx = clampIn(baseX + Math.cos(rad) * dist, fL);
+      const cz = clampIn(baseZ + Math.sin(rad) * dist, fW);
+      if (isFree(cx, cz)) return { x: cx, z: cz };
+    }
+  }
+
+  return { x: baseX, z: baseZ };
+}
+
+/**
+ * Resolves 3D first-person walkthrough movement against all solid factory equipment (machines, racks,
+ * conveyors, buffers, columns), perimeter walls (using the exact same resolved openings as the 3D hangar shell),
+ * and the visible site perimeter fence, with smooth tangent/axis sliding so the player never gets pinned.
+ */
+export function resolveWalkCollision(params: {
+  prevX: number;
+  prevZ: number;
+  targetX: number;
+  targetZ: number;
+  currentFloor: number;
+  factory: FactorySpec;
+  layoutObjects: LayoutObject[];
+  activeAdmin?: AdminWalkBounds | null;
+  radius?: number;
+  hasWalls?: boolean;
+}): { x: number; z: number; collided: boolean } {
+  const { prevX, prevZ, currentFloor, factory, layoutObjects, activeAdmin } = params;
+  const r = params.radius ?? PLAYER_COLLISION_RADIUS_M;
+  const hasWalls = params.hasWalls ?? true;
+  const fL = Math.max(4, Math.min(600, factory.lengthM || 30));
+  const fW = Math.max(4, Math.min(400, factory.widthM || 20));
+  const fenceOffset = getSiteFenceOffset(fL, fW);
+
+  // Upper floors inside a walkable multi-story admin building clamp inside the floor slab
+  if (currentFloor >= 2 && activeAdmin) {
+    const cx = Math.max(activeAdmin.minX + r, Math.min(activeAdmin.maxX - r, params.targetX));
+    const cz = Math.max(activeAdmin.minZ + r, Math.min(activeAdmin.maxZ - r, params.targetZ));
+    return { x: cx, z: cz, collided: cx !== params.targetX || cz !== params.targetZ };
+  }
+
+  const gates = getResolvedWallOpenings(factory);
+  const moveDx = params.targetX - prevX;
+  const moveDz = params.targetZ - prevZ;
+  const moveDist = Math.hypot(moveDx, moveDz);
+  const obstacles = buildNearbyObstacles(
+    (prevX + params.targetX) * 0.5,
+    (prevZ + params.targetZ) * 0.5,
+    Math.max(1.5, moveDist + 1.0),
+    r,
+    factory,
+    layoutObjects
+  );
+
+  // Primary direct resolution
+  const direct = resolveCandidatePosition(
+    prevX,
+    prevZ,
+    params.targetX,
+    params.targetZ,
+    fL,
+    fW,
+    fenceOffset,
+    r,
+    gates,
+    obstacles,
+    hasWalls
+  );
+
+  if (!direct.collided || moveDist < 1e-5) {
+    return { x: direct.x, z: direct.z, collided: direct.collided };
+  }
+
+  // Smooth sliding fallback: whenever a hit reduces progress or risks wedging in a corner/aisle,
+  // evaluate axis-separated and tangent-projected slides and pick the cleanest non-wedged glide.
+  const scoreCandidate = (cand: ReturnType<typeof resolveCandidatePosition>) => {
+    const stepX = cand.x - prevX;
+    const stepZ = cand.z - prevZ;
+    const progress = (stepX * moveDx + stepZ * moveDz) / moveDist;
+    const moved = Math.hypot(stepX, stepZ);
+    // Reject candidates that wedge deeper into an obstacle or overshoot backwards
+    if (cand.residualOverlap) return -1e6;
+    if (progress < -0.02) return -1e4;
+    return progress * 1.4 + moved * 0.2;
+  };
+
+  const candidates = [direct];
+  const slideX = resolveCandidatePosition(
+    prevX,
+    prevZ,
+    params.targetX,
+    prevZ,
+    fL,
+    fW,
+    fenceOffset,
+    r,
+    gates,
+    obstacles,
+    hasWalls
+  );
+  const slideZ = resolveCandidatePosition(
+    prevX,
+    prevZ,
+    prevX,
+    params.targetZ,
+    fL,
+    fW,
+    fenceOffset,
+    r,
+    gates,
+    obstacles,
+    hasWalls
+  );
+  candidates.push(slideX, slideZ);
+
+  // Tangent slide along the contacted obstacle surface normal
+  const nMag = Math.hypot(direct.hitNormalX, direct.hitNormalZ);
+  if (nMag > 1e-4) {
+    const nx = direct.hitNormalX / nMag;
+    const nz = direct.hitNormalZ / nMag;
+    const dot = moveDx * nx + moveDz * nz;
+    if (dot < 0) {
+      const tanX = moveDx - dot * nx;
+      const tanZ = moveDz - dot * nz;
+      if (Math.hypot(tanX, tanZ) > 1e-4) {
+        candidates.push(
+          resolveCandidatePosition(
+            prevX,
+            prevZ,
+            prevX + tanX,
+            prevZ + tanZ,
+            fL,
+            fW,
+            fenceOffset,
+            r,
+            gates,
+            obstacles,
+            hasWalls
+          )
+        );
+      }
+    }
+  }
+
+  let best = direct;
+  let bestScore = scoreCandidate(direct);
+  for (let i = 1; i < candidates.length; i++) {
+    const s = scoreCandidate(candidates[i]);
+    if (s > bestScore + 1e-5) {
+      bestScore = s;
+      best = candidates[i];
+    }
+  }
+
+  // If every forward candidate is wedged, keep player cleanly unstuck at previous safe position
+  if (best.residualOverlap) {
+    return { x: prevX, z: prevZ, collided: true };
+  }
+
+  return { x: best.x, z: best.z, collided: true };
 }

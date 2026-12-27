@@ -39,6 +39,7 @@ export const ProjectsModule: React.FC = () => {
   const [editProjName, setEditProjName] = useState('');
   const [editProjFactory, setEditProjFactory] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [megaRefPromptOpen, setMegaRefPromptOpen] = useState(false);
 
   const handleExportJson = () => {
     const blob = new Blob([projectJsonText(project)], { type: 'application/json' });
@@ -87,15 +88,58 @@ export const ProjectsModule: React.FC = () => {
     );
   };
 
-  const handleLoadMegaReference = async () => {
+  const handleOpenSavedMegaReference = async () => {
+    setMegaRefPromptOpen(false);
     const existing = projectsList.find((p) => p.id === 'proj_mega_factory_ref');
-    const isLegacyCached =
+    if (!existing) return;
+    await openProjectById(existing.id);
+    setViewportMode('3d');
+    setToast(
+      isAr ? 'تم فتح نسختك المحفوظة من المصنع الاسترشادي' : 'Opened your saved Mega-Factory copy',
+      'success'
+    );
+  };
+
+  const handleLoadFreshMegaReferenceCopy = async () => {
+    setMegaRefPromptOpen(false);
+    const mega = createMegaFactoryReferenceProject();
+    const existingLegacy = projectsList.find((p) => p.id === 'proj_mega_factory_ref');
+    if (existingLegacy) {
+      // Never overwrite the user's saved copy — create a clean updated v2 copy alongside it
+      mega.id = 'proj_mega_factory_ref_v2';
+      mega.name = isAr
+        ? 'المصنع الاسترشادي المتكامل (247م × 151م — محدث)'
+        : 'Reference Mega-Factory (247m × 151m — Updated)';
+    }
+    await saveProjectToDb(mega);
+    await useAppStore.getState().bootstrap();
+    await openProjectById(mega.id);
+    setViewportMode('3d');
+    setToast(
+      isAr
+        ? 'تم تحميل النسخة المحدثة من المصنع الاسترشادي دون تعديل نسختك المحفوظة'
+        : 'Loaded updated Reference Mega-Factory copy without overwriting your saved copy',
+      'success'
+    );
+  };
+
+  const handleLoadMegaReference = async () => {
+    const updatedV2 = projectsList.find((p) => p.id === 'proj_mega_factory_ref_v2');
+    const existing = projectsList.find((p) => p.id === 'proj_mega_factory_ref');
+    const isLegacyCached = Boolean(
       existing &&
-      existing.layoutObjects.some(
-        (o) => o.id === 'mega_epoxy_conv' && o.geometry.dimensions.length >= 40
-      );
-    if (existing && !isLegacyCached) {
-      await openProjectById(existing.id);
+        existing.layoutObjects.some(
+          (o) => o.id === 'mega_epoxy_conv' && o.geometry.dimensions.length >= 40
+        )
+    );
+    if (existing && isLegacyCached) {
+      // Never overwrite a cached reference project silently — ask the user first
+      setMegaRefPromptOpen(true);
+      return;
+    }
+    const target = updatedV2 || existing;
+    if (target) {
+      await openProjectById(target.id);
       setViewportMode('3d');
       setToast(
         isAr ? 'تم فتح المصنع الاسترشادي المتكامل (247م × 151م)' : 'Opened Mega-Factory Reference Project (247m × 151m)',
@@ -331,6 +375,41 @@ export const ProjectsModule: React.FC = () => {
               : 'Open Reference Mega-Factory (247m × 151m)'}
           </span>
         </button>
+        {megaRefPromptOpen && (
+          <div
+            data-testid="mega-ref-upgrade-prompt"
+            className="rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 p-2 text-[11px] text-amber-950 dark:text-amber-100 space-y-2"
+          >
+            <p className="leading-snug font-medium">
+              {isAr
+                ? 'لديك نسخة محفوظة سابقة من المصنع الاسترشادي. تتوفر نسخة محدثة بدون أي تداخلات — لن يتم حذف نسختك المحفوظة:'
+                : 'You have an older saved Reference Mega-Factory copy. An updated 0-collision template is available — your saved copy will not be overwritten:'}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={handleLoadFreshMegaReferenceCopy}
+                className="rounded bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white"
+              >
+                {isAr ? 'تحميل النسخة المحدثة (كنسخة جديدة)' : 'Load Updated Template (New Copy)'}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenSavedMegaReference}
+                className="rounded border border-amber-500 px-2 py-1 text-[10px] font-semibold hover:bg-amber-100 dark:hover:bg-amber-900"
+              >
+                {isAr ? 'فتح نسختي المحفوظة كما هي' : 'Open My Saved Copy'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMegaRefPromptOpen(false)}
+                className="rounded px-1.5 py-1 text-[10px] text-neutral-600 dark:text-neutral-300 hover:underline"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Saved Projects in IndexedDB */}

@@ -1195,48 +1195,72 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                   </div>
                 )}
 
-                {msg.builtProjectSummary && (
+                {msg.builtProjectSummary && (() => {
+                  const summary = msg.builtProjectSummary;
+                  const auditCritical = msg.auditReport?.criticalCount ?? 0;
+                  const auditWarnings = msg.auditReport?.warningCount ?? 0;
+                  const cadWarnings = summary.warnings?.length ?? 0;
+                  const totalWarnings = auditWarnings + cadWarnings;
+                  const isBuildError = Boolean(
+                    summary.hasSevereDrop || summary.validationErrors > 0 || auditCritical > 0
+                  );
+                  const isBuildWarning =
+                    !isBuildError &&
+                    (totalWarnings > 0 || Boolean(msg.auditReport && !msg.auditReport.passed));
+
+                  return (
                   <div
                     data-testid="ai-build-result"
                     className={`rounded-lg border p-2.5 space-y-2 text-neutral-900 dark:text-neutral-100 ${
-                      msg.builtProjectSummary.hasSevereDrop
+                      isBuildError
                         ? 'border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/30'
+                        : isBuildWarning
+                        ? 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30'
                         : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
                       <span
                         className={`text-[11px] font-bold ${
-                          msg.builtProjectSummary.hasSevereDrop
+                          isBuildError
                             ? 'text-red-900 dark:text-red-200'
+                            : isBuildWarning
+                            ? 'text-amber-900 dark:text-amber-200'
                             : 'text-emerald-900 dark:text-emerald-200'
                         }`}
                       >
-                        {msg.builtProjectSummary.hasSevereDrop ? '⚠ ' : '✓ '}
-                        {msg.builtProjectSummary.projectName}
+                        {isBuildError || isBuildWarning ? '⚠ ' : '✓ '}
+                        {summary.projectName}
                       </span>
                       <span
+                        data-testid="ai-build-status-badge"
                         className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                          msg.builtProjectSummary.hasSevereDrop || msg.builtProjectSummary.validationErrors > 0
+                          isBuildError
                             ? 'bg-red-600/15 text-red-800 dark:text-red-300'
+                            : isBuildWarning
+                            ? 'bg-amber-600/15 text-amber-900 dark:text-amber-300'
                             : 'bg-emerald-600/15 text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
-                        {msg.builtProjectSummary.engineLabel} ·{' '}
-                        {msg.builtProjectSummary.hasSevereDrop
+                        {summary.engineLabel} ·{' '}
+                        {summary.hasSevereDrop
                           ? isAr
                             ? 'تحقق من وحدة القياس!'
                             : 'Check scale / drops!'
-                          : msg.builtProjectSummary.validationErrors === 0
+                          : summary.validationErrors > 0 || auditCritical > 0
+                          ? `${summary.validationErrors || auditCritical} ${isAr ? 'أخطاء' : 'errors'}`
+                          : isBuildWarning
                           ? isAr
-                            ? '0 أخطاء ✓'
-                            : '0 errors ✓'
-                          : `${msg.builtProjectSummary.validationErrors} ${isAr ? 'أخطاء' : 'errors'}`}
+                            ? `0 أخطاء · ${Math.max(1, totalWarnings)} تنبيه ⚠`
+                            : `0 errors · ${Math.max(1, totalWarnings)} warning${totalWarnings === 1 ? '' : 's'} ⚠`
+                          : isAr
+                          ? '0 أخطاء ✓'
+                          : '0 errors ✓'}
                       </span>
                     </div>
 
                     <ul className="list-disc ps-4 space-y-0.5 text-[10px] text-neutral-700 dark:text-neutral-300">
-                      {msg.builtProjectSummary.highlights.map((h, i) => (
+                      {summary.highlights.map((h, i) => (
                         <li key={i}>{h}</li>
                       ))}
                     </ul>
@@ -1356,7 +1380,8 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                       </button>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
               </div>
             </div>
           );

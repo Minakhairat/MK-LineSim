@@ -1,6 +1,7 @@
 import { isStalledResult, stallLocationNames } from '../../utils/units';
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   FastForward,
@@ -22,6 +23,9 @@ export const BottomSimPanel: React.FC = () => {
   const simWorkerBusy = useAppStore((s) => s.simWorkerBusy);
   const simWorkerProgressPct = useAppStore((s) => s.simWorkerProgressPct);
   const resultsStale = useAppStore((s) => s.resultsStale);
+  const simBlockedError = useAppStore((s) => s.simBlockedError);
+  const clearSimBlockedError = useAppStore((s) => s.clearSimBlockedError);
+  const setActiveModule = useAppStore((s) => s.setActiveModule);
   const language = useAppStore((s) => s.language);
 
   const startSimulation = useAppStore((s) => s.startSimulation);
@@ -39,6 +43,7 @@ export const BottomSimPanel: React.FC = () => {
   const [eventFilter, setEventFilter] = useState<string>('ALL');
 
   const t = getT(language);
+  const isAr = language === 'ar';
   const needsAutoWire =
     project.layoutObjects.some((o) => o.kind === 'conveyor' || o.kind === 'workstation' || o.kind === 'machine') &&
     (project.stages.length === 0 || (project.products[0]?.routeStageIds.length ?? 0) === 0);
@@ -53,6 +58,69 @@ export const BottomSimPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col border-t border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
+      {/* Blocking Simulation Error Dialog (e.g. unrouted product) */}
+      {simBlockedError && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          data-testid="sim-blocked-dialog"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+        >
+          <div className="w-full max-w-md rounded-xl border border-red-300 dark:border-red-800 bg-white dark:bg-neutral-900 p-4 shadow-2xl space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-red-700 dark:text-red-400">
+                <AlertTriangle className="w-5 h-5 shrink-0" />
+                <h3 className="text-sm font-bold">
+                  {isAr ? simBlockedError.titleAr : simBlockedError.titleEn}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={clearSimBlockedError}
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+                className="rounded p-1 text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-200">
+              {isAr ? simBlockedError.detailAr : simBlockedError.detailEn}
+            </p>
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              {simBlockedError.targetType === 'product' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveModule('products');
+                    clearSimBlockedError();
+                  }}
+                  className="rounded bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  {isAr ? 'فتح صفحة المنتجات لتعيين المسار' : 'Open Products & Assign Route'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveModule('validation');
+                  clearSimBlockedError();
+                }}
+                className="rounded border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-xs font-medium text-neutral-800 dark:text-neutral-100 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                {isAr ? 'فتح التحقق الهندسي' : 'Open Validation'}
+              </button>
+              <button
+                type="button"
+                onClick={clearSimBlockedError}
+                className="rounded border border-neutral-300 dark:border-neutral-700 px-3 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800"
+              >
+                {isAr ? 'إغلاق' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Expandable Event Log Drawer */}
       {logOpen && (
         <div className="h-44 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 flex flex-col">
