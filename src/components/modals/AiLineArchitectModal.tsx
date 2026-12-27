@@ -43,7 +43,9 @@ import {
 } from '../../engineering/aiAgentController';
 import { auditProjectAndSimulationIntegrity } from '../../engineering/aiAuditEngine';
 import {
+  CadUnitOption,
   encodeBlueprintImageHighRes,
+  formatCadErrorMessage,
   parseBlueprintImageToProject,
   parseDxfToProject,
   parseSvgToProject,
@@ -219,10 +221,12 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
   const [inputText, setInputText] = useState('');
   const [sending, setSending] = useState(false);
   const [lastBuiltMsgId, setLastBuiltMsgId] = useState<string | null>(null);
+  const [cadUnitOverride, setCadUnitOverride] = useState<CadUnitOption>('auto');
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const cadInputRef = useRef<HTMLInputElement | null>(null);
   const machinePhotoInputRef = useRef<HTMLInputElement | null>(null);
+  const lastCadFileRef = useRef<File | null>(null);
 
   // Load saved Gemini key & cached model list on first mount
   useEffect(() => {
@@ -310,16 +314,25 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
   const activeModelId = useCustomModel ? customModelId.trim() : selectedModel;
 
-  const handleCadLayoutUpload = async (file: File) => {
+  const handleCadLayoutUpload = async (file: File, unitArg?: CadUnitOption) => {
     if (!file || sending) return;
+    lastCadFileRef.current = file;
+    const effectiveUnit = unitArg ?? cadUnitOverride;
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     const isPdf = ext === 'pdf' || file.type === 'application/pdf';
+    const lang: 'en' | 'ar' = isAr ? 'ar' : 'en';
+    const unitTag =
+      effectiveUnit !== 'auto'
+        ? isAr
+          ? ` (الوحدة: ${effectiveUnit})`
+          : ` (unit: ${effectiveUnit})`
+        : '';
     const userMsg: ConsultantChatMessage = {
       id: `u_cad_${Date.now()}`,
       role: 'user',
       text: isAr
-        ? `📐 رفع مخطط هندسي: "${file.name}" — ارسم المصنع كامل 2D و 3D`
-        : `📐 Uploaded CAD layout: "${file.name}" — reconstruct full 2D & 3D factory`,
+        ? `📐 رفع مخطط هندسي: "${file.name}"${unitTag} — ارسم المصنع كامل 2D و 3D`
+        : `📐 Uploaded CAD layout: "${file.name}"${unitTag} — reconstruct full 2D & 3D factory`,
       timestamp: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, userMsg]);
@@ -347,10 +360,10 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
       let summary;
       if (ext === 'dxf') {
         const text = await file.text();
-        summary = parseDxfToProject(text, file.name);
+        summary = parseDxfToProject(text, file.name, { unitOverride: effectiveUnit, language: lang });
       } else if (ext === 'svg') {
         const text = await file.text();
-        summary = parseSvgToProject(text, file.name);
+        summary = parseSvgToProject(text, file.name, { unitOverride: effectiveUnit, language: lang });
       } else if (ext === 'dwg') {
         const buf = await file.arrayBuffer();
         summary = await parseDwgBinaryToProject({
@@ -360,6 +373,8 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           apiKey: activeKey,
           model: modelToUse,
           fallbackModels: modelsForFailover,
+          unitOverride: effectiveUnit,
+          language: lang,
         });
       } else if (isPdf) {
         const buf = await file.arrayBuffer();
@@ -370,6 +385,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           apiKey: activeKey,
           model: modelToUse,
           fallbackModels: modelsForFailover,
+          language: lang,
         });
       } else {
         const hiRes = await encodeBlueprintImageHighRes(file, 2048);
@@ -381,6 +397,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           apiKey: activeKey,
           model: modelToUse,
           fallbackModels: modelsForFailover,
+          language: lang,
         });
       }
 
@@ -410,6 +427,24 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
 
       const freshProj = useAppStore.getState().project;
       const errCnt = validateProject(freshProj).filter((i) => i.severity === 'error').length;
+      const auditReport = auditProjectAndSimulationIntegrity(freshProj, freshProj.lastSimulationResult);
+      if (summary.hasSevereDrop) {
+        auditReport.passed = false;
+        auditReport.criticalCount += 1;
+        auditReport.findings.unshift({
+          id: 'audit_cad_severe_drop',
+          severity: 'critical',
+          code: 'CAD_SEVERE_ITEM_DROP',
+          titleAr: 'فقدان كبير لعناصر المخطط أثناء الاستيراد',
+          titleEn: 'Severe CAD item drop during import',
+          detailAr:
+            (summary.warningsAr || []).join(' | ') ||
+            'تم إسقاط نسبة كبيرة من عناصر الرسم — راجع وحدة القياس (m / cm / mm) وأعد الاستيراد.',
+          detailEn:
+            (summary.warningsEn || []).join(' | ') ||
+            'A large fraction of drawn entities were dropped — verify drawing units (m / cm / mm) and re-import.',
+        });
+      }
       const botId = `a_cad_${Date.now()}`;
       setMessages((prev) => [
         ...prev,
@@ -424,21 +459,31 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
             workerCount: freshProj.workers.length,
             validationErrors: errCnt,
             highlights: isAr ? summary.notesAr : summary.notesEn,
+            warnings: isAr ? summary.warningsAr : summary.warningsEn,
+            hasSevereDrop: summary.hasSevereDrop,
+            cadUnitInfo:
+              summary.format === 'dxf' || summary.format === 'dwg' || summary.format === 'svg'
+                ? {
+                    detectedUnit: summary.detectedUnit,
+                    unitWasGuessed: Boolean(summary.unitWasGuessed),
+                  }
+                : undefined,
             engineLabel: summary.engineLabel || `CAD ${summary.format.toUpperCase()} Importer`,
           },
-          auditReport: auditProjectAndSimulationIntegrity(freshProj, freshProj.lastSimulationResult),
+          auditReport,
         },
       ]);
       setLastBuiltMsgId(botId);
     } catch (err) {
+      const errMsg = formatCadErrorMessage(err, isAr);
       setMessages((prev) => [
         ...prev,
         {
           id: `a_cad_err_${Date.now()}`,
           role: 'assistant',
           text: isAr
-            ? `تعذّر قراءة ملف المخطط "${file.name}": ${err instanceof Error ? err.message : 'خطأ غير معروف'}`
-            : `Failed to import "${file.name}": ${err instanceof Error ? err.message : 'Unknown error'}`,
+            ? `تعذّر قراءة ملف المخطط "${file.name}": ${errMsg}`
+            : `Failed to import "${file.name}": ${errMsg}`,
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -1153,19 +1198,40 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                 {msg.builtProjectSummary && (
                   <div
                     data-testid="ai-build-result"
-                    className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-2.5 space-y-2 text-neutral-900 dark:text-neutral-100"
+                    className={`rounded-lg border p-2.5 space-y-2 text-neutral-900 dark:text-neutral-100 ${
+                      msg.builtProjectSummary.hasSevereDrop
+                        ? 'border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/30'
+                        : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
+                    }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
-                        ✓ {msg.builtProjectSummary.projectName}
+                      <span
+                        className={`text-[11px] font-bold ${
+                          msg.builtProjectSummary.hasSevereDrop
+                            ? 'text-red-900 dark:text-red-200'
+                            : 'text-emerald-900 dark:text-emerald-200'
+                        }`}
+                      >
+                        {msg.builtProjectSummary.hasSevereDrop ? '⚠ ' : '✓ '}
+                        {msg.builtProjectSummary.projectName}
                       </span>
-                      <span className="rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          msg.builtProjectSummary.hasSevereDrop || msg.builtProjectSummary.validationErrors > 0
+                            ? 'bg-red-600/15 text-red-800 dark:text-red-300'
+                            : 'bg-emerald-600/15 text-emerald-800 dark:text-emerald-300'
+                        }`}
+                      >
                         {msg.builtProjectSummary.engineLabel} ·{' '}
-                        {msg.builtProjectSummary.validationErrors === 0
+                        {msg.builtProjectSummary.hasSevereDrop
+                          ? isAr
+                            ? 'تحقق من وحدة القياس!'
+                            : 'Check scale / drops!'
+                          : msg.builtProjectSummary.validationErrors === 0
                           ? isAr
                             ? '0 أخطاء ✓'
                             : '0 errors ✓'
-                          : `${msg.builtProjectSummary.validationErrors} errors`}
+                          : `${msg.builtProjectSummary.validationErrors} ${isAr ? 'أخطاء' : 'errors'}`}
                       </span>
                     </div>
 
@@ -1174,6 +1240,53 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
                         <li key={i}>{h}</li>
                       ))}
                     </ul>
+
+                    {msg.builtProjectSummary.warnings && msg.builtProjectSummary.warnings.length > 0 && (
+                      <div
+                        data-testid="ai-cad-warnings"
+                        className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 p-1.5 text-[10px] text-amber-950 dark:text-amber-200 space-y-0.5"
+                      >
+                        {msg.builtProjectSummary.warnings.map((w, wi) => (
+                          <div key={wi} className="flex items-start gap-1">
+                            <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5 text-amber-600" />
+                            <span>{w}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {msg.builtProjectSummary.cadUnitInfo && lastCadFileRef.current && (
+                      <div
+                        data-testid="ai-cad-unit-reimport"
+                        className="flex flex-wrap items-center gap-1.5 rounded border border-sky-200 dark:border-sky-800 bg-white/80 dark:bg-neutral-900/70 px-2 py-1 text-[10px]"
+                      >
+                        <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                          {isAr
+                            ? `وحدة الرسم (${msg.builtProjectSummary.cadUnitInfo.detectedUnit}):`
+                            : `Drawing unit (${msg.builtProjectSummary.cadUnitInfo.detectedUnit}):`}
+                        </span>
+                        {(['m', 'cm', 'mm', 'ft'] as const).map((u) => (
+                          <button
+                            key={u}
+                            type="button"
+                            disabled={sending}
+                            onClick={() => {
+                              setCadUnitOverride(u);
+                              if (lastCadFileRef.current) {
+                                void handleCadLayoutUpload(lastCadFileRef.current, u);
+                              }
+                            }}
+                            className={`rounded border px-1.5 py-0.5 font-mono-tabular font-semibold transition-colors cursor-pointer ${
+                              msg.builtProjectSummary?.cadUnitInfo?.detectedUnit === u
+                                ? 'border-sky-600 bg-sky-600 text-white'
+                                : 'border-neutral-300 dark:border-neutral-700 hover:border-sky-500 text-neutral-700 dark:text-neutral-200'
+                            }`}
+                          >
+                            {u}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {showLiveKpis && liveSimResult && (
                       <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-emerald-200 dark:border-emerald-900/60">
@@ -1279,7 +1392,7 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
           ))}
         </div>
 
-        {/* CAD Layout Importer (DXF/DWG/SVG/Blueprint) + Photo-to-3D Machine Uploader */}
+        {/* CAD Layout Importer (DXF/DWG/SVG/Blueprint) + Unit Selector + Photo-to-3D Machine Uploader */}
         <div className="flex flex-wrap items-center gap-1.5">
           <input
             ref={cadInputRef}
@@ -1293,6 +1406,20 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
               if (f) void handleCadLayoutUpload(f);
             }}
           />
+          <select
+            data-testid="ai-cad-unit-select"
+            value={cadUnitOverride}
+            onChange={(e) => setCadUnitOverride(e.target.value as CadUnitOption)}
+            title={isAr ? 'وحدة قياس ملف CAD (تلقائي أو اختيار يدوي)' : 'CAD drawing units (Auto or manual override)'}
+            className="rounded-md border border-sky-300 dark:border-sky-700 bg-white dark:bg-neutral-900 px-1.5 py-1.5 text-[10px] font-mono-tabular font-semibold text-sky-900 dark:text-sky-200 shrink-0"
+          >
+            <option value="auto">{isAr ? 'الوحدة: تلقائي' : 'Units: Auto'}</option>
+            <option value="m">{isAr ? 'متر (m)' : 'Meters (m)'}</option>
+            <option value="cm">{isAr ? 'سم (cm)' : 'Centimeters (cm)'}</option>
+            <option value="mm">{isAr ? 'مم (mm)' : 'Millimeters (mm)'}</option>
+            <option value="ft">{isAr ? 'قدم (ft)' : 'Feet (ft)'}</option>
+            <option value="in">{isAr ? 'بوصة (in)' : 'Inches (in)'}</option>
+          </select>
           <button
             type="button"
             data-testid="ai-upload-cad-btn"

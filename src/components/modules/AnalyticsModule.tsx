@@ -17,6 +17,7 @@ import {
 import { Maximize2, Minimize2, Play } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { GeneratedInputsStrip, ImportNotesBanner, ReliabilityConflictStrip } from '../ImportNotesBanner';
+import { StaleResultsBanner } from '../StaleResultsBanner';
 import { generatedInputCodes, resultProvenance } from '../../utils/importNotes';
 import { formatDuration } from '../../utils/units';
 import { oeeBasisUsesSkippedStage } from '../../utils/oeeBasis';
@@ -303,6 +304,7 @@ export const AnalyticsModule: React.FC = () => {
           </div>
         </div>
 
+        <StaleResultsBanner />
         <ImportNotesBanner />
         <GeneratedInputsStrip provenance={
             simSnapshot.result && !simSnapshot.result.generatedInputs
@@ -315,11 +317,11 @@ export const AnalyticsModule: React.FC = () => {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             {
-              label: t.analytics.cards.goodUnits,
+              label: isAr ? 'الوحدات السليمة (Good)' : 'Good Units',
               val: `${k.goodUnits}`,
               sub: isAr
-                ? `الهالك: ${k.defectiveUnits} · إعادة: ${k.reworkUnits ?? 0} · الإجمالي: ${k.actualProduction}`
-                : `Scrap: ${k.defectiveUnits} · Rework: ${k.reworkUnits ?? 0} · Total: ${k.actualProduction}`,
+                ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''})`
+                : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''})`,
             },
             {
               label: t.analytics.cards.planned,
@@ -327,11 +329,14 @@ export const AnalyticsModule: React.FC = () => {
               sub: `${t.labels.attainment}: ${k.productionAttainmentPct.toFixed(1)}%`,
             },
             {
-              label: t.analytics.cards.throughput,
-              val: `${k.hourlyOutput.toFixed(1)} ${isAr ? 'وحدة/س' : 'u/hr'}`,
-              sub: isAr
-                ? `الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث · التاكت: ${k.theoreticalTaktTimeSec.toFixed(1)}ث`
-                : `Avg Cycle: ${k.avgCycleTimeSec.toFixed(1)}s · Takt (Est): ${k.theoreticalTaktTimeSec.toFixed(1)}s`,
+              label: isAr ? 'معدل الإنتاج السليم (Good/س)' : 'Good Throughput',
+              val: `${k.hourlyOutput.toFixed(1)} ${isAr ? 'سليم/س' : 'good u/hr'}`,
+              sub: (() => {
+                const schedHrs = (k.scheduledProductionTimeSec ?? project.simulationConfig.durationSec) / 3600;
+                return isAr
+                  ? `${k.goodUnits} سليم ÷ ${schedHrs.toFixed(1)}س مجدولة · الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث`
+                  : `${k.goodUnits} good ÷ ${schedHrs.toFixed(1)}h scheduled · Cycle: ${k.avgCycleTimeSec.toFixed(1)}s`;
+              })(),
             },
             {
               label: stalledRun ? (isAr ? 'موقع التعليق' : 'Stall Location') : t.analytics.cards.bottleneck,

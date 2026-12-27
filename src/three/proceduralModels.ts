@@ -1171,14 +1171,17 @@ function addWallWithOpenGates(
  * - Multi-story walkable Administrative Building (Ground, 2F, 3F) with glass curtain walls, desks & stairs!
  */
 export function buildFactoryEnvironmentGroup(
-  L: number,
-  W: number,
-  H: number,
+  rawL: number,
+  rawW: number,
+  rawH: number,
   envTheme: FactoryEnvironmentTheme,
   isDark: boolean,
   isWalkMode: boolean,
   zones?: Array<{ name: string; type: string; position: { x: number; z: number }; dimensions: { length: number; width: number } }>
 ): THREE.Group {
+  const L = Math.max(4, Math.min(600, Number.isFinite(rawL) ? rawL : 30));
+  const W = Math.max(4, Math.min(400, Number.isFinite(rawW) ? rawW : 20));
+  const H = Math.max(2.5, Math.min(35, Number.isFinite(rawH) ? rawH : 6));
   const envGroup = new THREE.Group();
   const roofH = Math.max(6.8, H + 0.8);
   const ridgeH = roofH + Math.min(4.8, Math.max(2.2, W * 0.06));

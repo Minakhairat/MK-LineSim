@@ -44,6 +44,12 @@ export interface ConsultantChatMessage {
     workerCount: number;
     validationErrors: number;
     highlights: string[];
+    warnings?: string[];
+    hasSevereDrop?: boolean;
+    cadUnitInfo?: {
+      detectedUnit: 'm' | 'cm' | 'mm' | 'in' | 'ft';
+      unitWasGuessed: boolean;
+    };
     engineLabel: string;
   };
   warningNote?: string;
@@ -1497,6 +1503,32 @@ export function tryParseLargeMultiDeptPromptOffline(
     ? 1
     : 0;
 
+  // Detect explicit stages/stations per line ("25 مرحلة في كل خط", "25 stages per line", "كل خط 25 مرحلة")
+  const stagesPerLineMatch =
+    norm.match(/(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)\s*(?:في\s*كل\s*خط|لكل\s*خط|على\s*كل\s*خط|علي\s*كل\s*خط|per\s*line|each\s*line|\/\s*line)/i) ||
+    norm.match(/(?:كل\s*خط|each\s*line)\s*(?:فيه|به|يحتوي|contains?|has|with)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)/i);
+  const stagesPerLine = stagesPerLineMatch ? Math.max(1, Math.min(60, Number(stagesPerLineMatch[1]))) : 0;
+
+  // Detect explicit worker count ("120 عامل", "120 workers")
+  const workersMatch = norm.match(/(\d{1,4})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
+  const requestedWorkers = workersMatch ? Math.max(1, Math.min(500, Number(workersMatch[1]))) : undefined;
+
+  // Detect explicit shift count ("3 ورديات", "3 shifts", "ورديتين")
+  const shiftsMatch = norm.match(/(\d{1})\s*(?:وردي[ةه]|ورديات|shifts?)/i);
+  const requestedShifts = shiftsMatch
+    ? Math.max(1, Math.min(3, Number(shiftsMatch[1])))
+    : /ورديتين|two\s*shifts/i.test(lower)
+    ? 2
+    : /ثلاث\s*ورديات|three\s*shifts/i.test(lower)
+    ? 3
+    : undefined;
+
+  // Detect explicit target output ("12,000 وحدة في الوردية", "12000 units per shift", "12000 قطعة")
+  const targetMatch = norm
+    .replace(/(\d),(\d{3})/g, '$1$2')
+    .match(/(\d{2,6})\s*(?:وحد[ةه]|وحدات|قطع[ةه]|قطع|منتج|جهاز|كابين[ةه]|units?|pcs|pieces|parts?)(?:\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|يومياً|في\s*اليوم|per\s*day))?/i);
+  const requestedTargetUnits = targetMatch ? Math.max(10, Math.min(250_000, Number(targetMatch[1]))) : undefined;
+
   const deptCount =
     (hasInjection ? 1 : 0) +
     (hasPress ? 1 : 0) +
@@ -1510,37 +1542,37 @@ export function tryParseLargeMultiDeptPromptOffline(
     (numAssemblyLines > 0 ? 1 : 0);
 
   const isMegaPrompt =
-    (hallL >= 55 && deptCount >= 2) ||
+    (hallL >= 55 && (deptCount >= 1 || stagesPerLine >= 6)) ||
     deptCount >= 3 ||
     numAssemblyLines >= 2 ||
     /مصنع\s*(?:كبير|متكامل|ضخم|رئيسي)|مخطط\s*مصنع|master\s*plan|mega\s*factory|whole\s*plant|multi[\s-]*department/i.test(
       lower
     );
 
-  if (!isMegaPrompt || deptCount < 2) return null;
+  if (!isMegaPrompt || (deptCount < 1 && stagesPerLine < 4)) return null;
 
   // Size hall proportionally if dimensions weren't explicitly stated
   if (hallL < 50 || hallW < 30) {
-    hallL = Math.max(85, Math.min(260, 55 + deptCount * 18 + numAssemblyLines * 12));
-    hallW = Math.max(55, Math.min(160, 40 + deptCount * 10));
+    hallL = Math.max(85, Math.min(260, 55 + deptCount * 18 + numAssemblyLines * 12 + stagesPerLine * 2));
+    hallW = Math.max(55, Math.min(160, 40 + deptCount * 10 + numAssemblyLines * 6));
   }
   hallL = Math.max(40, Math.min(600, Math.round(hallL)));
   hallW = Math.max(30, Math.min(400, Math.round(hallW)));
 
   const items: AiMasterPlanItem[] = [];
-  const leftZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.18)));
-  const rightZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.18)));
+  const leftZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.14)));
+  const rightZoneW = Math.max(14, Math.min(34, Math.round(hallL * 0.14)));
   const topBandH = Math.max(10, Math.min(22, Math.round(hallW * 0.2)));
 
-  // 1. Receiving & Raw Material Warehouse (West / Left)
-  if (hasRawWh || deptCount >= 3) {
+  // 1. Receiving & Raw Material Warehouse (West / Left) — include for multi-line / multi-dept plants
+  if (hasRawWh || deptCount >= 2 || numAssemblyLines >= 2) {
     items.push({
       label: isAr ? 'مخزن الخامات والسوبرماركت' : 'Raw Material Warehouse & Supermarket',
       layer: 'zone_raw',
       cx: Number((leftZoneW * 0.5 + 2).toFixed(1)),
       cy: Number((hallW * 0.52).toFixed(1)),
       w: leftZoneW,
-      h: Math.max(14, Math.round(hallW * 0.52)),
+      h: Math.max(14, Math.round(hallW * 0.58)),
     });
     for (let r = 0; r < 3; r++) {
       items.push({
@@ -1555,14 +1587,14 @@ export function tryParseLargeMultiDeptPromptOffline(
   }
 
   // 2. Finished Goods & Dispatch Warehouse (East / Right)
-  if (hasFgWh || deptCount >= 3) {
+  if (hasFgWh || deptCount >= 2 || numAssemblyLines >= 2) {
     items.push({
       label: isAr ? 'مخزن المنتج التام والشحن' : 'Finished Goods & Dispatch Warehouse',
       layer: 'zone_fg',
       cx: Number((hallL - rightZoneW * 0.5 - 2).toFixed(1)),
       cy: Number((hallW * 0.52).toFixed(1)),
       w: rightZoneW,
-      h: Math.max(14, Math.round(hallW * 0.52)),
+      h: Math.max(14, Math.round(hallW * 0.58)),
     });
   }
 
@@ -1594,9 +1626,8 @@ export function tryParseLargeMultiDeptPromptOffline(
   const coreX0 = leftZoneW + 6;
   const coreX1 = hallL - rightZoneW - 6;
   const coreSpanX = Math.max(20, coreX1 - coreX0);
-  const coreY0 = (hasAdmin || hasMaint ? topBandH + 6 : 8);
+  const coreY0 = hasAdmin || hasMaint ? topBandH + 6 : 8;
   const coreY1 = hallW - 6;
-  const coreSpanY = Math.max(16, coreY1 - coreY0);
 
   let cursorY = coreY0 + 4;
 
@@ -1682,42 +1713,108 @@ export function tryParseLargeMultiDeptPromptOffline(
     cursorY += 8;
   }
 
-  // Parallel Assembly / Packaging Conveyor Lines
+  // Parallel Assembly / Production Conveyor Lines (honoring explicit stagesPerLine when requested!)
   const linesCount = Math.max(numAssemblyLines, items.length < 4 ? 2 : 0);
   if (linesCount > 0) {
-    const lineLen = Math.max(14, Math.min(42, Math.round(coreSpanX * 0.72)));
-    const availY = Math.max(8, coreY1 - cursorY);
-    const stepY = Math.min(9, Math.max(4.5, availY / Math.max(1, linesCount)));
+    const lineLen = Math.max(16, Math.min(Math.min(64, coreSpanX - 6), Math.round(coreSpanX * 0.84)));
+    const availY = Math.max(12, coreY1 - cursorY);
+    const stepY = Math.min(18, Math.max(6.5, availY / Math.max(1, linesCount)));
+    const maxStationsPerLine = Math.max(1, Math.floor(360 / linesCount));
+    const stationsPerLineToBuild =
+      stagesPerLine > 0 ? Math.min(stagesPerLine, maxStationsPerLine) : 0;
+
     for (let l = 0; l < linesCount; l++) {
-      const ly = Math.min(coreY1 - 3, cursorY + l * stepY);
+      const ly = Math.min(coreY1 - 4, cursorY + l * stepY + 2);
+      const lineStartX = coreX0 + (coreSpanX - lineLen) * 0.5;
       items.push({
-        label: isAr ? `خط التجميع والإنتاج ${l + 1}` : `Production Assembly Line ${l + 1}`,
+        label: isAr ? `خط الإنتاج والتجميع ${l + 1}` : `Production Assembly Line ${l + 1}`,
         layer: 'conveyor',
-        cx: Number((coreX0 + coreSpanX * 0.5).toFixed(1)),
+        cx: Number((lineStartX + lineLen * 0.5).toFixed(1)),
         cy: Number(ly.toFixed(1)),
         w: lineLen,
-        h: 2.2,
+        h: 1.6,
       });
-      items.push({
-        label: isAr ? `محطة فحص وتغليف خط ${l + 1}` : `QC & Packaging Line ${l + 1}`,
-        layer: 'pack',
-        cx: Number((coreX0 + coreSpanX * 0.5 + lineLen * 0.5 + 2.2).toFixed(1)),
-        cy: Number(ly.toFixed(1)),
-        w: 2.4,
-        h: 2.0,
-      });
+
+      if (stationsPerLineToBuild > 0) {
+        // Place exact requested stations cleanly along both sides of each conveyor line!
+        const pitchX = Math.max(1.8, (lineLen - 2.0) / Math.max(1, stationsPerLineToBuild));
+        const stW = Math.min(2.0, Math.max(1.1, pitchX * 0.72));
+        for (let s = 0; s < stationsPerLineToBuild; s++) {
+          const sx = lineStartX + 1.0 + (s + 0.5) * pitchX;
+          const sideSign = s % 2 === 0 ? -1 : 1;
+          const sy = ly + sideSign * 2.1;
+          const isLast = s === stationsPerLineToBuild - 1;
+          const isQc = s === Math.max(0, stationsPerLineToBuild - 2);
+          items.push({
+            label: isLast
+              ? isAr
+                ? `تغليف خط ${l + 1} - م${s + 1}`
+                : `L${l + 1} S${s + 1} Pack`
+              : isQc
+              ? isAr
+                ? `فحص خط ${l + 1} - م${s + 1}`
+                : `L${l + 1} S${s + 1} QC`
+              : isAr
+              ? `خط ${l + 1} - مرحلة ${s + 1}`
+              : `L${l + 1} Stage ${s + 1}`,
+            layer: isLast ? 'pack' : isQc ? 'test' : 'assembly',
+            cx: Number(sx.toFixed(1)),
+            cy: Number(sy.toFixed(1)),
+            w: Number(stW.toFixed(2)),
+            h: 1.3,
+          });
+        }
+      } else {
+        items.push({
+          label: isAr ? `محطة فحص وتغليف خط ${l + 1}` : `QC & Packaging Line ${l + 1}`,
+          layer: 'pack',
+          cx: Number((lineStartX + lineLen + 2.2).toFixed(1)),
+          cy: Number(ly.toFixed(1)),
+          w: 2.4,
+          h: 2.0,
+        });
+      }
     }
   }
+
+  // Exact counts for headline replyText so it NEVER contradicts the build card below!
+  const zoneCount = items.filter((it) => it.layer.startsWith('zone_')).length;
+  const convCount = items.filter((it) => it.layer === 'conveyor' || it.layer === 'roller_conveyor').length;
+  const rackCount = items.filter((it) => it.layer === 'rack').length;
+  const machineCount = Math.max(0, items.length - zoneCount - convCount - rackCount);
 
   const product = detectProductProfile(norm);
   const factoryName = isAr
     ? `مخطط المصنع المتكامل (${hallL}م × ${hallW}م)`
     : `${product.industryType} Master Plant (${hallL}m × ${hallW}m)`;
 
+  const specPartsAr: string[] = [
+    `${machineCount} ماكينة/مرحلة`,
+    `${convCount} سيور ناقلة`,
+    `${zoneCount} مناطق`,
+  ];
+  const specPartsEn: string[] = [
+    `${machineCount} machines/stages`,
+    `${convCount} conveyors`,
+    `${zoneCount} zones`,
+  ];
+  if (requestedWorkers) {
+    specPartsAr.push(`${requestedWorkers} عامل`);
+    specPartsEn.push(`${requestedWorkers} workers`);
+  }
+  if (requestedShifts) {
+    specPartsAr.push(`${requestedShifts} ورديات`);
+    specPartsEn.push(`${requestedShifts} shifts`);
+  }
+  if (requestedTargetUnits) {
+    specPartsAr.push(`مستهدف ${requestedTargetUnits.toLocaleString()} وحدة/وردية`);
+    specPartsEn.push(`target ${requestedTargetUnits.toLocaleString()} units/shift`);
+  }
+
   return {
     replyText: isAr
-      ? `تم بناء مخطط المصنع الكبير بالكامل (${hallL}م × ${hallW}م) بـ ${items.length} عنصر ومنطقة (أقسام إنتاجية، خطوط تجميع، مخازن${hasAdmin ? '، ومبنى إداري' : ''}) بدون أي تداخل أو أخطاء حدود، وجاهز للعرض 2D و3D والتجوّل والمحاكاة!`
-      : `Built your complete multi-department mega-factory master plan (${hallL}m × ${hallW}m) with ${items.length} zones, lines, and machines in 2D & 3D, zero boundary errors, ready for walkthrough and simulation!`,
+      ? `تم بناء مخطط المصنع الكبير بالكامل (${hallL}م × ${hallW}م): ${specPartsAr.join('، ')} — جاهز للعرض 2D و3D والتجوّل والمحاكاة!`
+      : `Built your complete multi-department factory master plan (${hallL}m × ${hallW}m): ${specPartsEn.join(', ')} — ready for 2D/3D walkthrough and simulation!`,
     actions: [
       {
         type: 'build_master_plan',
@@ -1727,6 +1824,9 @@ export function tryParseLargeMultiDeptPromptOffline(
         heightM: hallL >= 100 ? 9.5 : 7.5,
         industryType: product.industryType,
         description: userMessage.trim().slice(0, 320),
+        workerCount: requestedWorkers,
+        shiftCount: requestedShifts,
+        targetUnitsPerShift: requestedTargetUnits,
         items,
       },
       { type: 'run_simulation' },

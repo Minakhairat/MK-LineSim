@@ -489,6 +489,18 @@ export const ProductsModule: React.FC = () => {
               </div>
 
               <div className="flex flex-col gap-1 min-w-0">
+                {(prod.routeStageIds.length === 0 ||
+                  (prod.routingMode === 'manual' && (!prod.entryStageIds || prod.entryStageIds.length === 0))) && (
+                  <div
+                    role="alert"
+                    data-testid={`product-no-route-${prod.id}`}
+                    className="rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-2 py-1 text-[10px] font-semibold text-red-800 dark:text-red-200"
+                  >
+                    {isAr
+                      ? '⛔ هذا المنتج ليس له مسار إنتاج محدد — سيتوقف أو يعطي 0 إنتاج. اضغط "تحديد جميع المراحل" أو اربطه في مخطط التدفق.'
+                      : '⛔ No production route assigned — simulation will block or yield 0 output. Click "Select All" or connect in Flowchart.'}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="text-[10px] font-medium text-neutral-500 truncate">
                     {t.products.routeStages} ({prod.routeStageIds.length} {t.projects.stagesLabel})

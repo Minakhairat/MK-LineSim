@@ -24,6 +24,7 @@ import {
   Menu,
   Minimize2,
   Moon,
+  MoreVertical,
   Package,
   Phone,
   PlayCircle,
@@ -142,11 +143,13 @@ export default function App() {
   const [aiArchitectOpen, setAiArchitectOpen] = React.useState(false);
   const [simpleNavEnabled, setSimpleNavEnabled] = React.useState(true);
   const [cadMenuOpen, setCadMenuOpen] = React.useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [isRecording, setIsRecording] = React.useState(false);
   const [recSeconds, setRecSeconds] = React.useState(0);
 
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const cadMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileMenuRef = useRef<HTMLDivElement | null>(null);
   const recorderRef = useRef<ViewportVideoRecorder | null>(null);
 
   useEffect(() => {
@@ -175,17 +178,20 @@ export default function App() {
     };
   }, []);
 
-  // Close CAD export dropdown on outside click
+  // Close CAD / mobile overflow dropdowns on outside click
   useEffect(() => {
-    if (!cadMenuOpen) return;
+    if (!cadMenuOpen && !mobileMenuOpen) return;
     const onMouseDown = (ev: MouseEvent) => {
-      if (cadMenuRef.current && !cadMenuRef.current.contains(ev.target as Node)) {
+      if (cadMenuOpen && cadMenuRef.current && !cadMenuRef.current.contains(ev.target as Node)) {
         setCadMenuOpen(false);
+      }
+      if (mobileMenuOpen && mobileMenuRef.current && !mobileMenuRef.current.contains(ev.target as Node)) {
+        setMobileMenuOpen(false);
       }
     };
     window.addEventListener('mousedown', onMouseDown);
     return () => window.removeEventListener('mousedown', onMouseDown);
-  }, [cadMenuOpen]);
+  }, [cadMenuOpen, mobileMenuOpen]);
 
   // Global keyboard shortcuts (including Esc to exit fullscreen or close CAD menu)
   useEffect(() => {
@@ -487,8 +493,8 @@ export default function App() {
               <span className="hidden xl:inline">{t.actions.exportJson}</span>
             </button>
 
-            {/* Top Toolbar CAD Export Button & Menu (DXF, STEP, STL, OBJ) */}
-            <div ref={cadMenuRef} className="relative shrink-0">
+            {/* Top Toolbar CAD Export Button & Menu (Desktop sm+) */}
+            <div ref={cadMenuRef} className="relative hidden sm:block shrink-0">
               <button
                 type="button"
                 onClick={() => setCadMenuOpen((v) => !v)}
@@ -536,16 +542,19 @@ export default function App() {
               )}
             </div>
 
-            {/* In-App PWA Install Button (Desktop / Android / iPhone) */}
-            <PWAInstallButton />
+            {/* In-App PWA Install Button (Desktop sm+) */}
+            <div className="hidden sm:block shrink-0">
+              <PWAInstallButton />
+            </div>
 
             <button
               onClick={() => setAiArchitectOpen(true)}
               data-testid="ai-architect-open"
               title={isAr ? 'المهندس الذكي AI — اوصف خط الإنتاج وابنيه فوراً' : 'AI Line Architect — Build Factory from Prompt'}
-              className="flex items-center gap-1 rounded border border-indigo-500 bg-gradient-to-r from-indigo-600 to-violet-600 px-2.5 py-1 text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap shrink-0 transition-opacity"
+              className="flex items-center gap-1 rounded border border-indigo-500 bg-gradient-to-r from-indigo-600 to-violet-600 px-2 sm:px-2.5 py-1 text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap shrink-0 transition-opacity"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">AI</span>
               <span className="hidden sm:inline">
                 {isAr ? 'المهندس الذكي AI' : 'AI Architect'}
               </span>
@@ -555,7 +564,7 @@ export default function App() {
               onClick={() => setGuidedModeOpen(!guidedModeOpen)}
               data-testid="guided-mode-toggle"
               title={isAr ? 'الوضع المرشد المبسط (5 خطوات فقط)' : 'Guided Simplified Mode (5 Steps)'}
-              className={`flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`hidden sm:flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
                 guidedModeOpen
                   ? 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700'
                   : 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70'
@@ -585,10 +594,124 @@ export default function App() {
             <button
               onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
               title={isAr ? 'تبديل الوضع الفاتح/الداكن' : 'Toggle Light/Dark Theme'}
-              className="p-1.5 rounded border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0"
+              className="hidden sm:inline-flex p-1.5 rounded border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0"
             >
               {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
             </button>
+
+            {/* Mobile Labelled Actions Overflow Menu (<640px) */}
+            <div ref={mobileMenuRef} className="relative sm:hidden shrink-0">
+              <button
+                type="button"
+                data-testid="mobile-header-menu-btn"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-label={isAr ? 'المزيد من الأدوات' : 'More Tools'}
+                title={isAr ? 'المزيد من الأدوات' : 'More Tools'}
+                className="p-1.5 rounded border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
+              {mobileMenuOpen && (
+                <div
+                  data-testid="mobile-header-menu-dropdown"
+                  className="absolute end-0 top-full mt-1.5 z-50 w-56 max-w-[85vw] rounded-md border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-lg py-1 text-xs"
+                >
+                  <div className="px-3 py-1.5 border-b border-neutral-100 dark:border-neutral-800 text-[10px] font-semibold text-neutral-500 truncate">
+                    {project.name}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={undoCount === 0}
+                    onClick={() => {
+                      undo();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
+                  >
+                    <Undo2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.actions.undo}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={redoCount === 0}
+                    onClick={() => {
+                      redo();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800 disabled:opacity-40"
+                  >
+                    <Redo2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.actions.redo}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGuidedModeOpen(!guidedModeOpen);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    <Compass className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                    <span>{isAr ? 'الوضع المرشد' : 'Guided Mode'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportProjectCad('dxf');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0 text-red-600" />
+                    <span>{t.actions.exportDxf}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      importInputRef.current?.click();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.actions.importJson}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleQuickExportJson();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.actions.exportJson}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setGuideOpen(true);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 shrink-0 text-red-600" />
+                    <span>{t.actions.guide}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTheme(theme === 'light' ? 'dark' : 'light');
+                      setMobileMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-start hover:bg-neutral-100 dark:hover:bg-neutral-800 border-t border-neutral-100 dark:border-neutral-800"
+                  >
+                    {theme === 'light' ? <Moon className="w-3.5 h-3.5 shrink-0" /> : <Sun className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{theme === 'light' ? (isAr ? 'الوضع الداكن' : 'Dark Mode') : (isAr ? 'الوضع الفاتح' : 'Light Mode')}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
       )}

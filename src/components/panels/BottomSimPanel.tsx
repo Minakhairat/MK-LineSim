@@ -21,6 +21,7 @@ export const BottomSimPanel: React.FC = () => {
   const simSnapshot = useAppStore((s) => s.simSnapshot);
   const simWorkerBusy = useAppStore((s) => s.simWorkerBusy);
   const simWorkerProgressPct = useAppStore((s) => s.simWorkerProgressPct);
+  const resultsStale = useAppStore((s) => s.resultsStale);
   const language = useAppStore((s) => s.language);
 
   const startSimulation = useAppStore((s) => s.startSimulation);
@@ -95,6 +96,27 @@ export const BottomSimPanel: React.FC = () => {
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {resultsStale && (simSnapshot.result || project.lastSimulationResult) && (
+        <div
+          data-testid="bottom-stale-indicator"
+          className="flex items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/60 border-b border-amber-300 dark:border-amber-800 px-3 py-1 text-[11px] text-amber-900 dark:text-amber-100"
+        >
+          <span className="truncate font-medium">
+            {language === 'ar'
+              ? '⚠ تم تعديل المخطط — النتائج المعروضة من تشغيل سابق.'
+              : '⚠ Model edited — KPIs shown are from a previous run.'}
+          </span>
+          <button
+            type="button"
+            disabled={simWorkerBusy}
+            onClick={() => void runFullShiftSimulation()}
+            className="rounded bg-amber-600 hover:bg-amber-700 px-2 py-0.5 text-[10px] font-bold text-white shrink-0"
+          >
+            {language === 'ar' ? 'إعادة التشغيل' : 'Re-run'}
+          </button>
         </div>
       )}
 

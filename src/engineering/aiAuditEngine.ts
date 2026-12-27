@@ -139,6 +139,83 @@ export function auditProjectAndSimulationIntegrity(
     });
   }
 
+  // 2b. Physical Buildability & Material Transfer Audit (Item #5)
+  const objById = new Map(project.layoutObjects.map((o) => [o.id, o]));
+  const conveyorCount = project.layoutObjects.filter((o) => o.kind === 'conveyor' && o.rendering.visible).length;
+  const unlinkedGaps: Array<{ from: string; to: string; distM: number }> = [];
+  for (const st of project.stages) {
+    const aObj = st.assignedObjectIds.map((id) => objById.get(id)).find(Boolean);
+    if (!aObj) continue;
+    for (const succId of st.successorIds || []) {
+      const succStage = project.stages.find((s) => s.id === succId);
+      const bObj = succStage?.assignedObjectIds.map((id) => objById.get(id)).find(Boolean);
+      if (!succStage || !bObj) continue;
+      // Check if a conveyor bridges them
+      const bridgedByConveyor = (aObj.connectedToIds || []).some((cid) => objById.get(cid)?.kind === 'conveyor');
+      if (bridgedByConveyor) continue;
+      const dist = Math.hypot(
+        bObj.geometry.position.x - aObj.geometry.position.x,
+        bObj.geometry.position.z - aObj.geometry.position.z
+      );
+      if (dist > 8.0) {
+        unlinkedGaps.push({ from: st.name, to: succStage.name, distM: dist });
+      }
+    }
+  }
+  if (unlinkedGaps.length > 0 && conveyorCount === 0 && project.stages.length >= 2) {
+    const worst = unlinkedGaps.sort((a, b) => b.distM - a.distM)[0];
+    findings.push({
+      id: 'audit_unbuildable_transfer',
+      severity: 'warning',
+      code: 'UNCONNECTED_PHYSICAL_TRANSFER',
+      titleAr: `مسافة نقل طويلة بدون سير ناقل (${unlinkedGaps.length} وصلات بدون مناولة مادية)`,
+      titleEn: `${unlinkedGaps.length} long inter-stage gap(s) with no conveyor or transfer equipment`,
+      detailAr: `المسافة بين "${worst.from}" و"${worst.to}" هي ${worst.distM.toFixed(1)} متر بدون سير ناقل أو معدة نقل — النموذج لا يمثّل مناولة مادية قابلة للبناء.`,
+      detailEn: `Gap between "${worst.from}" and "${worst.to}" is ${worst.distM.toFixed(1)}m with 0 conveyors — connection is not physically buildable without conveyors or carts.`,
+      suggestedFixAr: 'أضف سيور نقل بين المراحل أو استخدم "إعادة تشكيل الخط" لربط السيور تلقائياً.',
+      suggestedFixEn: 'Add conveyors between stages or reshape the line to insert connecting belts.',
+    });
+  }
+
+  // Flag CAD imports that had inferred scale or severe entity drops so they never pass as "100% verified"
+  const cadImportNotes = (project.importNotes || []).filter(
+    (n) => typeof n === 'string' && (n.startsWith('CAD_UNIT_INFERRED:') || n.startsWith('CAD_ITEMS_DROPPED:'))
+  );
+  if (cadImportNotes.length > 0) {
+    const hasDropped = cadImportNotes.some((n) => n.startsWith('CAD_ITEMS_DROPPED:'));
+    const detail = cadImportNotes.map((n) => n.replace(/^CAD_(?:UNIT_INFERRED|ITEMS_DROPPED):\s*/, '')).join(' | ');
+    findings.push({
+      id: 'audit_cad_import_caveats',
+      severity: hasDropped ? 'critical' : 'warning',
+      code: hasDropped ? 'CAD_ITEMS_DROPPED' : 'CAD_UNIT_INFERRED',
+      titleAr: hasDropped
+        ? 'تم إسقاط عناصر أثناء استيراد ملف CAD — راجع المقياس والوحدة'
+        : 'تم تقدير وحدة الرسم تلقائياً بدون ترويسة وحدات',
+      titleEn: hasDropped
+        ? 'CAD elements were dropped on import — verify scale and drawing units'
+        : 'CAD drawing units were inferred automatically (no unit header)',
+      detailAr: detail,
+      detailEn: detail,
+    });
+  }
+
+  if (
+    project.stages.length <= 1 &&
+    /imported from (?:dxf|dwg|pdf|svg)/i.test(project.description || '')
+  ) {
+    findings.push({
+      id: 'audit_single_stage_cad',
+      severity: 'critical',
+      code: 'INCOMPLETE_CAD_IMPORT',
+      titleAr: 'استيراد غير مكتمل: تم وضع مرحلة/ماكينة واحدة فقط من المخطط',
+      titleEn: 'Incomplete CAD import: only 1 machine/stage was placed from the drawing',
+      detailAr:
+        'تحقق من وحدة القياس (متر / سم / مم) أو تأكد أن الرسم يحتوي على كتل/مضلعات فعلية في Model Space.',
+      detailEn:
+        'Verify drawing units (m / cm / mm) or check that Model Space contains valid machine blocks/polylines.',
+    });
+  }
+
   // Compute theoretical bottleneck cycle & ceiling
   const yam = computeYamazumiBalance(project, sim || undefined);
   const bnCycleSec = yam.bottleneckCycleSec;

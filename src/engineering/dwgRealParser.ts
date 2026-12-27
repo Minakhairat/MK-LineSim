@@ -2,7 +2,9 @@ import type { DwgDatabase, DwgEntity, LibreDwgEx } from '@mlightcad/libredwg-web
 import type { FactoryBlueprintUnderlay } from '../types/project';
 import {
   CadImportSummary,
+  CadUnitOption,
   DWG_VERSION_MAP,
+  LocalizedCadError,
   RawCadBox,
   RawCadSegment,
   RawCadText,
@@ -693,15 +695,20 @@ export async function parseDwgBinaryToProject(params: {
   apiKey?: string;
   model?: string;
   fallbackModels?: string[];
+  unitOverride?: CadUnitOption;
+  language?: 'en' | 'ar';
 }): Promise<CadImportSummary> {
+  const lang = params.language ?? 'en';
   const bytes = new Uint8Array(params.arrayBuffer);
   const header = new TextDecoder('ascii', { fatal: false }).decode(bytes.slice(0, 6));
   const dwgVersion =
     DWG_VERSION_MAP[header] || (header.startsWith('AC10') ? `AutoCAD (${header})` : 'Unknown Binary');
 
   if (!header.startsWith('AC10')) {
-    throw new Error(
-      `الملف "${params.fileName}" لا يبدأ بترويسة AutoCAD DWG صحيحة (Header: "${header || 'empty'}"). تأكد أنه ملف DWG أصلي غير تالف.`
+    throw new LocalizedCadError(
+      `File "${params.fileName}" does not start with a valid AutoCAD DWG header (found: "${header || 'empty'}"). Verify it is a genuine, uncorrupted DWG file.`,
+      `الملف "${params.fileName}" لا يبدأ بترويسة AutoCAD DWG صحيحة (Header: "${header || 'empty'}"). تأكد أنه ملف DWG أصلي غير تالف.`,
+      lang
     );
   }
 
@@ -710,8 +717,10 @@ export async function parseDwgBinaryToProject(params: {
 
   const dataPtr = libredwg.dwg_read_data(params.arrayBuffer, Dwg_File_Type.DWG);
   if (dataPtr == null || dataPtr === 0) {
-    throw new Error(
-      `تعذّر فك تشفير ملف DWG (إصدار ${dwgVersion}) بمحرك LibreDWG — قد يكون الملف محمياً أو يحتوي على كائنات خاصة. احفظ نسخة AutoCAD 2018 DXF (Save As → DXF) أو PDF من AutoCAD وارفعه هنا فوراً.`
+    throw new LocalizedCadError(
+      `Failed to decode DWG (${dwgVersion}) with LibreDWG — the file may be encrypted or contain proprietary objects. Save As AutoCAD 2018 DXF or PDF and upload it here.`,
+      `تعذّر فك تشفير ملف DWG (إصدار ${dwgVersion}) بمحرك LibreDWG — قد يكون الملف محمياً أو يحتوي على كائنات خاصة. احفظ نسخة AutoCAD 2018 DXF (Save As → DXF) أو PDF من AutoCAD وارفعه هنا فوراً.`,
+      lang
     );
   }
 
@@ -875,6 +884,8 @@ export async function parseDwgBinaryToProject(params: {
       rawTexts: [],
       unitScaleToMeters: extracted.unitScaleToMeters,
       detectedUnit: extracted.detectedUnit,
+      unitOverride: params.unitOverride,
+      language: lang,
       format: 'dwg',
       invertY: true,
       blueprintUnderlay,
@@ -890,8 +901,10 @@ export async function parseDwgBinaryToProject(params: {
   }
 
   if (extracted.rawBoxes.length === 0 && extracted.rawTexts.length === 0) {
-    throw new Error(
-      `تم فتح ملف DWG (${dwgVersion}) لكن لم يحتوي Model Space على عناصر هندسية مقروءة (قد تكون الرسومات داخل Paper Space / XREF خارجي غير مدمج). جرّب عمل Bind للـ XREF أو حفظه بصيغة DXF / PDF من AutoCAD.`
+    throw new LocalizedCadError(
+      `Opened DWG (${dwgVersion}), but Model Space contained no readable geometric entities (geometry may be inside Paper Space or an unbound external XREF). Try binding XREFs or saving as DXF / PDF from AutoCAD.`,
+      `تم فتح ملف DWG (${dwgVersion}) لكن لم يحتوي Model Space على عناصر هندسية مقروءة (قد تكون الرسومات داخل Paper Space / XREF خارجي غير مدمج). جرّب عمل Bind للـ XREF أو حفظه بصيغة DXF / PDF من AutoCAD.`,
+      lang
     );
   }
 
@@ -901,6 +914,8 @@ export async function parseDwgBinaryToProject(params: {
     rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: extracted.unitScaleToMeters,
     detectedUnit: extracted.detectedUnit,
+    unitOverride: params.unitOverride,
+    language: lang,
     format: 'dwg',
     invertY: true,
     blueprintUnderlay,

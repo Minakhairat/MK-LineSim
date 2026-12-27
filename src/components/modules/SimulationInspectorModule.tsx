@@ -25,7 +25,6 @@ export const SimulationInspectorModule: React.FC = () => {
   const [editingShift, setEditingShift] = useState(false);
   const [editingBreakId, setEditingBreakId] = useState<string | null>(null);
 
-  const shift = project.simulationConfig.shifts[0];
   const stalledRun = isStalledResult(simSnapshot.result);
   // A stalled run has no established bottleneck; do not tag a stage as one.
   const bottleneckId = stalledRun ? undefined : simSnapshot.result?.kpis.bottleneckStageId;
@@ -203,173 +202,275 @@ export const SimulationInspectorModule: React.FC = () => {
         </div>
       </section>
 
-      {/* Shift & Breaks Config */}
-      {shift && (
-        <section className="flex flex-col gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-3 min-w-0">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
-              {t.simInspector.shiftBreaks}
-            </h3>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => setEditingShift(!editingShift)}
-                title={t.actions.edit}
-                className={`p-1 rounded border ${
-                  editingShift
-                    ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
-                    : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
-                }`}
-              >
-                <Pencil className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  commitProjectEdit((draft) => {
-                    const s0 = draft.simulationConfig.shifts[0];
-                    if (s0) {
-                      s0.breaks.push({
-                        id: uid('brk'),
-                        name: isAr ? `استراحة ${s0.breaks.length + 1}` : `Break ${s0.breaks.length + 1}`,
-                        startSec: 7200,
-                        durationSec: 900,
-                      });
+      {/* Multi-Shift & Breaks Calendar Config */}
+      <section className="flex flex-col gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-3 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+            {t.simInspector.shiftBreaks} ({project.simulationConfig.shifts.length})
+          </h3>
+          <button
+            type="button"
+            data-testid="btn-add-shift"
+            onClick={() =>
+              commitProjectEdit((draft) => {
+                const shifts = draft.simulationConfig.shifts;
+                const last = shifts[shifts.length - 1];
+                const nextStart = last ? last.startSec + last.durationSec : 0;
+                const dur = 28800;
+                const idx = shifts.length + 1;
+                shifts.push({
+                  id: uid('shift'),
+                  name: isAr ? `الوردية ${idx}` : `Shift ${idx}`,
+                  startSec: nextStart,
+                  durationSec: dur,
+                  breaks: [
+                    {
+                      id: uid('brk'),
+                      name: isAr ? `استراحة الوردية ${idx}` : `Shift ${idx} Break`,
+                      startSec: nextStart + 14400,
+                      durationSec: 1800,
+                    },
+                  ],
+                });
+                draft.simulationConfig.durationSec = Math.max(
+                  draft.simulationConfig.durationSec,
+                  nextStart + dur
+                );
+              })
+            }
+            className="flex items-center gap-1 rounded border border-emerald-300 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 shrink-0"
+          >
+            <Plus className="w-3 h-3" />
+            <span>{isAr ? 'وردية' : 'Add Shift'}</span>
+          </button>
+        </div>
+
+        {project.simulationConfig.shifts.map((sh, shIdx) => {
+          const isEditingThisShift = (editingShift && shIdx === 0) || editingBreakId === `shift_${sh.id}`;
+          return (
+            <div
+              key={sh.id}
+              className="flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-950/40 p-2 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold text-neutral-800 dark:text-neutral-200 truncate">
+                    {sh.name}
+                  </div>
+                  <div className="text-[10px] font-mono-tabular text-neutral-500">
+                    {formatDuration(sh.startSec)} → {formatDuration(sh.startSec + sh.durationSec)} ({(sh.durationSec / 3600).toFixed(1)}h)
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (shIdx === 0) setEditingShift(!editingShift);
+                      else setEditingBreakId(editingBreakId === `shift_${sh.id}` ? null : `shift_${sh.id}`);
+                    }}
+                    title={t.actions.edit}
+                    className={`p-1 rounded border ${
+                      isEditingThisShift
+                        ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
+                        : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitProjectEdit((draft) => {
+                        const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
+                        if (target) {
+                          target.breaks.push({
+                            id: uid('brk'),
+                            name: isAr ? `استراحة ${target.breaks.length + 1}` : `Break ${target.breaks.length + 1}`,
+                            startSec: target.startSec + Math.round(target.durationSec / 2),
+                            durationSec: 900,
+                          });
+                        }
+                      })
                     }
-                  })
-                }
-                className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2 py-0.5 text-[11px]"
-              >
-                <Plus className="w-3 h-3" />
-                <span>{t.simInspector.addBreak}</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="text-[11px] font-mono-tabular text-neutral-500 truncate">
-            {shift.name} · {formatDuration(shift.durationSec)}
-          </div>
-
-          {editingShift && (
-            <div className="grid grid-cols-2 gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-1.5 min-w-0">
-              <input
-                type="text"
-                value={shift.name}
-                onChange={(e) =>
-                  commitProjectEdit((draft) => {
-                    if (draft.simulationConfig.shifts[0]) {
-                      draft.simulationConfig.shifts[0].name = e.target.value;
-                    }
-                  })
-                }
-                className="col-span-2 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-[11px]"
-              />
-              <label className="col-span-2 flex flex-col gap-0.5 min-w-0">
-                <span className="text-[10px] text-neutral-500">{t.labels.shiftDurationSec}</span>
-                <input
-                  type="number"
-                  step={600}
-                  min={600}
-                  value={shift.durationSec}
-                  onChange={(e) =>
-                    commitProjectEdit((draft) => {
-                      const v = Math.max(600, Math.round(Number(e.target.value)));
-                      if (draft.simulationConfig.shifts[0]) {
-                        draft.simulationConfig.shifts[0].durationSec = v;
-                      }
-                      draft.simulationConfig.durationSec = v;
-                    })
-                  }
-                  className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 font-mono-tabular text-[11px]"
-                />
-              </label>
-            </div>
-          )}
-
-          {shift.breaks.map((brk) => {
-            const isEditingBrk = editingBreakId === brk.id;
-            return (
-              <div
-                key={brk.id}
-                className="flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1 text-[11px] min-w-0"
-              >
-                <div className="flex items-center justify-between gap-1 min-w-0">
-                  <span className="truncate font-medium">{brk.name}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="font-mono-tabular text-[10px] text-neutral-500">
-                      @{formatDuration(brk.startSec)} ({Math.round(brk.durationSec / 60)}m)
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingBreakId(isEditingBrk ? null : brk.id)}
-                      title={t.actions.edit}
-                      className="text-neutral-600 dark:text-neutral-300 hover:text-red-600"
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
+                    title={t.simInspector.addBreak}
+                    className="flex items-center gap-0.5 rounded border border-neutral-300 dark:border-neutral-700 px-1.5 py-0.5 text-[10px]"
+                  >
+                    <Plus className="w-2.5 h-2.5" />
+                    <span>{t.simInspector.addBreak}</span>
+                  </button>
+                  {project.simulationConfig.shifts.length > 1 && (
                     <button
                       type="button"
                       onClick={() =>
                         commitProjectEdit((draft) => {
-                          const s0 = draft.simulationConfig.shifts[0];
-                          if (s0) s0.breaks = s0.breaks.filter((b) => b.id !== brk.id);
+                          draft.simulationConfig.shifts = draft.simulationConfig.shifts.filter((s) => s.id !== sh.id);
+                          const maxEnd = Math.max(
+                            3600,
+                            ...draft.simulationConfig.shifts.map((s) => s.startSec + s.durationSec)
+                          );
+                          draft.simulationConfig.durationSec = maxEnd;
                         })
                       }
                       title={t.actions.delete}
-                      className="text-red-600"
+                      className="p-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
-                  </div>
+                  )}
                 </div>
-                {isEditingBrk && (
-                  <div className="grid grid-cols-3 gap-1 rounded bg-neutral-50 dark:bg-neutral-950 p-1 min-w-0">
-                    <input
-                      type="text"
-                      value={brk.name}
-                      onChange={(e) =>
-                        commitProjectEdit((draft) => {
-                          const target = draft.simulationConfig.shifts[0]?.breaks.find((b) => b.id === brk.id);
-                          if (target) target.name = e.target.value;
-                        })
-                      }
-                      className="col-span-3 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 text-[10px]"
-                    />
-                    <input
-                      type="number"
-                      step={300}
-                      min={0}
-                      value={brk.startSec}
-                      onChange={(e) =>
-                        commitProjectEdit((draft) => {
-                          const target = draft.simulationConfig.shifts[0]?.breaks.find((b) => b.id === brk.id);
-                          if (target) target.startSec = Math.max(0, Number(e.target.value));
-                        })
-                      }
-                      title="Start (s)"
-                      className="col-span-2 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
-                    />
-                    <input
-                      type="number"
-                      step={60}
-                      min={60}
-                      value={Math.round(brk.durationSec / 60)}
-                      onChange={(e) =>
-                        commitProjectEdit((draft) => {
-                          const target = draft.simulationConfig.shifts[0]?.breaks.find((b) => b.id === brk.id);
-                          if (target) target.durationSec = Math.max(60, Number(e.target.value) * 60);
-                        })
-                      }
-                      title="Duration (min)"
-                      className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
-                    />
-                  </div>
-                )}
               </div>
-            );
-          })}
-        </section>
-      )}
+
+              {isEditingThisShift && (
+                <div className="grid grid-cols-2 gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-1.5 min-w-0">
+                  <input
+                    type="text"
+                    value={sh.name}
+                    onChange={(e) =>
+                      commitProjectEdit((draft) => {
+                        const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
+                        if (target) target.name = e.target.value;
+                      })
+                    }
+                    className="col-span-2 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-0.5 text-[11px]"
+                  />
+                  <label className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10px] text-neutral-500">{isAr ? 'البداية (ث)' : 'Start (s)'}</span>
+                    <input
+                      type="number"
+                      step={600}
+                      min={0}
+                      value={sh.startSec}
+                      onChange={(e) =>
+                        commitProjectEdit((draft) => {
+                          const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
+                          if (target) target.startSec = Math.max(0, Math.round(Number(e.target.value) || 0));
+                          const maxEnd = Math.max(
+                            3600,
+                            ...draft.simulationConfig.shifts.map((s) => s.startSec + s.durationSec)
+                          );
+                          draft.simulationConfig.durationSec = maxEnd;
+                        })
+                      }
+                      className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-0.5 font-mono-tabular text-[11px]"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 min-w-0">
+                    <span className="text-[10px] text-neutral-500">{t.labels.shiftDurationSec}</span>
+                    <input
+                      type="number"
+                      step={600}
+                      min={600}
+                      value={sh.durationSec}
+                      onChange={(e) =>
+                        commitProjectEdit((draft) => {
+                          const v = Math.max(600, Math.round(Number(e.target.value) || 600));
+                          const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
+                          if (target) target.durationSec = v;
+                          const maxEnd = Math.max(
+                            3600,
+                            ...draft.simulationConfig.shifts.map((s) => s.startSec + s.durationSec)
+                          );
+                          draft.simulationConfig.durationSec = maxEnd;
+                        })
+                      }
+                      className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-0.5 font-mono-tabular text-[11px]"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {sh.breaks.map((brk) => {
+                const isEditingBrk = editingBreakId === brk.id;
+                return (
+                  <div
+                    key={brk.id}
+                    className="flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] min-w-0"
+                  >
+                    <div className="flex items-center justify-between gap-1 min-w-0">
+                      <span className="truncate font-medium">{brk.name}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="font-mono-tabular text-[10px] text-neutral-500">
+                          @{formatDuration(brk.startSec)} ({Math.round(brk.durationSec / 60)}m)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingBreakId(isEditingBrk ? null : brk.id)}
+                          title={t.actions.edit}
+                          className="text-neutral-600 dark:text-neutral-300 hover:text-red-600"
+                        >
+                          <Pencil className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            commitProjectEdit((draft) => {
+                              const targetShift = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
+                              if (targetShift) targetShift.breaks = targetShift.breaks.filter((b) => b.id !== brk.id);
+                            })
+                          }
+                          title={t.actions.delete}
+                          className="text-red-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                    {isEditingBrk && (
+                      <div className="grid grid-cols-3 gap-1 rounded bg-neutral-50 dark:bg-neutral-950 p-1 min-w-0">
+                        <input
+                          type="text"
+                          value={brk.name}
+                          onChange={(e) =>
+                            commitProjectEdit((draft) => {
+                              const target = draft.simulationConfig.shifts
+                                .find((s) => s.id === sh.id)
+                                ?.breaks.find((b) => b.id === brk.id);
+                              if (target) target.name = e.target.value;
+                            })
+                          }
+                          className="col-span-3 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 text-[10px]"
+                        />
+                        <input
+                          type="number"
+                          step={300}
+                          min={0}
+                          value={brk.startSec}
+                          onChange={(e) =>
+                            commitProjectEdit((draft) => {
+                              const target = draft.simulationConfig.shifts
+                                .find((s) => s.id === sh.id)
+                                ?.breaks.find((b) => b.id === brk.id);
+                              if (target) target.startSec = Math.max(0, Number(e.target.value));
+                            })
+                          }
+                          title="Start (s)"
+                          className="col-span-2 w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                        />
+                        <input
+                          type="number"
+                          step={60}
+                          min={60}
+                          value={Math.round(brk.durationSec / 60)}
+                          onChange={(e) =>
+                            commitProjectEdit((draft) => {
+                              const target = draft.simulationConfig.shifts
+                                .find((s) => s.id === sh.id)
+                                ?.breaks.find((b) => b.id === brk.id);
+                              if (target) target.durationSec = Math.max(60, Number(e.target.value) * 60);
+                            })
+                          }
+                          title="Duration (min)"
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </section>
 
       {/* Live Station Monitor */}
       <section className="flex flex-col gap-1.5 min-w-0">

@@ -12,6 +12,7 @@ import { downloadDataUrl, sanitizeFilename } from '../../utils/mediaCapture';
 import { isEventLogTruncated } from '../../utils/units';
 import { betaLimitsText } from '../../utils/betaLimits';
 import { eventsCsvNoticeText, exportDisclosureLines, projectJsonText, resultProvenance } from '../../utils/importNotes';
+import { StaleResultsBanner } from '../StaleResultsBanner';
 
 export const ReportsModule: React.FC = () => {
   const project = useAppStore((s) => s.project);
@@ -207,6 +208,7 @@ export const ReportsModule: React.FC = () => {
   return (
     <div className="h-full overflow-y-auto bg-neutral-50 dark:bg-neutral-950 p-4 sm:p-6">
       <div className="mx-auto max-w-5xl flex flex-col gap-6">
+        <StaleResultsBanner />
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200 dark:border-neutral-800 pb-4">
           <div className="min-w-0">
             <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
