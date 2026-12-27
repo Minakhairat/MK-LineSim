@@ -5,7 +5,9 @@ import {
   LayoutObject,
   ProductDefinition,
   VisualVariant,
+  WallOpening,
 } from '../types/project';
+import { getResolvedWallOpenings, getSiteFenceOffset } from './walkCollision';
 
 // Shared geometry helpers with bottom-center pivot (y = 0 at floor)
 
@@ -1119,14 +1121,19 @@ function addWallWithOpenGates(
   dadoMat: THREE.Material,
   frameMat: THREE.Material,
   drumMat: THREE.Material,
-  gates: Array<{ center: number; width: number; height: number }>,
+  gates: Array<{ start?: number; end?: number; center: number; width: number; height: number }>,
   axis: 'x' | 'z',
   fixedCoord: number,
   dadoOffset: number
 ) {
   const sorted = [...gates]
-    .filter((g) => g.center - g.width / 2 > 0.5 && g.center + g.width / 2 < wallLen - 0.5)
-    .sort((a, b) => a.center - b.center);
+    .map((g) => {
+      const g0 = g.start !== undefined ? g.start : g.center - g.width / 2;
+      const g1 = g.end !== undefined ? g.end : g.center + g.width / 2;
+      return { g0: Math.max(0.25, g0), g1: Math.min(wallLen - 0.25, g1), height: g.height };
+    })
+    .filter((g) => g.g1 - g.g0 >= 0.45)
+    .sort((a, b) => a.g0 - b.g0);
 
   let cursor = 0;
   const addSegment = (s0: number, s1: number, y0: number, y1: number, mat: THREE.Material, offset = 0, thick = wallThick) => {
@@ -1143,19 +1150,20 @@ function addWallWithOpenGates(
   };
 
   for (const g of sorted) {
-    const g0 = g.center - g.width / 2;
-    const g1 = g.center + g.width / 2;
-    const gh = Math.min(wallH - 0.6, g.height);
+    const g0 = Math.max(cursor, g.g0);
+    const g1 = g.g1;
+    if (g1 <= g0 + 0.3) continue;
+    const gh = Math.min(wallH - 0.5, g.height);
     // Solid wall before gate
     addSegment(cursor, g0, 0, wallH, wallMat);
     addSegment(cursor, g0, 0, 1.35, dadoMat, dadoOffset, 0.06);
     // Header wall above open gate
     addSegment(g0, g1, gh, wallH, wallMat);
     // Yellow safety hazard frame + rolled-up overhead shutter drum
-    addSegment(g0 - 0.18, g0 + 0.04, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
-    addSegment(g1 - 0.04, g1 + 0.18, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
-    addSegment(g0 - 0.18, g1 + 0.18, gh, gh + 0.28, frameMat, 0, wallThick + 0.14);
-    addSegment(g0, g1, gh + 0.28, gh + 0.72, drumMat, 0, wallThick + 0.24);
+    addSegment(g0 - 0.16, g0 + 0.02, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
+    addSegment(g1 - 0.02, g1 + 0.16, 0, gh + 0.18, frameMat, 0, wallThick + 0.12);
+    addSegment(g0 - 0.16, g1 + 0.16, gh, gh + 0.26, frameMat, 0, wallThick + 0.14);
+    addSegment(g0, g1, gh + 0.26, gh + 0.68, drumMat, 0, wallThick + 0.22);
     cursor = g1;
   }
   addSegment(cursor, wallLen, 0, wallH, wallMat);
@@ -1165,9 +1173,10 @@ function addWallWithOpenGates(
 /**
  * Builds realistic 3D factory building architecture & environment shell:
  * - Industrial Hangar with steel trusses, skylights, high-bay LEDs, AND real open walkable loading gates
+ *   derived from the exact same `getResolvedWallOpenings` source of truth as walkthrough collision!
  * - Bright 3D Sun, glowing corona halo & clouds in the sky (visible from outside & through skylights!)
- * - Outdoor industrial compound: asphalt ring road, loading apron, security fence, trees, cargo trucks,
- *   and outdoor utility yard (Cooling Towers, Chillers, Compressors, Water Tanks) for large plants
+ * - Outdoor industrial compound: asphalt ring road, loading apron, visible perimeter fence aligned 1:1
+ *   with `getSiteFenceOffset`, trees, cargo trucks, and outdoor utility yard for large plants
  * - Multi-story walkable Administrative Building (Ground, 2F, 3F) with glass curtain walls, desks & stairs!
  */
 export function buildFactoryEnvironmentGroup(
@@ -1177,7 +1186,8 @@ export function buildFactoryEnvironmentGroup(
   envTheme: FactoryEnvironmentTheme,
   isDark: boolean,
   isWalkMode: boolean,
-  zones?: Array<{ name: string; type: string; position: { x: number; z: number }; dimensions: { length: number; width: number } }>
+  zones?: Array<{ name: string; type: string; position: { x: number; z: number }; dimensions: { length: number; width: number } }>,
+  openings?: WallOpening[]
 ): THREE.Group {
   const L = Math.max(4, Math.min(600, Number.isFinite(rawL) ? rawL : 30));
   const W = Math.max(4, Math.min(400, Number.isFinite(rawW) ? rawW : 20));
@@ -1188,7 +1198,14 @@ export function buildFactoryEnvironmentGroup(
   const isNight = envTheme === 'night_shift';
   const isClean = envTheme === 'modern_cleanroom';
   const isMega = L >= 100 || W >= 70;
-  const yardMargin = isMega ? 75 : 42;
+  const fenceOffset = getSiteFenceOffset(L, W);
+  const yardMargin = fenceOffset + (isMega ? 36 : 24);
+  const resolvedGates = getResolvedWallOpenings({
+    lengthM: L,
+    widthM: W,
+    heightM: H,
+    openings: openings ?? [],
+  });
 
   // ─── 1. Sky Sun, Corona Halo & Soft Clouds (visible outside & in daylight) ───
   if (!isNight) {
@@ -1256,8 +1273,7 @@ export function buildFactoryEnvironmentGroup(
   envGroup.add(createBoxPart(roadW, 0.04, W + roadOff * 2, asphaltMat, -roadOff, -0.14, W / 2, false));
   envGroup.add(createBoxPart(roadW, 0.04, W + roadOff * 2, asphaltMat, L + roadOff, -0.14, W / 2, false));
 
-  // Perimeter security fence posts + landscaped green trees along the outdoor site boundary
-  const fenceOffset = isMega ? 36 : 24;
+  // Perimeter security fence posts + landscaped green trees aligned 1:1 with getSiteFenceOffset
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.6 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
   const foliageMat = new THREE.MeshStandardMaterial({ color: isNight ? 0x14532d : 0x15803d, roughness: 0.82 });
@@ -1270,7 +1286,7 @@ export function buildFactoryEnvironmentGroup(
       envGroup.add(crown);
     }
   }
-  // Low concrete site perimeter wall + steel rail
+  // Visible concrete site perimeter wall + steel rail matching walkthrough outer boundary
   envGroup.add(createBoxPart(L + fenceOffset * 2, 1.8, 0.25, fenceMat, L / 2, 0.75, -fenceOffset, false));
   envGroup.add(createBoxPart(L + fenceOffset * 2, 1.8, 0.25, fenceMat, L / 2, 0.75, W + fenceOffset, false));
   envGroup.add(createBoxPart(0.25, 1.8, W + fenceOffset * 2, fenceMat, -fenceOffset, 0.75, W / 2, false));
@@ -1386,25 +1402,22 @@ export function buildFactoryEnvironmentGroup(
   const safetyFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
   const drumMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5, metalness: 0.65 });
 
-  const gateW = isMega ? 8.0 : Math.min(5.0, L * 0.22);
-  const gateH = Math.min(5.2, roofH * 0.68);
-
-  // North wall (with wide central open gate so you can walk out North too!)
+  // North wall (exact openings from getResolvedWallOpenings — solid if no north door exists!)
   addWallWithOpenGates(
     envGroup, L, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
-    [{ center: L * 0.5, width: gateW, height: gateH }],
+    resolvedGates.north,
     'x', -0.11, 0.14
   );
-  // West wall (with open loading bay gate)
+  // West wall (exact openings from getResolvedWallOpenings)
   addWallWithOpenGates(
     envGroup, W, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
-    [{ center: W * 0.72, width: Math.min(gateW, W * 0.25), height: gateH }],
+    resolvedGates.west,
     'z', -0.11, 0.14
   );
-  // East wall (with open dispatch bay gate)
+  // East wall (exact openings from getResolvedWallOpenings)
   addWallWithOpenGates(
     envGroup, W, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
-    [{ center: W * 0.42, width: Math.min(gateW, W * 0.25), height: gateH }],
+    resolvedGates.east,
     'z', L + 0.11, -0.14
   );
 
@@ -1447,16 +1460,10 @@ export function buildFactoryEnvironmentGroup(
   }
 
   if (isWalkMode) {
-    // South wall with 2 wide OPEN walkable hangar doors so you can walk straight out into the sunshine!
-    const southGates = isMega
-      ? [
-          { center: L * 0.32, width: gateW + 2, height: gateH },
-          { center: L * 0.72, width: gateW + 2, height: gateH },
-        ]
-      : [{ center: L * 0.5, width: gateW, height: gateH }];
+    // South wall with exact openings from getResolvedWallOpenings — 100% aligned with walkthrough collision!
     addWallWithOpenGates(
       envGroup, L, roofH, 0.22, steelWallMat, lowerDadoMat, safetyFrameMat, drumMat,
-      southGates,
+      resolvedGates.south,
       'x', W + 0.11, -0.14
     );
 

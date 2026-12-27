@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildProjectFromCadGeometry,
   formatCadErrorMessage,
   parseDxfToProject,
 } from '../src/engineering/cadLayoutImporter';
+import { computePdfPointsToMetersScale } from '../src/engineering/pdfLayoutImporter';
 import { auditProjectAndSimulationIntegrity } from '../src/engineering/aiAuditEngine';
 import { tryParseLargeMultiDeptPromptOffline } from '../src/engineering/aiLineArchitect';
 import { executeAiCommands } from '../src/engineering/aiAgentController';
@@ -14,6 +16,9 @@ import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
 import {
   HUMAN_SPRINT_SPEED_MPS,
   HUMAN_WALK_SPEED_MPS,
+  findSafeWalkSpawn,
+  getResolvedWallOpenings,
+  getSiteFenceOffset,
   resolveWalkCollision,
 } from '../src/three/walkCollision';
 import { ProjectData } from '../src/types/project';
@@ -217,3 +222,210 @@ test('QA #11: Product with no route is rejected by validator with MISSING_PRODUC
     'Must emit MISSING_PRODUCTION_ROUTE error for a product with no stages'
   );
 });
+
+test('QA R2 #1: Vector PDF with SCALE 1:200 preserves ptToM scale (~75x47m, 2.5x1.5m presses) instead of 10x overscaling to 600x400m', () => {
+  const ptToM = computePdfPointsToMetersScale(1191, 842, ['FACTORY FLOOR PLAN', 'SCALE 1:200']);
+  assert.ok(Math.abs(ptToM - 0.0705556) < 0.001, `Expected 1:200 ptToM ~0.0706, got ${ptToM}`);
+
+  // 80 presses (2.5m x 1.5m in real world -> ~35.4pt x 21.3pt on 1:200 sheet) spanning ~72m x 44m (~1020pt x 624pt)
+  const rawBoxes = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 10; c++) {
+      rawBoxes.push({
+        cx: 80 + c * 105,
+        cy: 80 + r * 80,
+        w: 2.5 / ptToM,
+        h: 1.5 / ptToM,
+        rotationDeg: 0,
+        layer: 'PDF_VECTOR',
+        label: `Press ${r * 10 + c + 1}`,
+        source: 'pdf_vector' as const,
+      });
+    }
+  }
+
+  const res = buildProjectFromCadGeometry({
+    name: 'plan_200x120',
+    rawBoxes,
+    rawTexts: [],
+    unitScaleToMeters: ptToM,
+    detectedUnit: 'm',
+    hasExplicitUnitHeader: true,
+    preserveBaseScale: true,
+    format: 'pdf',
+    invertY: false,
+  });
+
+  assert.ok(
+    res.project.factory.lengthM >= 68 && res.project.factory.lengthM <= 84,
+    `PDF 1:200 hall length should be ~75m, not clamped 600m; got ${res.project.factory.lengthM}m`
+  );
+  assert.ok(
+    res.project.factory.widthM >= 40 && res.project.factory.widthM <= 54,
+    `PDF 1:200 hall width should be ~47m, not clamped 400m; got ${res.project.factory.widthM}m`
+  );
+  assert.equal(res.unitWasGuessed, false, 'Explicit SCALE 1:200 should not be flagged as auto-inferred');
+  const firstPress = res.project.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation')!;
+  assert.ok(
+    Math.abs(firstPress.geometry.dimensions.length - 2.5) < 0.25 &&
+      Math.abs(firstPress.geometry.dimensions.width - 1.5) < 0.25,
+    `Press footprint should stay ~2.5x1.5m, got ${firstPress.geometry.dimensions.length}x${firstPress.geometry.dimensions.width}m`
+  );
+
+  // Oversized drawing exceeding 600x400m ceiling MUST surface an explicit clamp warning (never hide silently)
+  const hugeBoxes = [
+    { cx: 10, cy: 10, w: 4, h: 3, rotationDeg: 0, layer: 'M', label: 'M1', source: 'polyline' as const },
+    { cx: 950, cy: 650, w: 4, h: 3, rotationDeg: 0, layer: 'M', label: 'M2', source: 'polyline' as const },
+  ];
+  const clampedRes = buildProjectFromCadGeometry({
+    name: 'oversized',
+    rawBoxes: hugeBoxes,
+    rawTexts: [],
+    unitScaleToMeters: 1,
+    detectedUnit: 'm',
+    hasExplicitUnitHeader: true,
+    format: 'dxf',
+  });
+  assert.ok(
+    (clampedRes.warningsEn || []).some((w) => /exceeded the 600m × 400m/i.test(w)),
+    'Must emit explicit scale/clamp warning when raw span exceeds 600x400m'
+  );
+});
+
+test('QA R2 #2: Shared wall openings align 100% with [offsetM, offsetM+widthM], site fence matches getSiteFenceOffset, and conveyor contact slides smoothly', () => {
+  const dac = createDesertAirCoolerProject();
+  const dacGates = getResolvedWallOpenings(dac.factory);
+  // Desert Air Cooler has only windows on North -> 0 walkable doors on North, South Main Entrance [14.0, 16.4]
+  assert.equal(dacGates.north.length, 0, 'North wall has only windows so it must have 0 walkable gates');
+  assert.equal(dacGates.south.length, 1);
+  assert.ok(Math.abs(dacGates.south[0].start - 14.0) < 0.05 && Math.abs(dacGates.south[0].end - 16.4) < 0.05);
+
+  // Entire South doorway [14.0, 16.4] must be passable (both left side x=14.2 and right side x=16.0!)
+  const passLeft = resolveWalkCollision({
+    prevX: 14.2,
+    prevZ: 19.5,
+    targetX: 14.2,
+    targetZ: 20.6,
+    currentFloor: 1,
+    factory: dac.factory,
+    layoutObjects: dac.layoutObjects,
+  });
+  assert.ok(passLeft.z > 20.2, `Left side of South door (x=14.2) must pass outside, got z=${passLeft.z}`);
+
+  const passRight = resolveWalkCollision({
+    prevX: 16.0,
+    prevZ: 19.5,
+    targetX: 16.0,
+    targetZ: 20.6,
+    currentFloor: 1,
+    factory: dac.factory,
+    layoutObjects: dac.layoutObjects,
+  });
+  assert.ok(passRight.z > 20.2, `Right side of South door (x=16.0) must pass outside, got z=${passRight.z}`);
+
+  // Blank South wall outside [14.0, 16.4] (e.g. x=13.0 or x=17.2) must block
+  const blockBlank = resolveWalkCollision({
+    prevX: 13.0,
+    prevZ: 19.4,
+    targetX: 13.0,
+    targetZ: 20.6,
+    currentFloor: 1,
+    factory: dac.factory,
+    layoutObjects: dac.layoutObjects,
+  });
+  assert.ok(blockBlank.z < 20.0, `Blank South wall at x=13.0 must block, got z=${blockBlank.z}`);
+
+  // Reference Mega-Factory South loading bay [75, 84] must pass at BOTH x=76 and x=83
+  const mega = createMegaFactoryReferenceProject();
+  const megaRightDoor = resolveWalkCollision({
+    prevX: 83.0,
+    prevZ: 150.5,
+    targetX: 83.0,
+    targetZ: 151.8,
+    currentFloor: 1,
+    factory: mega.factory,
+    layoutObjects: mega.layoutObjects,
+  });
+  assert.ok(megaRightDoor.z > 151.2, `Mega south bay right half (x=83) must pass outside, got z=${megaRightDoor.z}`);
+
+  // Outdoor clamp must match visible site fence offset
+  const fenceOff = getSiteFenceOffset(dac.factory.lengthM, dac.factory.widthM);
+  const hitFence = resolveWalkCollision({
+    prevX: 15,
+    prevZ: dac.factory.widthM + fenceOff - 2,
+    targetX: 15,
+    targetZ: dac.factory.widthM + fenceOff + 10,
+    currentFloor: 1,
+    factory: dac.factory,
+    layoutObjects: dac.layoutObjects,
+  });
+  assert.ok(
+    hitFence.z <= dac.factory.widthM + fenceOff && hitFence.z >= dac.factory.widthM + fenceOff - 1.0,
+    `Outdoor walker should stop cleanly at visible site fence (${dac.factory.widthM + fenceOff}m), got z=${hitFence.z}`
+  );
+
+  // Smooth sliding along the Desert Air Cooler conveyor (walking diagonally into it must slide along X, not pin)
+  let px = 10.0;
+  let pz = 10.8;
+  for (let step = 0; step < 20; step++) {
+    const res = resolveWalkCollision({
+      prevX: px,
+      prevZ: pz,
+      targetX: px + 0.14,
+      targetZ: pz - 0.1,
+      currentFloor: 1,
+      factory: dac.factory,
+      layoutObjects: dac.layoutObjects,
+    });
+    px = res.x;
+    pz = res.z;
+  }
+  assert.ok(px > 11.5, `Walking diagonally into conveyor should slide smoothly along +X, ended at x=${px.toFixed(2)}`);
+
+  // Safe spawn check
+  const spawn = findSafeWalkSpawn(6.2, 8.6, dac.factory, dac.layoutObjects);
+  const spawnCheck = resolveWalkCollision({
+    prevX: spawn.x,
+    prevZ: spawn.z,
+    targetX: spawn.x,
+    targetZ: spawn.z,
+    currentFloor: 1,
+    factory: dac.factory,
+    layoutObjects: dac.layoutObjects,
+  });
+  assert.equal(spawnCheck.collided, false, 'findSafeWalkSpawn must return a collision-free point');
+});
+
+test('QA R2 #6: Built-in AI builds exactly 100 stations (not 106) for 4 lines x 25 stages even when prompt mentions plastic/sheet words', async () => {
+  const promptWithExtraKeywords =
+    'صمم مصنع أجهزة بلاستيك وصاج 180×90 متر فيه 4 خطوط إنتاج، 25 مرحلة في كل خط، 120 عامل، 3 ورديات، 12,000 وحدة في الوردية';
+  const parsed = tryParseLargeMultiDeptPromptOffline(promptWithExtraKeywords, true);
+  assert.ok(parsed, 'Must parse 4x25 prompt offline');
+
+  let activeProj: ProjectData = createDesertAirCoolerProject();
+  await executeAiCommands(parsed.actions.filter((a) => a.type === 'build_master_plan'), {
+    getProject: () => activeProj,
+    getLanguage: () => 'ar',
+    setActiveModule: () => {},
+    setViewportMode: () => {},
+    setDecisionLabTab: () => {},
+    setGuidedModeOpen: () => {},
+    setSpaghettiOverlayEnabled: () => {},
+    setWalkMode3D: () => {},
+    setLanguage: () => {},
+    setLatestMonteCarloReport: () => {},
+    setLatestTocReport: () => {},
+    importProjectJson: async (raw) => {
+      activeProj = JSON.parse(raw) as ProjectData;
+      return true;
+    },
+    runFullShiftSimulation: async () => null,
+    addScenario: () => {},
+    autoFixIssues: () => {},
+    commitProjectEdit: (fn) => fn(activeProj),
+  });
+
+  const machines = activeProj.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation');
+  assert.equal(machines.length, 100, `Expected exactly 4 x 25 = 100 stations (no extra 6 default machines), got ${machines.length}`);
+});
+

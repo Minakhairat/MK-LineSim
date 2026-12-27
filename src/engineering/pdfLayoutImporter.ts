@@ -768,6 +768,16 @@ export async function parsePdfLayoutToProject(params: {
     );
   }
 
+  const hasExplicitPdfScale = Boolean(
+    detectedScaleDenom ||
+      (extracted &&
+        estimateMetersPerPointFromDimensionTexts(
+          extracted.pageWidthPt,
+          extracted.pageHeightPt,
+          extracted.rawTexts
+        ))
+  );
+
   if (isDenseAutoCadPdf && semanticBoxes.length >= 4) {
     return buildProjectFromCadGeometry({
       name: cleanName,
@@ -775,6 +785,9 @@ export async function parsePdfLayoutToProject(params: {
       rawTexts: [],
       unitScaleToMeters: ptToM,
       detectedUnit: 'm',
+      hasExplicitUnitHeader: hasExplicitPdfScale,
+      preserveBaseScale: true,
+      language: lang,
       format: 'pdf',
       invertY: false,
       blueprintUnderlay,
@@ -794,6 +807,9 @@ export async function parsePdfLayoutToProject(params: {
     rawTexts: mergedTexts.length > 0 ? mergedTexts : extracted.rawTexts,
     unitScaleToMeters: ptToM,
     detectedUnit: 'm',
+    hasExplicitUnitHeader: hasExplicitPdfScale,
+    preserveBaseScale: true,
+    language: lang,
     format: 'pdf',
     invertY: false,
     blueprintUnderlay,

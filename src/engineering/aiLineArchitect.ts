@@ -1630,73 +1630,82 @@ export function tryParseLargeMultiDeptPromptOffline(
   const coreY1 = hallW - 6;
 
   let cursorY = coreY0 + 4;
+  const hasExplicitLineStageGrid = numAssemblyLines >= 1 && stagesPerLine >= 1;
 
-  // Injection Molding Bay
+  // Injection Molding Bay (do NOT add 6 default machines on top of an explicit N-lines × M-stages prompt unless an explicit injection count was requested)
   if (hasInjection) {
-    const injCount =
-      extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين[ةه]|ماكينات|مكن[ةه]|مكنات)?\s*(?:حقن|injection)/i]) ??
-      6;
-    const clampedInj = Math.max(2, Math.min(14, injCount));
-    const spacingX = Math.min(7.5, Math.max(3.6, coreSpanX / (clampedInj + 0.5)));
-    for (let i = 0; i < clampedInj; i++) {
-      items.push({
-        label: `Mc ${600 - (i % 4) * 100}T Injection #${i + 1}`,
-        layer: 'injection',
-        cx: Number((coreX0 + 3 + i * spacingX).toFixed(1)),
-        cy: Number(cursorY.toFixed(1)),
-        w: 2.8,
-        h: 5.5,
-        rotationDeg: 90,
-      });
+    const explicitInjCount = extractNumberBeforeOrAfter(norm, [
+      /(\d{1,2})\s*(?:ماكين[ةه]|ماكينات|مكن[ةه]|مكنات)?\s*(?:حقن|injection)/i,
+    ]);
+    const injCount = explicitInjCount ?? (hasExplicitLineStageGrid ? 0 : 6);
+    const clampedInj = injCount > 0 ? Math.max(2, Math.min(14, injCount)) : 0;
+    if (clampedInj > 0) {
+      const spacingX = Math.min(7.5, Math.max(3.6, coreSpanX / (clampedInj + 0.5)));
+      for (let i = 0; i < clampedInj; i++) {
+        items.push({
+          label: `Mc ${600 - (i % 4) * 100}T Injection #${i + 1}`,
+          layer: 'injection',
+          cx: Number((coreX0 + 3 + i * spacingX).toFixed(1)),
+          cy: Number(cursorY.toFixed(1)),
+          w: 2.8,
+          h: 5.5,
+          rotationDeg: 90,
+        });
+      }
+      cursorY += 10;
     }
-    cursorY += 10;
   }
 
   // Presses & Welding / CNC Fabrication Bay
   if (hasPress || hasWelding || hasCnc) {
-    const pressN = hasPress
-      ? Math.min(8, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:مكبس|مكابس|تناي|press)/i]) ?? 3)
-      : 0;
-    const weldN = hasWelding
-      ? Math.min(10, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:لحام|بناط|weld)/i]) ?? 4)
-      : 0;
-    const cncN = hasCnc
-      ? Math.min(8, extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:cnc|مخرط|فريز|ليزر)/i]) ?? 3)
-      : 0;
+    const explicitPressN = hasPress
+      ? extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:مكبس|مكابس|تناي|press)/i])
+      : undefined;
+    const explicitWeldN = hasWelding
+      ? extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:لحام|بناط|weld)/i])
+      : undefined;
+    const explicitCncN = hasCnc
+      ? extractNumberBeforeOrAfter(norm, [/(\d{1,2})\s*(?:ماكين|مكن)?\s*(?:cnc|مخرط|فريز|ليزر)/i])
+      : undefined;
+    const pressN = hasPress ? Math.min(8, explicitPressN ?? (hasExplicitLineStageGrid ? 0 : 3)) : 0;
+    const weldN = hasWelding ? Math.min(10, explicitWeldN ?? (hasExplicitLineStageGrid ? 0 : 4)) : 0;
+    const cncN = hasCnc ? Math.min(8, explicitCncN ?? (hasExplicitLineStageGrid ? 0 : 3)) : 0;
     const totalFab = pressN + weldN + cncN;
-    const spacingX = Math.min(6.5, Math.max(3.2, coreSpanX / (totalFab + 0.5)));
-    let fi = 0;
-    for (let p = 0; p < pressN; p++) {
-      items.push({
-        label: isAr ? `مكبس صاج ${p + 1}` : `Hydraulic Press ${p + 1}`,
-        layer: 'press',
-        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
-        cy: Number(cursorY.toFixed(1)),
-        w: 2.6,
-        h: 2.0,
-      });
+    if (totalFab > 0) {
+      const spacingX = Math.min(6.5, Math.max(3.2, coreSpanX / (totalFab + 0.5)));
+      let fi = 0;
+      for (let p = 0; p < pressN; p++) {
+        items.push({
+          label: isAr ? `مكبس صاج ${p + 1}` : `Hydraulic Press ${p + 1}`,
+          layer: 'press',
+          cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+          cy: Number(cursorY.toFixed(1)),
+          w: 2.6,
+          h: 2.0,
+        });
+      }
+      for (let w = 0; w < weldN; w++) {
+        items.push({
+          label: isAr ? `ماكينة لحام ${w + 1}` : `Spot Welder ${w + 1}`,
+          layer: 'welder',
+          cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+          cy: Number(cursorY.toFixed(1)),
+          w: 2.2,
+          h: 1.8,
+        });
+      }
+      for (let c = 0; c < cncN; c++) {
+        items.push({
+          label: `CNC Cell ${c + 1}`,
+          layer: 'cnc',
+          cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
+          cy: Number(cursorY.toFixed(1)),
+          w: 2.5,
+          h: 2.0,
+        });
+      }
+      cursorY += 8.5;
     }
-    for (let w = 0; w < weldN; w++) {
-      items.push({
-        label: isAr ? `ماكينة لحام ${w + 1}` : `Spot Welder ${w + 1}`,
-        layer: 'welder',
-        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
-        cy: Number(cursorY.toFixed(1)),
-        w: 2.2,
-        h: 1.8,
-      });
-    }
-    for (let c = 0; c < cncN; c++) {
-      items.push({
-        label: `CNC Cell ${c + 1}`,
-        layer: 'cnc',
-        cx: Number((coreX0 + 3 + fi++ * spacingX).toFixed(1)),
-        cy: Number(cursorY.toFixed(1)),
-        w: 2.5,
-        h: 2.0,
-      });
-    }
-    cursorY += 8.5;
   }
 
   // Epoxy / Paint Curing Line

@@ -126,6 +126,15 @@ interface AppState {
   simActiveRequestId: string | null;
   /** True when the project was edited after the last simulation run so displayed KPIs are stale. */
   resultsStale: boolean;
+  /** Blocking modal error shown when simulation cannot start (e.g. a product has no route assigned). */
+  simBlockedError: {
+    code: string;
+    titleEn: string;
+    titleAr: string;
+    detailEn: string;
+    detailAr: string;
+    targetType?: string;
+  } | null;
 
   // Decision Lab & Guided Mode shared state (controllable by UI & AI Agent)
   decisionLabTab: DecisionLabTabId;
@@ -142,6 +151,7 @@ interface AppState {
   setToast: (text: string, type?: 'info' | 'error' | 'success') => void;
   clearToast: () => void;
   clearImportError: () => void;
+  clearSimBlockedError: () => void;
   setTheme: (theme: AppTheme) => void;
   setLanguage: (lang: AppLanguage) => void;
   setActiveModule: (mod: WorkspaceModuleId) => void;
@@ -321,6 +331,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   simWorkerProgressPct: 0,
   simActiveRequestId: null,
   resultsStale: false,
+  simBlockedError: null,
 
   decisionLabTab: 'monteCarlo',
   latestMonteCarloReport: null,
@@ -420,6 +431,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   clearToast: () => set({ toastMessage: null }),
   clearImportError: () => set({ lastImportError: null }),
+  clearSimBlockedError: () => set({ simBlockedError: null }),
 
   setTheme: (theme) => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -1395,6 +1407,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   startSimulation: () => {
     let { project, validationIssues, setToast, language, commitProjectEdit } = get();
 
+    // Hard-block immediately if stages exist and ANY product has no assigned production route
+    if (project.stages.length > 0 && project.products.length > 0) {
+      const preIssues = validateProject(project);
+      const missingRouteErr = preIssues.find(
+        (i) =>
+          i.severity === 'error' &&
+          (i.code === 'MISSING_PRODUCTION_ROUTE' || i.code === 'MISSING_FLOWCHART_ENTRY')
+      );
+      if (missingRouteErr) {
+        const msg = language === 'ar' ? missingRouteErr.messageAr || missingRouteErr.message : missingRouteErr.message;
+        set({
+          validationIssues: preIssues,
+          simBlockedError: {
+            code: missingRouteErr.code,
+            titleEn: 'Simulation Blocked — Product Has No Route',
+            titleAr: 'تم إيقاف المحاكاة — يوجد منتج بدون مسار إنتاج',
+            detailEn: missingRouteErr.message,
+            detailAr: missingRouteErr.messageAr || missingRouteErr.message,
+            targetType: 'product',
+          },
+        });
+        setToast(
+          language === 'ar' ? `لا يمكن بدء المحاكاة: ${msg}` : `Cannot start simulation: ${msg}`,
+          'error'
+        );
+        return;
+      }
+    }
+
     // Auto-wire seamlessly only when not in manual Flowchart mode
     const isManualFlow = project.products[0]?.routingMode === 'manual';
     if (isManualFlow) {
@@ -1412,7 +1453,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         hasFloorEquip &&
         (project.stages.length === 0 ||
           project.products.length === 0 ||
-          project.products[0].routeStageIds.length === 0 ||
           hasStageWithoutWorker(project))
       ) {
         const wired = autoWireProjectForSimulation(project).updated;
@@ -1439,7 +1479,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ validationIssues });
     const errors = validationIssues.filter((i) => i.severity === 'error');
     if (errors.length > 0) {
-      const msg = language === 'ar' ? errors[0].messageAr || errors[0].message : errors[0].message;
+      const err0 = errors[0];
+      const msg = language === 'ar' ? err0.messageAr || err0.message : err0.message;
+      set({
+        simBlockedError: {
+          code: err0.code,
+          titleEn: 'Simulation Blocked by Validation Error',
+          titleAr: 'تم إيقاف المحاكاة بسبب خطأ هندسي',
+          detailEn: err0.message,
+          detailAr: err0.messageAr || err0.message,
+          targetType: err0.targetType,
+        },
+      });
       setToast(
         language === 'ar' ? `لا يمكن بدء المحاكاة: ${msg}` : `Cannot start simulation: ${msg}`,
         'error'
@@ -1454,6 +1505,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simSnapshot: { ...snap, status: 'running' },
       simAllEvents: engine.getAllEvents(),
       resultsStale: false,
+      simBlockedError: null,
     });
   },
 
@@ -1472,8 +1524,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       const gateState = get();
       const gateErrors = validateProject(gateState.project).filter((i) => i.severity === 'error');
       if (gateErrors.length > 0) {
-        const gmsg =
-          gateState.language === 'ar' ? gateErrors[0].messageAr || gateErrors[0].message : gateErrors[0].message;
+        const err0 = gateErrors[0];
+        const gmsg = gateState.language === 'ar' ? err0.messageAr || err0.message : err0.message;
+        set({
+          simBlockedError: {
+            code: err0.code,
+            titleEn: 'Simulation Blocked by Validation Error',
+            titleAr: 'تم إيقاف المحاكاة بسبب خطأ هندسي',
+            detailEn: err0.message,
+            detailAr: err0.messageAr || err0.message,
+            targetType: err0.targetType,
+          },
+        });
         gateState.setToast(
           gateState.language === 'ar' ? `لا يمكن تشغيل المحاكاة: ${gmsg}` : `Cannot run simulation: ${gmsg}`,
           'error'
@@ -1482,7 +1544,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     simEngine.status = 'running';
-    set({ simSnapshot: { ...simEngine.getSnapshot(), status: 'running' } });
+    set({ simSnapshot: { ...simEngine.getSnapshot(), status: 'running' }, simBlockedError: null });
   },
 
   stopSimulation: () => {
@@ -1507,6 +1569,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simSnapshot: engine.getSnapshot(),
       simAllEvents: [],
       resultsStale: false,
+      simBlockedError: null,
     });
   },
 
@@ -1516,8 +1579,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       const gateState = get();
       const gateErrors = validateProject(gateState.project).filter((i) => i.severity === 'error');
       if (gateErrors.length > 0) {
-        const gmsg =
-          gateState.language === 'ar' ? gateErrors[0].messageAr || gateErrors[0].message : gateErrors[0].message;
+        const err0 = gateErrors[0];
+        const gmsg = gateState.language === 'ar' ? err0.messageAr || err0.message : err0.message;
+        set({
+          simBlockedError: {
+            code: err0.code,
+            titleEn: 'Simulation Blocked by Validation Error',
+            titleAr: 'تم إيقاف المحاكاة بسبب خطأ هندسي',
+            detailEn: err0.message,
+            detailAr: err0.messageAr || err0.message,
+            targetType: err0.targetType,
+          },
+        });
         gateState.setToast(
           gateState.language === 'ar' ? `لا يمكن تشغيل المحاكاة: ${gmsg}` : `Cannot run simulation: ${gmsg}`,
           'error'
@@ -1535,6 +1608,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       simEngine,
       simSnapshot: { ...snap, status: simEngine.status },
       simAllEvents: simEngine.getAllEvents(),
+      simBlockedError: null,
     });
   },
 
@@ -1586,6 +1660,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   runFullShiftSimulation: async () => {
     let { project, validationIssues, setToast, language, commitProjectEdit } = get();
 
+    // Hard-block immediately if stages exist and ANY product has no assigned production route
+    if (project.stages.length > 0 && project.products.length > 0) {
+      const preIssues = validateProject(project);
+      const missingRouteErr = preIssues.find(
+        (i) =>
+          i.severity === 'error' &&
+          (i.code === 'MISSING_PRODUCTION_ROUTE' || i.code === 'MISSING_FLOWCHART_ENTRY')
+      );
+      if (missingRouteErr) {
+        const msg = language === 'ar' ? missingRouteErr.messageAr || missingRouteErr.message : missingRouteErr.message;
+        set({
+          validationIssues: preIssues,
+          simBlockedError: {
+            code: missingRouteErr.code,
+            titleEn: 'Simulation Blocked — Product Has No Route',
+            titleAr: 'تم إيقاف المحاكاة — يوجد منتج بدون مسار إنتاج',
+            detailEn: missingRouteErr.message,
+            detailAr: missingRouteErr.messageAr || missingRouteErr.message,
+            targetType: 'product',
+          },
+        });
+        setToast(
+          language === 'ar' ? `خطأ في التحقق: ${msg}` : `Validation error: ${msg}`,
+          'error'
+        );
+        return null;
+      }
+    }
+
     const isManualFlow = project.products[0]?.routingMode === 'manual';
     if (isManualFlow) {
       const imported = importFlowchartToSimulationData(project).updated;
@@ -1602,7 +1705,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         hasFloorEquip &&
         (project.stages.length === 0 ||
           project.products.length === 0 ||
-          project.products[0].routeStageIds.length === 0 ||
           hasStageWithoutWorker(project))
       ) {
         const wired = autoWireProjectForSimulation(project).updated;
@@ -1629,7 +1731,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ validationIssues });
     const errors = validationIssues.filter((i) => i.severity === 'error');
     if (errors.length > 0) {
-      const msg = language === 'ar' ? errors[0].messageAr || errors[0].message : errors[0].message;
+      const err0 = errors[0];
+      const msg = language === 'ar' ? err0.messageAr || err0.message : err0.message;
+      set({
+        simBlockedError: {
+          code: err0.code,
+          titleEn: 'Simulation Blocked by Validation Error',
+          titleAr: 'تم إيقاف المحاكاة بسبب خطأ هندسي',
+          detailEn: err0.message,
+          detailAr: err0.messageAr || err0.message,
+          targetType: err0.targetType,
+        },
+      });
       setToast(
         language === 'ar' ? `خطأ في التحقق: ${msg}` : `Validation error: ${msg}`,
         'error'
@@ -1637,7 +1750,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return null;
     }
     const requestId = `sim_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    set({ simWorkerBusy: true, simWorkerProgressPct: 0, simActiveRequestId: requestId });
+    set({ simWorkerBusy: true, simWorkerProgressPct: 0, simActiveRequestId: requestId, simBlockedError: null });
     try {
       // Single authoritative simulation execution inside Web Worker (zero duplicate main-thread run)
       const output = await runFullSimulationInWorker(project, {

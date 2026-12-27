@@ -332,10 +332,20 @@ export const AnalyticsModule: React.FC = () => {
               label: isAr ? 'معدل الإنتاج السليم (Good/س)' : 'Good Throughput',
               val: `${k.hourlyOutput.toFixed(1)} ${isAr ? 'سليم/س' : 'good u/hr'}`,
               sub: (() => {
-                const schedHrs = (k.scheduledProductionTimeSec ?? project.simulationConfig.durationSec) / 3600;
+                const schedHrs = Math.max(
+                  1e-6,
+                  (k.scheduledProductionTimeSec ?? project.simulationConfig.durationSec) / 3600
+                );
+                const totalRate = k.actualProduction / schedHrs;
+                const totalPart =
+                  k.actualProduction !== k.goodUnits
+                    ? isAr
+                      ? ` · إجمالي: ${totalRate.toFixed(1)} وحدة/س`
+                      : ` · Total: ${totalRate.toFixed(1)} u/hr`
+                    : '';
                 return isAr
-                  ? `${k.goodUnits} سليم ÷ ${schedHrs.toFixed(1)}س مجدولة · الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث`
-                  : `${k.goodUnits} good ÷ ${schedHrs.toFixed(1)}h scheduled · Cycle: ${k.avgCycleTimeSec.toFixed(1)}s`;
+                  ? `${k.goodUnits} سليم ÷ ${schedHrs.toFixed(1)}س مجدولة${totalPart} · الدورة: ${k.avgCycleTimeSec.toFixed(1)}ث`
+                  : `${k.goodUnits} good ÷ ${schedHrs.toFixed(1)}h scheduled${totalPart} · Cycle: ${k.avgCycleTimeSec.toFixed(1)}s`;
               })(),
             },
             {

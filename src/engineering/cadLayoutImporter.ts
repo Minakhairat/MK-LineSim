@@ -667,6 +667,7 @@ export function inferCadUnitScale(params: {
   baseScale: number;
   baseUnit: CadImportSummary['detectedUnit'];
   hasExplicitUnitHeader?: boolean;
+  preserveBaseScale?: boolean;
   unitOverride?: CadUnitOption;
   explicitHallDims?: { lengthM: number; widthM: number };
 }): {
@@ -686,6 +687,13 @@ export function inferCadUnitScale(params: {
       scale: params.baseScale > 0 ? params.baseScale : 1,
       unit: params.baseUnit,
       unitSource: 'header',
+    };
+  }
+  if (params.preserveBaseScale && params.baseScale > 0) {
+    return {
+      scale: params.baseScale,
+      unit: params.baseUnit,
+      unitSource: params.hasExplicitUnitHeader ? 'header' : 'inferred',
     };
   }
   if (params.hasExplicitUnitHeader && params.baseScale > 0) {
@@ -894,6 +902,7 @@ export function buildProjectFromCadGeometry(params: {
   detectedUnit: CadImportSummary['detectedUnit'];
   format: CadImportSummary['format'];
   hasExplicitUnitHeader?: boolean;
+  preserveBaseScale?: boolean;
   unitOverride?: CadUnitOption;
   language?: 'en' | 'ar';
   invertY?: boolean;
@@ -963,6 +972,7 @@ export function buildProjectFromCadGeometry(params: {
     );
   }
 
+  const preserveBase = Boolean(params.preserveBaseScale || format === 'pdf');
   const spanRaw = Math.max(maxX - minX, maxY - minY);
   const inferred = inferCadUnitScale({
     boxes: filteredInputBoxes,
@@ -970,6 +980,7 @@ export function buildProjectFromCadGeometry(params: {
     baseScale: unitScaleToMeters > 0 ? unitScaleToMeters : 1,
     baseUnit: detectedUnit,
     hasExplicitUnitHeader: params.hasExplicitUnitHeader,
+    preserveBaseScale: preserveBase,
     unitOverride: params.unitOverride,
     explicitHallDims: params.explicitHallDims,
   });
@@ -982,6 +993,7 @@ export function buildProjectFromCadGeometry(params: {
 
   // Self-check: if an inferred cm/mm scale shrank >60% of candidate boxes below 0.4m, test meters before dropping them!
   if (
+    !preserveBase &&
     unitSource === 'inferred' &&
     scale < 1 &&
     filteredInputBoxes.length >= 6 &&
@@ -1407,6 +1419,20 @@ export function buildProjectFromCadGeometry(params: {
   const warningsAr: string[] = [];
   const warningsEn: string[] = [];
 
+  const rawHallSpanL = rawSpanXM + marginM * 2;
+  const rawHallSpanW = rawSpanYM + marginM * 2;
+  const wasClampedToCeiling =
+    !params.explicitHallDims && (rawHallSpanL > 600.5 || rawHallSpanW > 400.5);
+
+  if (wasClampedToCeiling) {
+    warningsAr.push(
+      `تنبيه المقياس والأبعاد: امتداد المخطط المحسوب (${Math.round(rawHallSpanL)}م × ${Math.round(rawHallSpanW)}م) تجاوز الحد الأقصى 600م × 400م وتم تقليصه إلى ${hallLengthM}م × ${hallWidthM}م (${Math.round(fitScale * 100)}%). راجع وحدة القياس أو مقياس الرسم قبل الاعتماد على التخطيط.`
+    );
+    warningsEn.push(
+      `Scale/size alert: computed drawing span (${Math.round(rawHallSpanL)}m × ${Math.round(rawHallSpanW)}m) exceeded the 600m × 400m hall limit and was scaled down to ${hallLengthM}m × ${hallWidthM}m (${Math.round(fitScale * 100)}%). Verify drawing units or PDF scale before relying on this layout.`
+    );
+  }
+
   if (unitWasGuessed) {
     warningsAr.push(
       `تنبيه المقياس: الملف لا يحتوي على وحدة رسم صريحة — تم تقدير الوحدة كـ "${unit}" (أبعاد ${hallLengthM}م × ${hallWidthM}م). لو المخطط بوحدة أخرى (متر/سم/مم/قدم)، اختر الوحدة واضغط "إعادة الاستيراد".`
@@ -1446,8 +1472,12 @@ export function buildProjectFromCadGeometry(params: {
 
   const importNotes =
     warningsEn.length > 0
-      ? warningsEn.map((msg, idx) =>
-          idx === 0 && unitWasGuessed ? `CAD_UNIT_INFERRED: ${msg}` : `CAD_ITEMS_DROPPED: ${msg}`
+      ? warningsEn.map((msg) =>
+          msg.startsWith('Scale/size alert:')
+            ? `CAD_SCALE_CLAMPED: ${msg}`
+            : msg.startsWith('Scale notice:')
+            ? `CAD_UNIT_INFERRED: ${msg}`
+            : `CAD_ITEMS_DROPPED: ${msg}`
         )
       : undefined;
 
