@@ -2,7 +2,6 @@ import { generatedInputCodes, reliabilityConflictText, reliabilityUnknownText, R
 import { betaLimitsText } from './betaLimits';
 import { mostLoadedUtilText } from './bottleneckLabel';
 import { formatBeltSpeed, leadTimeText, scenarioWorkerCountUnreliable, scenarioWorkerMismatchNotice } from './units';
-import { jsPDF } from 'jspdf';
 import { ProjectData, SimulationResult } from '../types/project';
 import { formatDuration } from './units';
 import { downloadBlob, downloadDataUrl, rasterize2DSvgCanvas, sanitizeFilename } from './mediaCapture';
@@ -12,6 +11,12 @@ import { computeShiftEconomics, formatCurrency } from '../engineering/economicsE
 import type { MonteCarloReport } from '../engineering/monteCarloEngine';
 import type { FleetLogisticsReport } from '../engineering/fleetLogisticsEngine';
 import type { PlantCalibrationReport } from '../engineering/calibrationEngine';
+import { buildRunProvenanceMetadata, MODELLING_LIMITS_EN } from './appVersion';
+
+async function loadJsPdf() {
+  const mod = await import('jspdf');
+  return mod.jsPDF;
+}
 
 export interface PdfExportOptions {
   orientation: 'landscape' | 'portrait';
@@ -197,12 +202,13 @@ function drawReportChrome(
   return used;
 }
 
-function appendCanvasPagesToPdf(
+async function appendCanvasPagesToPdf(
   canvases: HTMLCanvasElement[],
   opts: PdfExportOptions,
   filename: string
-): void {
-  const doc = new jsPDF({
+): Promise<void> {
+  const JsPDF = await loadJsPdf();
+  const doc = new JsPDF({
     orientation: opts.orientation,
     unit: 'mm',
     format: opts.paperSize,
@@ -727,7 +733,25 @@ export function exportKpiCanvasPdf(
     pageIdx++;
   }
 
-  appendCanvasPagesToPdf(pages, opts, `${sanitizeFilename(project.name)}_kpi_report.pdf`);
+  if (!opts.isAr) {
+    void buildKpiPdfDocument(project, result, opts).then((doc) => {
+      doc.save(`${sanitizeFilename(project.name)}_kpi_report.pdf`);
+    });
+    return;
+  }
+
+  void (async () => {
+    const doc = await buildKpiPdfDocument(project, result, opts);
+    const pw = doc.internal.pageSize.getWidth();
+    const ph = doc.internal.pageSize.getHeight();
+    // Append Arabic RTL visual pages alongside selectable-text engineering & provenance pages
+    pages.forEach((canvas) => {
+      doc.addPage();
+      const imgData = canvas.toDataURL('image/png');
+      doc.addImage(imgData, 'PNG', 0, 0, pw, ph, undefined, 'FAST');
+    });
+    doc.save(`${sanitizeFilename(project.name)}_kpi_report.pdf`);
+  })();
 }
 
 export function exportScenariosCanvasPdf(project: ProjectData, opts: PdfExportOptions): void {
@@ -1066,5 +1090,352 @@ export function exportExecutiveDecisionPdf(
   }
 
   ctx.restore();
-  appendCanvasPagesToPdf([canvas], opts, `${sanitizeFilename(project.name)}_executive_decision.pdf`);
+  void appendCanvasPagesToPdf([canvas], opts, `${sanitizeFilename(project.name)}_executive_decision.pdf`);
 }
+
+function csvCell(val: unknown): string {
+  const str = String(val ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Package 7 (Items 11, 17, 20): Builds a selectable-text jsPDF document for the KPI & OEE report.
+ * Every figure — Good Units, Scrap, Target & Attainment, OEE (A × P × Q), Steady-State warm-up window,
+ * Replicated N-run Mean ± 95% CI, Little's Law audit, Stage Table, Provenance (seed, replications,
+ * source drawing name & SHA-256 hash, app version, operator, accepted drop count), and Modelling Limits —
+ * is emitted as native selectable vector text via doc.text().
+ */
+export async function buildKpiPdfDocument(
+  project: ProjectData,
+  result: SimulationResult,
+  opts: PdfExportOptions
+) {
+  const JsPDF = await loadJsPdf();
+  const doc = new JsPDF({
+    orientation: opts.orientation,
+    unit: 'mm',
+    format: opts.paperSize,
+  });
+  const k = result.kpis;
+  const prov = result.provenanceRecord ?? buildRunProvenanceMetadata(project, result);
+  const rep = result.replicatedSummary;
+  const ss = result.steadyStateSummary;
+  const econ = computeShiftEconomics(project, result);
+  const pw = doc.internal.pageSize.getWidth();
+  const ph = doc.internal.pageSize.getHeight();
+  const margin = 12;
+  const maxW = pw - margin * 2;
+  let y = 14;
+
+  const ensureSpace = (needMm: number) => {
+    if (y + needMm > ph - 14) {
+      doc.addPage();
+      y = 14;
+    }
+  };
+
+  const addHeading = (text: string) => {
+    ensureSpace(10);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text(text, margin, y);
+    y += 1.5;
+    doc.setDrawColor(203, 213, 225);
+    doc.line(margin, y, pw - margin, y);
+    y += 4.5;
+  };
+
+  const addWrapped = (text: string, fontSize = 8.5, bold = false, rgb: [number, number, number] = [30, 41, 59]) => {
+    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+    doc.setFontSize(fontSize);
+    doc.setTextColor(rgb[0], rgb[1], rgb[2]);
+    const lines = doc.splitTextToSize(text, maxW) as string[];
+    const step = fontSize * 0.42;
+    for (const ln of lines) {
+      ensureSpace(step + 1);
+      doc.text(ln, margin, y);
+      y += step;
+    }
+    y += 1.2;
+  };
+
+  // Title Banner
+  doc.setFillColor(15, 23, 42);
+  doc.rect(0, 0, pw, 18, 'F');
+  doc.setFillColor(220, 38, 38);
+  doc.rect(0, 18, pw, 1.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(255, 255, 255);
+  doc.text('MK LineSim — Consultancy KPI, OEE & Provenance Report (Selectable Text)', margin, 11);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(203, 213, 225);
+  doc.text(`App v${prov.appVersion}  |  Generated: ${prov.generatedAt}`, pw - margin, 11, { align: 'right' });
+  y = 24;
+
+  // Beta limits disclosure
+  addWrapped(`NOTICE: ${betaLimitsText(false)}`, 8, true, [146, 64, 14]);
+
+  // Project & Provenance Audit Trail (Item 17)
+  addHeading('1. Provenance & Audit Trail');
+  addWrapped(
+    `Project: ${project.name}  |  Factory: ${project.factoryName} (${project.factory.lengthM}m x ${project.factory.widthM}m x ${project.factory.heightM}m)`,
+    8.5,
+    true
+  );
+  addWrapped(
+    `App Version: ${prov.appVersion}  |  Operator: ${prov.operatorName}  |  Random Seed: ${prov.seed}  |  Replications: N=${prov.replications}  |  Horizon: ${formatDuration(prov.runHorizonSec)} (${prov.shiftCount} shift(s))  |  Warm-Up Excluded: ${formatDuration(prov.warmupSec)}`
+  );
+  if (prov.sourceFileName || prov.sourceFileHash) {
+    addWrapped(
+      `Source Drawing: ${prov.sourceFileName || 'Manual/Generated'}  |  SHA-256: ${prov.sourceFileHash || 'N/A'}${
+        prov.unscaledLayout ? '  |  STATUS: UNSCALED (assumed scale)' : ''
+      }`
+    );
+  }
+  if ((prov.droppedItemCount ?? 0) > 0) {
+    addWrapped(
+      `Partial CAD Import Record: ${prov.droppedItemCount} object(s) dropped; accepted in writing: ${prov.acceptedDropCount ?? 0}.`,
+      8.5,
+      true,
+      [153, 27, 27]
+    );
+  }
+
+  // Replicated Headline & Uncertainty (Item 11)
+  addHeading('2. Headline Output, Replicated Uncertainty (95% CI) & Reconciled Efficiency');
+  if (rep && rep.replications > 1) {
+    addWrapped(
+      `Replicated Good Units (N=${rep.replications}, Base Seed ${rep.baseSeed}): ${rep.goodUnitsMean.toFixed(1)} +/- ${rep.goodUnitsCi95HalfWidth.toFixed(2)} units (95% CI) | Range: ${rep.goodUnitsMin.toFixed(0)}-${rep.goodUnitsMax.toFixed(0)} | P10=${rep.goodUnitsP10.toFixed(1)}, P50=${rep.goodUnitsP50.toFixed(1)}, P90=${rep.goodUnitsP90.toFixed(1)}`,
+      9,
+      true
+    );
+    addWrapped(
+      `Replicated OEE: ${rep.oeeMean.toFixed(1)}% +/- ${rep.oeeCi95HalfWidth.toFixed(2)}% (95% CI)  |  Replicated Good Throughput: ${rep.throughputMean.toFixed(1)} +/- ${rep.throughputCi95HalfWidth.toFixed(2)} u/hr  |  Replicated Lead Time: ${rep.leadTimeMeanSec.toFixed(1)}s +/- ${rep.leadTimeCi95HalfWidth.toFixed(1)}s`
+    );
+  }
+  addWrapped(
+    `Primary Seed (${prov.seed}) Realisation: Good Units = ${k.goodUnits} | Scrap = ${k.defectiveUnits} | Total Processed = ${k.actualProduction} | Units/Shift = ${k.unitsPerShift.toFixed(1)} (${k.simulatedShiftCount ?? 1} shift(s))`
+  );
+  addWrapped(
+    `Attainment = ${k.productionAttainmentPct.toFixed(1)}% (Basis: ${k.goodUnits} good units / ${k.totalPlannedProduction} planned target units) | Good Throughput = ${k.hourlyOutput.toFixed(1)} good u/hr | Avg Lead Time = ${leadTimeText(k.avgLeadTimeSec)} (Proc ${k.avgProcessingTimeSec.toFixed(0)}s, Wait ${k.avgWaitingTimeSec.toFixed(0)}s)`
+  );
+  addWrapped(
+    `Line Balance (Static Route Property, NOT run efficiency) = ${k.lineEfficiencyPct.toFixed(1)}% | Worker Util = ${k.workerUtilizationPct.toFixed(1)}% | Machine Util = ${k.machineUtilizationPct.toFixed(1)}% | Bottleneck = ${k.bottleneckStageName || `None (${k.bottleneckReasonEn || 'no units produced'})`}`
+  );
+  if (k.capacityGapReasonEn) {
+    addWrapped(`Capacity & Constraint Audit: ${k.capacityGapReasonEn}`, 8.5, false, [146, 64, 14]);
+  }
+
+  // OEE Breakdown & Steady-State Warm-Up (Item 20)
+  addHeading('3. OEE Breakdown (A x P x Q), Warm-Up Steady-State & Little\'s Law Audit');
+  const oee = k.oeePct ?? 0;
+  const avail = k.availabilityPct ?? 0;
+  const perf = k.performancePct ?? 0;
+  const qual = k.qualityPct ?? 0;
+  addWrapped(
+    `OEE = ${oee.toFixed(1)}%  |  Availability (A) = ${avail.toFixed(1)}% (Operating / Scheduled Time)  |  Performance (P) = ${perf.toFixed(1)}% (Bottleneck Ideal Work / Operating Time${k.performanceAnomaly ? ' [ANOMALY >100.05%]' : ''})  |  Quality (Q) = ${qual.toFixed(1)}% (Good / Total Processed)`,
+    9,
+    true
+  );
+  if (k.singleProductOeeNoteEn) {
+    addWrapped(`Single-Product OEE Basis Note: ${k.singleProductOeeNoteEn}`, 8.2, false, [30, 64, 175]);
+  }
+  if (ss) {
+    addWrapped(
+      `Warm-Up & Steady-State Window (Warm-Up ${formatDuration(ss.warmupSec)}, Observation ${formatDuration(ss.observationWindowSec)}): Steady-State Good Units = ${ss.goodUnits}, Throughput = ${ss.hourlyOutput.toFixed(1)} u/hr, OEE = ${ss.oeePct.toFixed(1)}% (A=${ss.availabilityPct.toFixed(1)}%, P=${ss.performancePct.toFixed(1)}%, Q=${ss.qualityPct.toFixed(1)}%)${ss.performanceAnomaly ? ' [ANOMALY >100.05%]' : ''}`
+    );
+  }
+  if (k.littleLawAudit) {
+    const ll = k.littleLawAudit;
+    addWrapped(
+      `Little's Law Audit: Reported Avg WIP = ${ll.reportedAvgWip.toFixed(2)} units | Implied (TH x LT) = ${ll.impliedWipFromGoodRate.toFixed(2)} units | Gap = ${ll.gapPct.toFixed(1)}% (${ll.closesWithin2Pct ? 'Closed <= 2%' : ll.reasonEn || 'Open gap'})`
+    );
+  }
+  addWrapped(
+    `Economics Basis: Annual Net Profit = ${formatCurrency(econ.annualNetProfit, econ.config.currency)} | Unit Cost = ${formatCurrency(econ.unitProductionCost, econ.config.currency)} | ${econ.isDefaultEconomics ? 'DEFAULT ECONOMICS (no project economics configured)' : 'Project-configured economics'}`
+  );
+
+  // Stage Performance Table (Selectable Text)
+  addHeading('4. Stage Performance Breakdown');
+  const colX = [margin, margin + 52, margin + 68, margin + 84, margin + 98, margin + 116, margin + 134, margin + 150, margin + 168, margin + 186, margin + 204];
+  const headers = ['Stage', 'In', 'Done', 'Scrap', 'Cyc(s)', 'Wait(s)', 'MaxQ', 'Util%', 'Blk%', 'OEE%', 'Role'];
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(15, 23, 42);
+  ensureSpace(7);
+  headers.forEach((h, idx) => {
+    if (colX[idx] < pw - margin) doc.text(h, colX[idx], y);
+  });
+  y += 4;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.6);
+  for (const sa of result.stageAnalytics) {
+    ensureSpace(5);
+    doc.setTextColor(sa.isBottleneck ? 185 : 30, sa.isBottleneck ? 28 : 41, sa.isBottleneck ? 28 : 59);
+    const vals = [
+      sa.stageName.slice(0, 28),
+      String(sa.enteredCount),
+      String(sa.completedCount),
+      String(sa.scrapCount),
+      sa.avgCycleTimeSec.toFixed(1),
+      sa.avgWaitTimeSec.toFixed(1),
+      String(sa.maxQueueLength),
+      `${sa.utilizationPct.toFixed(1)}%`,
+      `${sa.blockedPct.toFixed(1)}%`,
+      `${(sa.oeePct ?? 0).toFixed(1)}%`,
+      sa.isBottleneck ? 'BOTTLENECK' : '-',
+    ];
+    vals.forEach((v, idx) => {
+      if (colX[idx] < pw - margin) doc.text(v, colX[idx], y);
+    });
+    y += 4.3;
+  }
+
+  // Structural Modelling Limits Disclosure
+  addHeading('5. Structural Modelling Limits & Scope Disclosure');
+  for (const lim of MODELLING_LIMITS_EN) {
+    addWrapped(`- ${lim}`, 7.8, false, [71, 85, 105]);
+  }
+
+  return doc;
+}
+
+/**
+ * Package 7 (Item 21): Builds a KPI summary CSV (one row per KPI, exact precision matching screen & PDF)
+ * with full provenance metadata and UTF-8 BOM for Microsoft Excel.
+ */
+export function buildKpiCsv(
+  project: ProjectData,
+  result: SimulationResult,
+  isAr = false
+): string {
+  const k = result.kpis;
+  const prov = result.provenanceRecord ?? buildRunProvenanceMetadata(project, result);
+  const rep = result.replicatedSummary;
+  const ss = result.steadyStateSummary;
+  const econ = computeShiftEconomics(project, result);
+  const header = isAr
+    ? 'القسم,المؤشر,القيمة,الوحدة,الأساس_والملاحظات'
+    : 'Section,Metric,Value,Unit,Basis_And_Notes';
+
+  const rows: Array<[string, string, string | number, string, string]> = [
+    ['Output', 'Good Units', k.goodUnits, 'units', `Primary seed ${prov.seed}`],
+    ['Output', 'Defective / Scrap Units', k.defectiveUnits, 'units', 'Scrapped during run'],
+    ['Output', 'Total Processed Units', k.actualProduction, 'units', `${k.goodUnits} good + ${k.defectiveUnits} scrap`],
+    ['Output', 'Planned Target Production', k.totalPlannedProduction, 'units', 'Attainment denominator'],
+    ['Output', 'Production Attainment', k.productionAttainmentPct.toFixed(1), '%', `${k.goodUnits} / ${k.totalPlannedProduction}`],
+    ['Output', 'Good Throughput', k.hourlyOutput.toFixed(1), 'good u/hr', 'Good units per scheduled hour'],
+    ['Output', 'Units per Shift', k.unitsPerShift.toFixed(1), 'units/shift', `Divided by ${k.simulatedShiftCount ?? 1} simulated shift(s)`],
+    ['OEE', 'Line OEE', (k.oeePct ?? 0).toFixed(1), '%', 'Availability x Performance x Quality'],
+    ['OEE', 'Availability (A)', (k.availabilityPct ?? 0).toFixed(1), '%', 'Operating Time / Scheduled Production Time'],
+    ['OEE', 'Performance (P)', (k.performancePct ?? 0).toFixed(1), '%', k.performanceAnomaly ? 'ANOMALY >100.05%' : 'Bottleneck Ideal Work / Operating Time'],
+    ['OEE', 'Quality (Q)', (k.qualityPct ?? 0).toFixed(1), '%', 'Good Units / Total Processed'],
+    ['Efficiency', 'Line Balance (Static)', k.lineEfficiencyPct.toFixed(1), '%', 'Static route balance property, NOT a run result'],
+    ['Flow', 'Average Lead Time', k.avgLeadTimeSec.toFixed(1), 'sec', `Proc ${k.avgProcessingTimeSec.toFixed(1)}s + Wait ${k.avgWaitingTimeSec.toFixed(1)}s`],
+    ['Flow', 'Average WIP', k.avgWip.toFixed(2), 'units', k.littleLawAudit ? `Little Law TH*LT=${k.littleLawAudit.impliedWipFromGoodRate.toFixed(2)} (gap ${k.littleLawAudit.gapPct.toFixed(1)}%)` : 'Time-averaged WIP'],
+    ['Flow', 'Bottleneck Stage', k.bottleneckStageName || 'None', '-', k.bottleneckStageName ? 'Most-loaded stage ranking' : (k.bottleneckReasonEn || 'No units produced')],
+    ['Utilization', 'Worker Utilization', k.workerUtilizationPct.toFixed(1), '%', 'Scheduled window'],
+    ['Utilization', 'Machine Utilization', k.machineUtilizationPct.toFixed(1), '%', 'Scheduled window'],
+    ['Economics', 'Annual Net Profit', econ.annualNetProfit.toFixed(2), econ.config.currency, econ.isDefaultEconomics ? 'DEFAULT ECONOMICS' : 'Project economics'],
+  ];
+
+  if (ss) {
+    rows.push(
+      ['SteadyState', 'Warm-Up Excluded', ss.warmupSec, 'sec', `Observation window ${ss.observationWindowSec}s`],
+      ['SteadyState', 'Steady-State Good Units', ss.goodUnits, 'units', 'Post warm-up'],
+      ['SteadyState', 'Steady-State Throughput', ss.hourlyOutput.toFixed(1), 'u/hr', 'Post warm-up'],
+      ['SteadyState', 'Steady-State OEE', ss.oeePct.toFixed(1), '%', `A=${ss.availabilityPct.toFixed(1)}% P=${ss.performancePct.toFixed(1)}% Q=${ss.qualityPct.toFixed(1)}%`]
+    );
+  }
+
+  if (rep) {
+    rows.push(
+      ['Replicated', 'Replications (N)', rep.replications, 'runs', `Base seed ${rep.baseSeed}`],
+      ['Replicated', 'Good Units Mean', rep.goodUnitsMean.toFixed(1), 'units', `95% CI +/- ${rep.goodUnitsCi95HalfWidth.toFixed(2)}`],
+      ['Replicated', 'Good Units 95% CI Half-Width', rep.goodUnitsCi95HalfWidth.toFixed(2), 'units', `P10=${rep.goodUnitsP10.toFixed(1)} P50=${rep.goodUnitsP50.toFixed(1)} P90=${rep.goodUnitsP90.toFixed(1)}`],
+      ['Replicated', 'OEE Mean', rep.oeeMean.toFixed(1), '%', `95% CI +/- ${rep.oeeCi95HalfWidth.toFixed(2)}%`]
+    );
+  }
+
+  rows.push(
+    ['Provenance', 'Project Name', project.name, '-', project.factoryName],
+    ['Provenance', 'App Version', prov.appVersion, '-', prov.generatedAt],
+    ['Provenance', 'Random Seed', prov.seed, '-', `Replications N=${prov.replications}`],
+    ['Provenance', 'Operator', prov.operatorName, '-', 'Recorded engineer'],
+    ['Provenance', 'Source Drawing', prov.sourceFileName || 'None', '-', `SHA-256: ${prov.sourceFileHash || 'N/A'}`],
+    ['Provenance', 'Accepted CAD Drops', prov.acceptedDropCount ?? 0, 'items', `Total dropped: ${prov.droppedItemCount ?? 0}`],
+    ['Notice', 'Beta Limits', betaLimitsText(isAr), '-', 'Experimental build disclosure']
+  );
+
+  return '\uFEFF' + [header, ...rows.map((r) => r.map(csvCell).join(','))].join('\n');
+}
+
+/**
+ * Package 7 (Item 21): Builds a Stage Performance Table CSV (one row per stage, exact precision matching screen & PDF)
+ * with provenance metadata and UTF-8 BOM for Microsoft Excel.
+ */
+export function buildStageTableCsv(
+  project: ProjectData,
+  result: SimulationResult,
+  isAr = false
+): string {
+  const prov = result.provenanceRecord ?? buildRunProvenanceMetadata(project, result);
+  const header = isAr
+    ? 'المرحلة,الداخل,المكتمل,الهالك,زمن_الدورة_ث,زمن_الانتظار_ث,أقصى_طابور,استغلال%,حجب%,نقص_تغذية%,خمول%,تجهيز%,أعطال%,التوفر%,الأداء%,الجودة%,OEE%,اختناق'
+    : 'Stage,Entered,Done,Scrap,AvgCycleSec,AvgWaitSec,MaxQueue,UtilPct,BlockedPct,StarvedPct,IdlePct,SetupPct,DownPct,AvailabilityPct,PerformancePct,QualityPct,OeePct,IsBottleneck';
+
+  const stageRows = result.stageAnalytics.map((sa) =>
+    [
+      sa.stageName,
+      sa.enteredCount,
+      sa.completedCount,
+      sa.scrapCount,
+      sa.avgCycleTimeSec.toFixed(1),
+      sa.avgWaitTimeSec.toFixed(1),
+      sa.maxQueueLength,
+      sa.utilizationPct.toFixed(1),
+      sa.blockedPct.toFixed(1),
+      sa.starvedPct.toFixed(1),
+      (sa.idlePct ?? 0).toFixed(1),
+      (sa.setupPct ?? 0).toFixed(1),
+      sa.downPct.toFixed(1),
+      (sa.availabilityPct ?? 0).toFixed(1),
+      (sa.performancePct ?? 0).toFixed(1),
+      (sa.qualityPct ?? 0).toFixed(1),
+      (sa.oeePct ?? 0).toFixed(1),
+      sa.isBottleneck ? 'YES' : 'NO',
+    ]
+      .map(csvCell)
+      .join(',')
+  );
+
+  const footer = [
+    csvCell(`PROVENANCE: App v${prov.appVersion} | Seed=${prov.seed} | N=${prov.replications} | Operator=${prov.operatorName} | Source=${prov.sourceFileName || 'Manual'} (${prov.sourceFileHash || 'N/A'})`),
+    csvCell(`NOTICE: ${betaLimitsText(isAr)}`),
+  ];
+
+  return '\uFEFF' + [header, ...stageRows, ...footer].join('\n');
+}
+
+export function exportKpiCsv(project: ProjectData, result: SimulationResult, isAr: boolean): void {
+  const csv = buildKpiCsv(project, result, isAr);
+  downloadBlob(
+    new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
+    `${sanitizeFilename(project.name)}_kpis.csv`
+  );
+}
+
+export function exportStageTableCsv(project: ProjectData, result: SimulationResult, isAr: boolean): void {
+  const csv = buildStageTableCsv(project, result, isAr);
+  downloadBlob(
+    new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
+    `${sanitizeFilename(project.name)}_stage_table.csv`
+  );
+}
+

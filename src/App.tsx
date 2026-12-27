@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from 'react';
+import React, { Suspense, useEffect, useRef } from 'react';
 import { betaLimitsText } from './utils/betaLimits';
 import { projectJsonText } from './utils/importNotes';
+import { APP_VERSION } from './utils/appVersion';
 import {
   Activity,
   BarChart3,
@@ -47,8 +48,6 @@ import { useAppStore } from './store/useAppStore';
 import { getT } from './i18n/translations';
 import { CameraPreset, WorkspaceModuleId } from './types/project';
 import { Workspace2D } from './components/workspace/Workspace2D';
-import { Workspace3D } from './components/workspace/Workspace3D';
-import { FlowchartRoutingCanvas } from './components/workspace/FlowchartRoutingCanvas';
 import { PropertiesPanel } from './components/panels/PropertiesPanel';
 import { BottomSimPanel } from './components/panels/BottomSimPanel';
 import { ProjectsModule } from './components/modules/ProjectsModule';
@@ -60,14 +59,7 @@ import {
 } from './components/modules/ProductProcessWorkforceModule';
 import { WorkforceModule } from './components/modules/WorkforceModule';
 import { SimulationInspectorModule } from './components/modules/SimulationInspectorModule';
-import { AnalyticsModule } from './components/modules/AnalyticsModule';
-import { ScenariosModule } from './components/modules/ScenariosModule';
-import { ReportsModule } from './components/modules/ReportsModule';
-import { EngineeringValidationCenterModule } from './components/modules/EngineeringValidationCenterModule';
-import { DecisionLabModule } from './components/modules/DecisionLabModule';
-import { HelpGuideModal } from './components/modals/HelpGuideModal';
 import { CORE_SIMPLE_MODULES, GuidedModeBar } from './components/modals/GuidedModeBar';
-import { AiLineArchitectModal } from './components/modals/AiLineArchitectModal';
 import {
   captureViewportPng,
   downloadBlob,
@@ -77,6 +69,41 @@ import {
 } from './utils/mediaCapture';
 import { PWAInstallButton } from './components/pwa/PWAInstallButton';
 import { OfflineIndicator } from './components/pwa/OfflineIndicator';
+
+// Item 32: Route/modal-level code splitting — Three.js, PDF.js, jsPDF, Chart.js & CAD importers load strictly on demand!
+const Workspace3D = React.lazy(() =>
+  import('./components/workspace/Workspace3D').then((m) => ({ default: m.Workspace3D }))
+);
+const FlowchartRoutingCanvas = React.lazy(() =>
+  import('./components/workspace/FlowchartRoutingCanvas').then((m) => ({
+    default: m.FlowchartRoutingCanvas,
+  }))
+);
+const AnalyticsModule = React.lazy(() =>
+  import('./components/modules/AnalyticsModule').then((m) => ({ default: m.AnalyticsModule }))
+);
+const ScenariosModule = React.lazy(() =>
+  import('./components/modules/ScenariosModule').then((m) => ({ default: m.ScenariosModule }))
+);
+const ReportsModule = React.lazy(() =>
+  import('./components/modules/ReportsModule').then((m) => ({ default: m.ReportsModule }))
+);
+const EngineeringValidationCenterModule = React.lazy(() =>
+  import('./components/modules/EngineeringValidationCenterModule').then((m) => ({
+    default: m.EngineeringValidationCenterModule,
+  }))
+);
+const DecisionLabModule = React.lazy(() =>
+  import('./components/modules/DecisionLabModule').then((m) => ({ default: m.DecisionLabModule }))
+);
+const HelpGuideModal = React.lazy(() =>
+  import('./components/modals/HelpGuideModal').then((m) => ({ default: m.HelpGuideModal }))
+);
+const AiLineArchitectModal = React.lazy(() =>
+  import('./components/modals/AiLineArchitectModal').then((m) => ({
+    default: m.AiLineArchitectModal,
+  }))
+);
 
 export default function App() {
   const initialized = useAppStore((s) => s.initialized);
@@ -97,6 +124,8 @@ export default function App() {
   const validationIssues = useAppStore((s) => s.validationIssues);
   const capture3DPng = useAppStore((s) => s.capture3DPng);
   const simStatus = useAppStore((s) => s.simSnapshot.status);
+  const simClockSec = useAppStore((s) => s.simSnapshot.clockSec);
+  const simWorkerBusy = useAppStore((s) => s.simWorkerBusy);
 
   const bootstrap = useAppStore((s) => s.bootstrap);
   const setActiveModule = useAppStore((s) => s.setActiveModule);
@@ -155,6 +184,19 @@ export default function App() {
   useEffect(() => {
     bootstrap();
   }, [bootstrap]);
+
+  // Item 29: Warn before page refresh / close if a simulation run is in progress
+  useEffect(() => {
+    const runInProgress =
+      simWorkerBusy || simStatus === 'running' || (simStatus === 'paused' && simClockSec > 0);
+    if (!runInProgress) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [simWorkerBusy, simStatus, simClockSec]);
 
   // Recording elapsed timer
   useEffect(() => {
@@ -390,7 +432,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSidebarDrawerOpen((v) => !v)}
-              className="p-2 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 md:hidden shrink-0"
+              className="flex items-center justify-center p-2 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 md:hidden shrink-0"
               title={isAr ? 'فتح/إغلاق القائمة' : 'Toggle Menu'}
               aria-label={isAr ? 'فتح/إغلاق القائمة' : 'Toggle Menu'}
             >
@@ -425,7 +467,8 @@ export default function App() {
             <button
               onClick={() => saveCurrentProject()}
               title={t.actions.save}
-              className="flex items-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2 sm:px-2.5 py-1 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+              aria-label={t.actions.save}
+              className="flex items-center justify-center gap-1 rounded border border-neutral-300 dark:border-neutral-700 px-2 sm:px-2.5 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
             >
               <Save className="w-3.5 h-3.5 text-red-600" />
               <span className="hidden sm:inline">
@@ -551,7 +594,7 @@ export default function App() {
               onClick={() => setAiArchitectOpen(true)}
               data-testid="ai-architect-open"
               title={isAr ? 'المهندس الذكي AI — اوصف خط الإنتاج وابنيه فوراً' : 'AI Line Architect — Build Factory from Prompt'}
-              className="flex items-center gap-1 rounded border border-indigo-500 bg-gradient-to-r from-indigo-600 to-violet-600 px-2 sm:px-2.5 py-1 text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap shrink-0 transition-opacity"
+              className="flex items-center justify-center gap-1 rounded border border-indigo-500 bg-gradient-to-r from-indigo-600 to-violet-600 px-2 sm:px-2.5 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-bold text-white shadow-xs hover:opacity-95 whitespace-nowrap shrink-0 transition-opacity"
             >
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span className="sm:hidden">AI</span>
@@ -587,7 +630,7 @@ export default function App() {
 
             <button
               onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
-              className="rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+              className="flex items-center justify-center rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
             >
               {language === 'en' ? 'العربية' : 'EN'}
             </button>
@@ -607,7 +650,7 @@ export default function App() {
                 onClick={() => setMobileMenuOpen((v) => !v)}
                 aria-label={isAr ? 'المزيد من الأدوات' : 'More Tools'}
                 title={isAr ? 'المزيد من الأدوات' : 'More Tools'}
-                className="p-1.5 rounded border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0"
+                className="flex items-center justify-center p-1.5 min-h-[44px] min-w-[44px] rounded border border-neutral-200 dark:border-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-800 shrink-0"
               >
                 <MoreVertical className="w-4 h-4" />
               </button>
@@ -926,18 +969,26 @@ export default function App() {
         <main className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
           {isFullPageModule ? (
             <div className="flex-1 min-h-0 overflow-hidden">
-              {activeModule === 'analytics' && <AnalyticsModule />}
-              {activeModule === 'decisionLab' && <DecisionLabModule />}
-              {activeModule === 'scenarios' && <ScenariosModule />}
-              {activeModule === 'reports' && <ReportsModule />}
-              {activeModule === 'validation' && <EngineeringValidationCenterModule />}
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-neutral-500">
+                    {isAr ? 'جارٍ تحميل الوحدة…' : 'Loading module…'}
+                  </div>
+                }
+              >
+                {activeModule === 'analytics' && <AnalyticsModule />}
+                {activeModule === 'decisionLab' && <DecisionLabModule />}
+                {activeModule === 'scenarios' && <ScenariosModule />}
+                {activeModule === 'reports' && <ReportsModule />}
+                {activeModule === 'validation' && <EngineeringValidationCenterModule />}
+              </Suspense>
             </div>
           ) : (
             <>
               {/* Workspace Viewport Mode Switcher, 3D Camera, Live Capture & Fullscreen (hidden in 100% Fullscreen) */}
               {!isFullscreen && (
               <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 border-b border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-2 sm:px-3 py-1.5">
-                <div className="flex items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 p-0.5 overflow-x-auto max-w-full">
+                <div className="flex flex-wrap items-center gap-1 rounded bg-neutral-100 dark:bg-neutral-800 p-0.5 max-w-full">
                   {[
                     { id: '2d', label: t.views.view2d, icon: Layers },
                     { id: '3d', label: t.views.view3d, icon: Box },
@@ -951,7 +1002,7 @@ export default function App() {
                       <button
                         key={v.id}
                         onClick={() => setViewportMode(v.id as typeof viewportMode)}
-                        className={`flex items-center gap-1 sm:gap-1.5 rounded px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        className={`flex items-center justify-center gap-1 sm:gap-1.5 rounded px-2.5 py-1 min-h-[44px] sm:min-h-0 text-[11px] sm:text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                           active
                             ? 'bg-white dark:bg-neutral-900 text-neutral-950 dark:text-white shadow-sm'
                             : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
@@ -968,12 +1019,12 @@ export default function App() {
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {viewportMode !== '2d' && viewportMode !== 'flowchart' && (
                     <>
-                      <div className="flex items-center gap-0.5 rounded border border-neutral-200 dark:border-neutral-800 p-0.5">
+                      <div className="flex flex-wrap items-center gap-0.5 rounded border border-neutral-200 dark:border-neutral-800 p-0.5">
                         {(['perspective', 'top', 'front', 'side'] as CameraPreset[]).map((p) => (
                           <button
                             key={p}
                             onClick={() => setCameraPreset(p)}
-                            className={`rounded px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] ${
+                            className={`rounded px-2 py-0.5 min-h-[44px] sm:min-h-0 text-[10px] sm:text-[11px] ${
                               cameraPreset === p
                                 ? 'bg-red-600 text-white font-medium'
                                 : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
@@ -999,7 +1050,8 @@ export default function App() {
                     type="button"
                     onClick={() => void handleCapturePhoto()}
                     title={t.actions.capturePhoto}
-                    className="flex items-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
+                    aria-label={t.actions.capturePhoto}
+                    className="flex items-center justify-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
                   >
                     <Camera className="w-3.5 h-3.5 text-red-600" />
                     <span className="hidden md:inline">{t.actions.capturePhoto}</span>
@@ -1011,7 +1063,8 @@ export default function App() {
                       type="button"
                       onClick={() => void handleToggleRecording()}
                       title={isRecording ? t.actions.stopRecording : t.actions.recordVideo}
-                      className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                      aria-label={isRecording ? t.actions.stopRecording : t.actions.recordVideo}
+                      className={`flex items-center justify-center gap-1 rounded border px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
                         isRecording
                           ? 'border-red-600 bg-red-600 text-white animate-pulse'
                           : 'border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
@@ -1039,7 +1092,8 @@ export default function App() {
                     type="button"
                     onClick={() => setMobilePropsOpen((v) => !v)}
                     title={t.labels.properties}
-                    className={`lg:hidden flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 ${
+                    aria-label={t.labels.properties}
+                    className={`lg:hidden flex items-center justify-center gap-1 rounded border px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-[11px] font-medium whitespace-nowrap shrink-0 ${
                       selection.ids.length > 0
                         ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
                         : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
@@ -1055,7 +1109,8 @@ export default function App() {
                     data-testid="app-btn-fullscreen"
                     onClick={handleToggleFullscreen}
                     title={t.actions.fullscreen}
-                    className="flex items-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0 transition-colors"
+                    aria-label={t.actions.fullscreen}
+                    className="flex items-center justify-center gap-1 rounded border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0 transition-colors"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">{t.actions.fullscreen}</span>
@@ -1087,7 +1142,15 @@ export default function App() {
                 )}
                 {viewportMode === 'flowchart' ? (
                   <div className="w-full h-full min-w-0">
-                    <FlowchartRoutingCanvas />
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center text-xs text-neutral-500">
+                          {isAr ? 'جارٍ تحميل مخطط التدفق…' : 'Loading Flowchart…'}
+                        </div>
+                      }
+                    >
+                      <FlowchartRoutingCanvas />
+                    </Suspense>
                   </div>
                 ) : (
                   <>
@@ -1110,7 +1173,15 @@ export default function App() {
                           viewportMode === 'split' ? 'h-1/2 md:h-full w-full md:w-1/2' : 'w-full h-full'
                         } min-w-0 min-h-0`}
                       >
-                        <Workspace3D />
+                        <Suspense
+                          fallback={
+                            <div className="flex h-full items-center justify-center text-xs text-neutral-500">
+                              {isAr ? 'جارٍ تحميل محرك 3D…' : 'Loading 3D Engine…'}
+                            </div>
+                          }
+                        >
+                          <Workspace3D />
+                        </Suspense>
                       </div>
                     )}
                   </>
@@ -1161,14 +1232,22 @@ export default function App() {
               </span>
             </a>
             <span className="hidden lg:inline font-mono-tabular text-[11px] font-semibold text-neutral-600 dark:text-neutral-400" dir="ltr">
-              {t.brand} · {t.appName} v1.0
+              {t.brand} · {t.appName} v{APP_VERSION}
             </span>
           </div>
         </footer>
       )}
 
-      <HelpGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
-      <AiLineArchitectModal open={aiArchitectOpen} onClose={() => setAiArchitectOpen(false)} />
+      {guideOpen && (
+        <Suspense fallback={null}>
+          <HelpGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+        </Suspense>
+      )}
+      {aiArchitectOpen && (
+        <Suspense fallback={null}>
+          <AiLineArchitectModal open={aiArchitectOpen} onClose={() => setAiArchitectOpen(false)} />
+        </Suspense>
+      )}
 
       <OfflineIndicator />
 

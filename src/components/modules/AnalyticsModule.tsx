@@ -313,12 +313,75 @@ export const AnalyticsModule: React.FC = () => {
           } />
         <ReliabilityConflictStrip provenance={simSnapshot.result && !simSnapshot.result.generatedInputs ? undefined : resultProvenance(result)} />
 
+        {/* Package 7 (Items 11 & 17): Replicated 95% CI Headline & Provenance Strip */}
+        {(() => {
+          const rep = result.replicatedSummary;
+          const prov = result.provenanceRecord;
+          if (!rep && !prov) return null;
+          return (
+            <div
+              data-testid="replicated-ci-provenance-banner"
+              className="rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/30 p-3 flex flex-col gap-2 text-xs"
+            >
+              {rep && rep.replications > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-indigo-950 dark:text-indigo-100">
+                    {isAr
+                      ? `نتيجة الدراسة المكررة (${rep.replications} تكرار — فاصل ثقة 95% CI):`
+                      : `Replicated Study Headline (N=${rep.replications} replications, 95% CI):`}{' '}
+                    <span className="font-mono-tabular text-indigo-700 dark:text-indigo-300">
+                      {rep.goodUnitsMean.toFixed(1)} ± {rep.goodUnitsCi95HalfWidth.toFixed(2)}{' '}
+                      {isAr ? 'وحدة سليمة' : 'good units'}
+                    </span>
+                    <span className="mx-1.5 text-neutral-400">·</span>
+                    <span className="font-mono-tabular text-indigo-700 dark:text-indigo-300">
+                      OEE {rep.oeeMean.toFixed(1)}% ± {rep.oeeCi95HalfWidth.toFixed(2)}%
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono-tabular text-neutral-600 dark:text-neutral-300">
+                    P10={rep.goodUnitsP10.toFixed(1)} · P50={rep.goodUnitsP50.toFixed(1)} · P90={rep.goodUnitsP90.toFixed(1)}{' '}
+                    ({isAr ? `البذرة الأساسية ${rep.baseSeed}: ${k.goodUnits}` : `Seed #${rep.baseSeed}: ${k.goodUnits}`})
+                  </div>
+                </div>
+              )}
+              {prov && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono-tabular text-neutral-600 dark:text-neutral-400 border-t border-indigo-200/70 dark:border-indigo-900/60 pt-1.5">
+                  <span>v{prov.appVersion}</span>
+                  <span>Seed: {prov.seed} (N={prov.replications})</span>
+                  <span>{isAr ? 'المهندس:' : 'Operator:'} {prov.operatorName}</span>
+                  {prov.sourceFileName && (
+                    <span>
+                      {isAr ? 'المصدر:' : 'Source:'} {prov.sourceFileName}
+                      {prov.sourceFileHash ? ` (${prov.sourceFileHash.slice(0, 12)}…)` : ''}
+                    </span>
+                  )}
+                  {(prov.acceptedDropCount ?? 0) > 0 && (
+                    <span className="text-amber-700 dark:text-amber-300 font-semibold">
+                      {isAr
+                        ? `استيراد جزئي مقبول كتابياً: ${prov.acceptedDropCount} عنصر`
+                        : `Accepted Partial Import Drops: ${prov.acceptedDropCount}`}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* Structured KPI Grid */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {[
             {
-              label: isAr ? 'الوحدات السليمة (Good)' : 'Good Units',
-              val: `${k.goodUnits}`,
+              label: result.replicatedSummary && result.replicatedSummary.replications > 1
+                ? isAr
+                  ? `الوحدات السليمة (متوسط ${result.replicatedSummary.replications} تكرار)`
+                  : `Good Units (Mean, N=${result.replicatedSummary.replications})`
+                : isAr
+                ? 'الوحدات السليمة (Good)'
+                : 'Good Units',
+              val: result.replicatedSummary && result.replicatedSummary.replications > 1
+                ? `${result.replicatedSummary.goodUnitsMean.toFixed(1)} ± ${result.replicatedSummary.goodUnitsCi95HalfWidth.toFixed(1)}`
+                : `${k.goodUnits}`,
               sub: (() => {
                 const shifts = k.simulatedShiftCount ?? 1;
                 const perShiftTxt =

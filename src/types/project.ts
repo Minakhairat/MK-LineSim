@@ -875,6 +875,40 @@ export interface SteadyStateWarmupSummary {
   oeePct: number;
 }
 
+export interface ReplicatedStudySummary {
+  replications: number;
+  baseSeed: number;
+  goodUnitsMean: number;
+  goodUnitsCi95HalfWidth: number;
+  goodUnitsMin: number;
+  goodUnitsMax: number;
+  goodUnitsP10: number;
+  goodUnitsP50: number;
+  goodUnitsP90: number;
+  oeeMean: number;
+  oeeCi95HalfWidth: number;
+  throughputMean: number;
+  throughputCi95HalfWidth: number;
+  leadTimeMeanSec: number;
+  leadTimeCi95HalfWidth: number;
+}
+
+export interface RunProvenanceRecord {
+  appVersion: string;
+  seed: number;
+  replications: number;
+  sourceFileName?: string;
+  sourceFileHash?: string;
+  operatorName: string;
+  runHorizonSec: number;
+  warmupSec: number;
+  shiftCount: number;
+  acceptedDropCount?: number;
+  droppedItemCount?: number;
+  unscaledLayout?: boolean;
+  generatedAt: string;
+}
+
 export interface SimulationResult {
   /** Generated-input codes that were in the project when this result was computed. Absent on results from before stamping: provenance unknown, never assumed clean. */
   generatedInputs?: string[];
@@ -884,6 +918,10 @@ export interface SimulationResult {
   simTimeSec: number;
   kpis: SimulationKPIs;
   steadyStateSummary?: SteadyStateWarmupSummary;
+  /** Replicated multi-seed study summary (N replications, mean ± 95% CI, P10/P50/P90) so client headlines never expose an uncontextualized single realisation. */
+  replicatedSummary?: ReplicatedStudySummary;
+  /** Full provenance & audit trail stamped on every run and exported to every PDF and CSV. */
+  provenanceRecord?: RunProvenanceRecord;
   stageAnalytics: StageAnalytics[];
   resourceAnalytics?: ResourceOeeAnalytics[];
   workerAnalytics?: WorkerAnalytics[];

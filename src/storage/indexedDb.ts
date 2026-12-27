@@ -604,3 +604,130 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
       : [],
   };
 }
+
+export interface LibraryArchivePayload {
+  kind: 'mk_linesim_library_archive';
+  version: 1;
+  appVersion: string;
+  exportedAt: string;
+  projectCount: number;
+  projects: ProjectData[];
+  customEquipment: EquipmentTemplate[];
+}
+
+export function serializeLibraryArchive(
+  projects: ProjectData[],
+  customEquipment: EquipmentTemplate[] = [],
+  appVersion = '2.1.0-consultancy'
+): string {
+  const payload: LibraryArchivePayload = {
+    kind: 'mk_linesim_library_archive',
+    version: 1,
+    appVersion,
+    exportedAt: new Date().toISOString(),
+    projectCount: projects.length,
+    projects,
+    customEquipment,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseLibraryArchive(rawJson: string): {
+  projects: ProjectData[];
+  customEquipment: EquipmentTemplate[];
+  skippedCount: number;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Invalid library JSON archive.');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Library archive must be a JSON object.');
+  }
+  const rec = parsed as Record<string, unknown>;
+  if (rec.kind !== 'mk_linesim_library_archive' || !Array.isArray(rec.projects)) {
+    throw new Error('File is not a valid MK-LineSim full library archive (missing mk_linesim_library_archive header).');
+  }
+  const projects: ProjectData[] = [];
+  let skippedCount = 0;
+  for (const item of rec.projects) {
+    try {
+      projects.push(migrateProjectSchema(item));
+    } catch {
+      skippedCount++;
+    }
+  }
+  const customEquipment = Array.isArray(rec.customEquipment)
+    ? (rec.customEquipment as EquipmentTemplate[])
+    : [];
+  return { projects, customEquipment, skippedCount };
+}
+
+export async function exportFullLibraryFromDb(appVersion = '2.1.0-consultancy'): Promise<{
+  json: string;
+  projectCount: number;
+  equipmentCount: number;
+}> {
+  const [projects, customEquipment] = await Promise.all([
+    loadAllProjectsFromDb(),
+    loadCustomEquipmentFromDb(),
+  ]);
+  return {
+    json: serializeLibraryArchive(projects, customEquipment, appVersion),
+    projectCount: projects.length,
+    equipmentCount: customEquipment.length,
+  };
+}
+
+export async function importFullLibraryToDb(rawJson: string): Promise<{
+  importedProjects: number;
+  importedEquipment: number;
+  skippedCount: number;
+}> {
+  const { projects, customEquipment, skippedCount } = parseLibraryArchive(rawJson);
+  for (const proj of projects) {
+    await saveProjectToDb(proj);
+  }
+  for (const eq of customEquipment) {
+    await saveCustomEquipmentToDb(eq);
+  }
+  return {
+    importedProjects: projects.length,
+    importedEquipment: customEquipment.length,
+    skippedCount,
+  };
+}
+
+export interface StoragePersistenceStatus {
+  supported: boolean;
+  persisted: boolean;
+  status: 'granted' | 'denied' | 'unsupported';
+}
+
+export async function requestPersistentStorage(): Promise<StoragePersistenceStatus> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage) {
+      return { supported: false, persisted: false, status: 'unsupported' };
+    }
+    const already = typeof navigator.storage.persisted === 'function'
+      ? await navigator.storage.persisted()
+      : false;
+    if (already) {
+      return { supported: true, persisted: true, status: 'granted' };
+    }
+    if (typeof navigator.storage.persist === 'function') {
+      const granted = await navigator.storage.persist();
+      return {
+        supported: true,
+        persisted: granted,
+        status: granted ? 'granted' : 'denied',
+      };
+    }
+    return { supported: false, persisted: false, status: 'unsupported' };
+  } catch {
+    return { supported: false, persisted: false, status: 'denied' };
+  }
+}
+

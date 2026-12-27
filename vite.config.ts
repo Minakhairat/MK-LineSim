@@ -162,6 +162,7 @@ export default defineConfig(() => {
         output: {
           codeSplitting: {
             groups: [
+              { name: 'vite-preload', test: /vite[\\/]preload-helper/, priority: 100 },
               { name: 'vendor-three', test: /[\\/]node_modules[\\/]three[\\/]/ },
               { name: 'vendor-charts', test: /[\\/]node_modules[\\/]chart\.js[\\/]/ },
               { name: 'vendor-pdf', test: /[\\/]node_modules[\\/](jspdf|html2canvas|canvg|dompurify)[\\/]/ },

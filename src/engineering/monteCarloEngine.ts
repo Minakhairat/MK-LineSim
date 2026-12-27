@@ -292,3 +292,62 @@ export async function runMonteCarloReplicationsAsync(
   const elapsed = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return buildReportFromSamples(samples, baseSeed, slaTarget, elapsed);
 }
+
+import type { ReplicatedStudySummary } from '../types/project';
+import { buildRunProvenanceMetadata } from '../utils/appVersion';
+
+export function buildReplicatedSummaryFromReport(report: MonteCarloReport): ReplicatedStudySummary {
+  return {
+    replications: report.replications,
+    baseSeed: report.baseSeed,
+    goodUnitsMean: report.goodUnits.mean,
+    goodUnitsCi95HalfWidth: report.goodUnits.ci95HalfWidth,
+    goodUnitsMin: report.goodUnits.min,
+    goodUnitsMax: report.goodUnits.max,
+    goodUnitsP10: report.goodUnits.p10,
+    goodUnitsP50: report.goodUnits.p50,
+    goodUnitsP90: report.goodUnits.p90,
+    oeeMean: report.oeePct.mean,
+    oeeCi95HalfWidth: report.oeePct.ci95HalfWidth,
+    throughputMean: report.hourlyOutput.mean,
+    throughputCi95HalfWidth: report.hourlyOutput.ci95HalfWidth,
+    leadTimeMeanSec: report.avgLeadTimeSec.mean,
+    leadTimeCi95HalfWidth: report.avgLeadTimeSec.ci95HalfWidth,
+  };
+}
+
+/**
+ * Package 7 (Item 11): Computes a replicated multi-seed study summary (mean ± 95% CI, P10/P50/P90)
+ * using the project's configured randomSeed as baseSeed so client headlines never expose a lone realisation.
+ */
+export function computeReplicatedStudySummary(
+  project: ProjectData,
+  options: { replications?: number; onProgress?: (done: number, total: number) => void; shouldCancel?: () => boolean } = {}
+): ReplicatedStudySummary {
+  const defaultReps =
+    project.layoutObjects.length > 100 || project.simulationConfig.durationSec > 86400 ? 5 : 20;
+  const replications = Math.max(2, Math.min(100, Math.round(options.replications ?? defaultReps)));
+  const report = runMonteCarloReplications(project, {
+    replications,
+    baseSeed: project.simulationConfig.randomSeed || 4219,
+    onProgress: options.onProgress,
+    shouldCancel: options.shouldCancel,
+  });
+  return buildReplicatedSummaryFromReport(report);
+}
+
+/**
+ * Runs a complete replicated study: produces the primary seeded SimulationResult stamped with
+ * replicatedSummary (N replications + 95% CI) and full provenanceRecord (seed, version, hash, operator).
+ */
+export function runReplicatedStudy(
+  project: ProjectData,
+  replications = 20
+): SimulationResult {
+  const engine = new DiscreteEventSimulationEngine(project);
+  const result = engine.runToCompletion();
+  result.replicatedSummary = computeReplicatedStudySummary(project, { replications });
+  result.provenanceRecord = buildRunProvenanceMetadata(project, result);
+  return result;
+}
+

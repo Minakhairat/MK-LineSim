@@ -13,6 +13,7 @@ import {
 import { createDesertAirCoolerProject } from '../data/sampleProject';
 import { autoFixProjectIssues } from '../simulation/autoWire';
 import { uid } from '../utils/units';
+import { sha256HexSync } from '../utils/appVersion';
 
 export type CadUnitOption = 'auto' | 'm' | 'cm' | 'mm' | 'in' | 'ft';
 
@@ -955,6 +956,7 @@ export function buildProjectFromCadGeometry(params: {
   engineLabel?: string;
   allowTextOnlyFallback?: boolean;
   sourceFileName?: string;
+  sourceFileHash?: string;
   unscaledLayout?: boolean;
   assumedScaleDescEn?: string;
   assumedScaleDescAr?: string;
@@ -1578,6 +1580,7 @@ export function buildProjectFromCadGeometry(params: {
     format !== 'ai_master_plan'
       ? {
           sourceFileName: params.sourceFileName || name,
+          ...(params.sourceFileHash ? { sourceFileHash: params.sourceFileHash } : {}),
           format,
           detectedUnit: unit,
           unitWasGuessed,
@@ -1994,6 +1997,7 @@ export function parseDxfToProject(
   return buildProjectFromCadGeometry({
     name: cleanName,
     sourceFileName: fileName,
+    sourceFileHash: sha256HexSync(dxfText),
     rawBoxes,
     rawTexts,
     unitScaleToMeters: scale,
@@ -2155,6 +2159,7 @@ export function parseSvgToProject(
   return buildProjectFromCadGeometry({
     name: cleanName,
     sourceFileName: fileName,
+    sourceFileHash: sha256HexSync(svgText),
     rawBoxes,
     rawTexts,
     unitScaleToMeters: scale,
@@ -2217,6 +2222,8 @@ export function inspectDwgBinaryToProject(
   const cleanName = fileName.replace(/\.dwg$/i, '').trim() || 'DWG Factory Layout';
   return buildProjectFromCadGeometry({
     name: cleanName,
+    sourceFileName: fileName,
+    sourceFileHash: sha256HexSync(bytes),
     rawBoxes,
     rawTexts: [],
     unitScaleToMeters: 1,

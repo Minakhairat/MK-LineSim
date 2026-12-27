@@ -697,3 +697,116 @@ export function createDesertAirCoolerProject(): ProjectData {
     ],
   };
 }
+
+const SAMPLE_EN_TO_AR: Record<string, string> = {
+  'Desert Air Cooler Assembly Line': 'خط تجميع المبرد الصحراوي',
+  'MK Tech Appliance Plant — Hall A': 'مصنع MK Tech للأجهزة — صالة أ',
+  'Home Appliances & HVAC Assembly': 'تجميع الأجهزة المنزلية والتكييف',
+  'Main Assembly Belt Conveyor (18m)': 'سير التجميع الرئيسي (18م)',
+  'OP-10 Base Assembly': 'مرحلة 10 تجميع القاعدة',
+  'OP-20 Motor Assembly': 'مرحلة 20 تجميع الموتور',
+  'OP-30 Electrical Wiring': 'مرحلة 30 التوصيلات الكهربائية',
+  'OP-40 Testing': 'مرحلة 40 الاختبار الكهربائي',
+  'OP-50 Final Assembly': 'مرحلة 50 التجميع النهائي',
+  'OP-60 Quality Inspection': 'مرحلة 60 فحص الجودة',
+  'OP-70 Packing': 'مرحلة 70 التعبئة والتغليف',
+  'OP-80 Finished Product Handling': 'مرحلة 80 مناولة المنتج التام',
+  'Base Assembly': 'تجميع القاعدة',
+  'Motor Assembly': 'تجميع الموتور',
+  'Electrical Wiring': 'التوصيلات الكهربائية',
+  'Testing': 'الاختبار الكهربائي',
+  'Final Assembly': 'التجميع النهائي',
+  'Quality Inspection': 'فحص الجودة',
+  'Packing': 'التعبئة والتغليف',
+  'Finished Product Handling': 'مناولة المنتج التام',
+  'Raw Components Rack A': 'رف خامات ومكونات أ',
+  'Raw Components Rack B': 'رف خامات ومكونات ب',
+  'Finished Goods Rack A': 'رف منتج تام أ',
+  'Finished Goods Rack B': 'رف منتج تام ب',
+  'Dispatch Forklift FL-01': 'كلارك الشحن 01',
+  'Material Receiving': 'استلام الخامات',
+  'Raw Material Storage': 'مخزن الخامات',
+  'Finished Goods Dispatch': 'منطقة شحن المنتج التام',
+  'Finished Product Storage': 'مخزن المنتج التام',
+  'Forklift Aisle': 'ممر الكلارك',
+  'Pedestrian Walkway': 'ممر المشاة الآمن',
+  'Maintenance Bay': 'ورشة الصيانة',
+  'Operator Rest & Briefing Area': 'استراحة ومجمع العمال',
+  'Desert Air Cooler 45L': 'مبرد هواء صحراوي 45 لتر',
+  'Cooler Line 01': 'خط المبرد 01',
+  'Standard Cooler Assembly Route': 'مسار تجميع المبرد القياسي',
+  'Day Shift A (08:00 - 16:00)': 'الوردية الصباحية أ (08:00 - 16:00)',
+  'Mid-Shift Break (30 min)': 'استراحة منتصف الوردية (30 دقيقة)',
+  'Main Entrance': 'المدخل الرئيسي',
+  'Receiving Bay': 'بوابة الاستلام',
+  'Dispatch Bay': 'بوابة الشحن',
+  'North Clerestory 1': 'نافذة شمالية 1',
+  'North Clerestory 2': 'نافذة شمالية 2',
+};
+
+const SAMPLE_AR_TO_EN: Record<string, string> = Object.fromEntries(
+  Object.entries(SAMPLE_EN_TO_AR).map(([en, ar]) => [ar, en])
+);
+
+function mapSampleLabel(value: string, lang: 'en' | 'ar'): string {
+  if (lang === 'ar') return SAMPLE_EN_TO_AR[value] ?? value;
+  return SAMPLE_AR_TO_EN[value] ?? value;
+}
+
+/**
+ * Package 8 (Item 30): Localizes untouched built-in sample project labels (objects, stages, zones,
+ * product, openings, shifts, project/factory titles) when toggling between English and Arabic,
+ * while preserving any custom names edited by the user.
+ */
+export function localizeSampleProject(project: ProjectData, lang: 'en' | 'ar'): ProjectData {
+  const isSample =
+    project.id === 'proj_desert_cooler_default' ||
+    project.id.startsWith('proj_sample_') ||
+    project.layoutObjects.some((o) => o.id === 'obj_conv_main' || o.id === 'obj_st_1');
+  if (!isSample) return project;
+
+  return {
+    ...project,
+    name: mapSampleLabel(project.name, lang),
+    factoryName: mapSampleLabel(project.factoryName, lang),
+    industryType: mapSampleLabel(project.industryType, lang),
+    factory: {
+      ...project.factory,
+      name: mapSampleLabel(project.factory.name, lang),
+      zones: project.factory.zones.map((z) => ({ ...z, name: mapSampleLabel(z.name, lang) })),
+      openings: project.factory.openings.map((o) => ({ ...o, label: mapSampleLabel(o.label, lang) })),
+    },
+    productionLines: project.productionLines.map((l) => ({
+      ...l,
+      name: mapSampleLabel(l.name, lang),
+    })),
+    layoutObjects: project.layoutObjects.map((o) => ({
+      ...o,
+      name: mapSampleLabel(o.name, lang),
+    })),
+    stages: project.stages.map((s) => ({
+      ...s,
+      name: mapSampleLabel(s.name, lang),
+    })),
+    products: project.products.map((p) => ({
+      ...p,
+      name: mapSampleLabel(p.name, lang),
+    })),
+    routes: project.routes.map((r) => ({
+      ...r,
+      name: mapSampleLabel(r.name, lang),
+    })),
+    simulationConfig: {
+      ...project.simulationConfig,
+      shifts: project.simulationConfig.shifts.map((sh) => ({
+        ...sh,
+        name: mapSampleLabel(sh.name, lang),
+        breaks: sh.breaks.map((br) => ({
+          ...br,
+          name: mapSampleLabel(br.name, lang),
+        })),
+      })),
+    },
+  };
+}
+
