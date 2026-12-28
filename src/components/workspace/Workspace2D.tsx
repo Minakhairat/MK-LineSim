@@ -1149,6 +1149,97 @@ export const Workspace2D: React.FC = () => {
               />
             ))}
 
+          {/* Additional Hangars, Admin Offices, Partition Walls, Safety Barriers & Elevators */}
+          {(factory.structures ?? [])
+            .filter((st) => st.visible !== false)
+            .map((st) => {
+              const len = Math.max(0.2, st.lengthM || 2);
+              const wid = Math.max(0.1, st.widthM || 0.2);
+              const isHangar = st.kind === 'hangar';
+              const isOffice = st.kind === 'office_room';
+              const isPartition = st.kind === 'partition_wall';
+              const isBarrier = st.kind === 'safety_barrier';
+              const isElevator = st.kind === 'elevator';
+              const fill = isHangar
+                ? 'rgba(148, 163, 184, 0.16)'
+                : isOffice
+                  ? 'rgba(56, 189, 248, 0.16)'
+                  : isBarrier
+                    ? '#FACC15'
+                    : isElevator
+                      ? 'rgba(99, 102, 241, 0.22)'
+                      : st.material === 'brick'
+                        ? '#9A3412'
+                        : st.material === 'glass'
+                          ? '#38BDF8'
+                          : st.material === 'steel'
+                            ? '#475569'
+                            : '#CBD5E1';
+              const stroke = isHangar
+                ? '#334155'
+                : isOffice
+                  ? '#0284C7'
+                  : isBarrier
+                    ? '#0F172A'
+                    : isElevator
+                      ? '#4338CA'
+                      : '#1E293B';
+              return (
+                <g
+                  key={st.id}
+                  transform={`translate(${st.position.x}, ${st.position.z}) rotate(${st.rotationDeg || 0})`}
+                  style={{ pointerEvents: 'none' }}
+                >
+                  <rect
+                    x={-len / 2}
+                    y={-wid / 2}
+                    width={len}
+                    height={wid}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={(isHangar ? 2.6 : isBarrier ? 1.4 : 1.6) / pxPerM}
+                    strokeDasharray={isBarrier ? `${0.35} ${0.2}` : undefined}
+                  />
+                  {isElevator && (
+                    <>
+                      <line x1={-len / 2} y1={-wid / 2} x2={len / 2} y2={wid / 2} stroke="#4338CA" strokeWidth={1.1 / pxPerM} />
+                      <line x1={-len / 2} y1={wid / 2} x2={len / 2} y2={-wid / 2} stroke="#4338CA" strokeWidth={1.1 / pxPerM} />
+                    </>
+                  )}
+                  {(isHangar || isOffice) && st.doorSide && (
+                    (() => {
+                      const dw = Math.min(Math.max(1.0, st.doorWidthM || (isHangar ? 5 : 1.5)), Math.min(len, wid) - 0.5);
+                      const thick = Math.max(0.28, 3.5 / pxPerM);
+                      if (st.doorSide === 'north') {
+                        return <rect x={-dw / 2} y={-wid / 2 - thick / 2} width={dw} height={thick} fill="#F59E0B" />;
+                      }
+                      if (st.doorSide === 'south') {
+                        return <rect x={-dw / 2} y={wid / 2 - thick / 2} width={dw} height={thick} fill="#F59E0B" />;
+                      }
+                      if (st.doorSide === 'west') {
+                        return <rect x={-len / 2 - thick / 2} y={-dw / 2} width={thick} height={dw} fill="#F59E0B" />;
+                      }
+                      return <rect x={len / 2 - thick / 2} y={-dw / 2} width={thick} height={dw} fill="#F59E0B" />;
+                    })()
+                  )}
+                  {!isPartition && (
+                    <text
+                      x={0}
+                      y={0}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fontSize={Math.max(0.28, Math.min(isHangar ? 1.1 : 0.45, Math.min(len, wid) * 0.25))}
+                      fill={isBarrier ? '#0F172A' : '#1E293B'}
+                      fontWeight={700}
+                      style={{ userSelect: 'none' }}
+                    >
+                      {st.name}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
           {/* Visual Product Flow Direction & Route Arrows */}
           {layersVisible.flowArrows !== false && (() => {
             const activeProd = project.products[0];

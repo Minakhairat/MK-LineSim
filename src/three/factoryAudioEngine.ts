@@ -19,6 +19,10 @@ export class FactoryAudioEngine {
   private noiseBuffer: AudioBuffer | null = null;
   private enabled = false;
   private nextEventCooldown = 1.8;
+  private engineOsc: OscillatorNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineFilter: BiquadFilterNode | null = null;
+  private reverseBeepAccum = 0;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -86,8 +90,107 @@ export class FactoryAudioEngine {
     }
   }
 
+  private stopVehicleEngine(): void {
+    try {
+      this.engineOsc?.stop();
+      this.engineOsc?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      this.engineGain?.disconnect();
+      this.engineFilter?.disconnect();
+    } catch {
+      // ignore
+    }
+    this.engineOsc = null;
+    this.engineGain = null;
+    this.engineFilter = null;
+    this.reverseBeepAccum = 0;
+  }
+
+  /** Continuous RPM-reactive diesel engine rumble + reversing backup beeper for Forklift & Semi-Trailer */
+  public updateVehicleEngine(active: boolean, speedAbsMps: number, isTruck: boolean, isReversing: boolean, dt: number): void {
+    if (!active || !this.enabled) {
+      if (this.engineOsc) this.stopVehicleEngine();
+      return;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    if (!this.engineOsc) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      const g = ctx.createGain();
+      g.gain.value = 0.14;
+      osc.connect(filt).connect(g).connect(this.masterGain);
+      osc.start();
+      this.engineOsc = osc;
+      this.engineFilter = filt;
+      this.engineGain = g;
+    }
+    const baseFreq = isTruck ? 34 : 46;
+    const revFactor = Math.min(1.6, speedAbsMps / (isTruck ? 8.0 : 5.0));
+    const targetFreq = baseFreq + revFactor * (isTruck ? 38 : 54);
+    this.engineOsc.frequency.setTargetAtTime(targetFreq, ctx.currentTime, 0.08);
+    if (this.engineFilter) {
+      this.engineFilter.frequency.setTargetAtTime(110 + revFactor * 160, ctx.currentTime, 0.08);
+    }
+    if (this.engineGain) {
+      this.engineGain.gain.setTargetAtTime(0.11 + revFactor * 0.09, ctx.currentTime, 0.08);
+    }
+
+    if (isReversing) {
+      this.reverseBeepAccum += dt;
+      if (this.reverseBeepAccum >= 0.72) {
+        this.reverseBeepAccum = 0;
+        const now = ctx.currentTime;
+        const beep = ctx.createOscillator();
+        beep.type = 'square';
+        beep.frequency.value = isTruck ? 1180 : 1420;
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.001, now);
+        bg.gain.linearRampToValueAtTime(0.09, now + 0.015);
+        bg.gain.setValueAtTime(0.08, now + 0.2);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+        beep.connect(bg).connect(this.masterGain);
+        beep.start(now);
+        beep.stop(now + 0.26);
+      }
+    } else {
+      this.reverseBeepAccum = 0.5;
+    }
+  }
+
+  /** Deep dual-tone heavy semi-trailer air horn (كلاكس تريلا هواء) */
+  public playTruckAirHorn(volume = 0.7): void {
+    if (!this.enabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const now = ctx.currentTime;
+    const vol = Math.max(0.05, Math.min(1, volume));
+    [185, 233].forEach((freq) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 640;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.26 * vol, now + 0.04);
+      g.gain.setValueAtTime(0.24 * vol, now + 0.62);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.74);
+      osc.connect(filt).connect(g).connect(this.masterGain!);
+      osc.start(now);
+      osc.stop(now + 0.76);
+    });
+  }
+
   public stop(): void {
     this.enabled = false;
+    this.stopVehicleEngine();
     try {
       this.ambientOsc?.stop();
       this.ambientOsc?.disconnect();

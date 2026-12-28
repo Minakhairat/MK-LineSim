@@ -292,6 +292,7 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
       columns: Array.isArray(factory.columns) ? factory.columns : [],
       openings: Array.isArray(factory.openings) ? factory.openings : [],
       zones: Array.isArray(factory.zones) ? factory.zones : [],
+      ...(Array.isArray(factory.structures) ? { structures: factory.structures } : {}),
       ...(factory.blueprintUnderlay &&
       typeof factory.blueprintUnderlay === 'object' &&
       typeof (factory.blueprintUnderlay as Record<string, unknown>).dataUrl === 'string' &&
