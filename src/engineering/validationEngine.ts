@@ -369,6 +369,7 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
     issues.push({
       id: 'val_sim_warmup',
       severity: 'error',
+      blocking: true,
       code: 'INVALID_WARMUP_PERIOD',
       message: `Warm-up period (${simulationConfig.warmupSec}s) must be >= 0 and strictly less than simulation duration (${simulationConfig.durationSec}s).`,
       messageAr: `فترة الإحماء (${simulationConfig.warmupSec}ث) يجب أن تكون >= 0 وأقل من مدة المحاكاة (${simulationConfig.durationSec}ث).`,

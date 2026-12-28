@@ -571,6 +571,34 @@ export class ResourceCalendarEngine {
     };
   }
 
+  /**
+   * Counts shifts that overlap the observation window [startSec, endSec].
+   * Used when warm-up excludes earlier shifts so unitsPerShift divides by observed shifts only.
+   */
+  public getObservedShiftCount(startSec: number, endSec: number): number {
+    const winStart = Math.max(0, startSec);
+    const winEnd = Math.min(this.simDurationSec, Math.max(winStart, endSec));
+    if (winEnd <= winStart + 1e-6) return 1;
+    let count = 0;
+    for (const sh of this.shifts) {
+      const s = Math.max(winStart, sh.startSec);
+      const e = Math.min(winEnd, sh.startSec + Math.max(0, sh.durationSec));
+      if (e > s + 1e-6) {
+        count++;
+      }
+    }
+    return Math.max(1, count);
+  }
+
+  /**
+   * Returns total configured shift duration per single working day (capped at 24h).
+   */
+  public getDailyShiftSpanSec(): number {
+    const templateShifts = this.shifts.slice(0, this.shiftsPerDay);
+    const sum = templateShifts.reduce((acc, sh) => acc + Math.max(0, sh.durationSec), 0);
+    return Math.min(DAY_SEC, Math.max(1, sum || this.simDurationSec));
+  }
+
   public resolveResourceShiftStatus(shiftId?: string, scheduleName?: string): ResourceShiftResolution {
     const cleanShiftId = shiftId?.trim() || '';
     const cleanSchedule = scheduleName?.trim() || '';

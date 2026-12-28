@@ -401,19 +401,34 @@ export const AnalyticsModule: React.FC = () => {
                       ? ` · حد الإعادة (${k.maxReworkPasses ?? 2}): ${k.reworkCapHits}`
                       : ` · Rework cap (${k.maxReworkPasses ?? 2}): ${k.reworkCapHits} stopped`
                     : '';
+                const dayExtrapTxt =
+                  k.unitsPerDayIsExtrapolated && k.unitsPerDay !== undefined
+                    ? isAr
+                      ? ` · ${k.unitsPerDay.toFixed(0)}/يوم (${k.unitsPerDayBasisAr || 'مستنبط'})`
+                      : ` · ${k.unitsPerDay.toFixed(0)}/day (${k.unitsPerDayBasisEn || 'extrapolated'})`
+                    : '';
                 return isAr
-                  ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${partialTxt}`
-                  : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${partialTxt}`;
+                  ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${dayExtrapTxt}${partialTxt}`
+                  : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${dayExtrapTxt}${partialTxt}`;
               })(),
             },
             {
-              label: isAr
-                ? `التحقق مقابل الهدف (${k.totalPlannedProduction})`
-                : `Attainment (vs ${k.totalPlannedProduction} Target)`,
+              label: (() => {
+                const denom = Math.round(k.observedPlannedProduction ?? k.totalPlannedProduction);
+                return isAr
+                  ? `التحقق مقابل الهدف (${denom})`
+                  : `Attainment (vs ${denom} Target)`;
+              })(),
               val: `${k.productionAttainmentPct.toFixed(1)}%`,
-              sub: isAr
-                ? `${k.goodUnits} سليم ÷ ${k.totalPlannedProduction} مطلوب · توازن الخط (ثابت): ${k.lineEfficiencyPct.toFixed(1)}%`
-                : `${k.goodUnits} good ÷ ${k.totalPlannedProduction} planned · Line Balance (static): ${k.lineEfficiencyPct.toFixed(1)}%`,
+              sub: (() => {
+                const denom = Math.round(k.observedPlannedProduction ?? k.totalPlannedProduction);
+                const obsNote = k.observedPlannedProduction !== undefined
+                  ? isAr ? ' (نافذة الرصد)' : ' (observed window)'
+                  : '';
+                return isAr
+                  ? `${k.goodUnits} سليم ÷ ${denom} مطلوب${obsNote} · توازن الخط (ثابت): ${k.lineEfficiencyPct.toFixed(1)}%`
+                  : `${k.goodUnits} good ÷ ${denom} planned${obsNote} · Line Balance (static): ${k.lineEfficiencyPct.toFixed(1)}%`;
+              })(),
             },
             {
               label: isAr ? 'معدل الإنتاج السليم (Good/س)' : 'Good Throughput',
