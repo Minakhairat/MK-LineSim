@@ -3,23 +3,40 @@ import type { ProjectData, RunProvenanceRecord, SimulationResult } from '../type
 /** Semantic application version stamped on every project export, PDF, CSV, and library archive. */
 export const APP_VERSION = '2.1.0-consultancy';
 
-/** Structural modelling limits that must be disclosed in every client engineering artefact. */
+/** Empirical validation status & independent engineering review disclosure (Step 10 declaration). */
+export const VALIDATION_STATUS_EN: readonly string[] = [
+  'Bottled water line (34,000 bottles/h): 29,656/h modelled against 29,502/h measured (+0.52%), availability 87.41% vs 86.81%, filler identified as bottleneck as published.',
+  'Pharmaceutical packaging line: calibration only (48.5% modelled vs 53.2% measured availability, -4.7 pp), reached by sweeping unpublished buffer sizes — not a blind prediction.',
+  'Automotive assembly line: agrees with a separate simulation model to -0.17%, not measured plant output.',
+  'No whole-plant empirical validation dataset exists in this build. Every number produced is a statement about internal model consistency, not about agreement with a physical factory.',
+  'No independent engineering review has signed off the routing, operator, or buffer models against a real plant. Until signed off, MK LineSim is a scenario-comparison instrument, not a consultancy sign-off tool.',
+];
+
+export const VALIDATION_STATUS_AR: readonly string[] = [
+  'خط تعبئة مياه (34,000 زجاجة/ساعة): 29,656/ساعة بالمحاكاة مقابل 29,502/ساعة مقاسة (+0.52%)، التوافر 87.41% مقابل 86.81% مع تطابق نقطة الاختناق.',
+  'خط تغليف دوائي: معايرة فقط (48.5% مقابل 53.2% توافر مقاس، فرق -4.7 نقطة مئوية) بعد تجريب سعات مخازن غير منشورة — وليست تنبؤاً أعمى.',
+  'خط تجميع سيارات: تطابق مع نموذج محاكاة آخر بنسبة -0.17% وليس مع قياسات مصنع فعلي.',
+  'لا توجد معايرة تجريبية لمصنع كامل في هذا الإصدار؛ كل رقم يُعبّر عن الاتساق الداخلي للنموذج وليس عن تطابقه مع مصنع حقيقي.',
+  'لم تتم مراجعة هندسية مستقلة لنماذج التوجيه والعمالة والمخازن على خط حقيقي؛ الأداة مخصصة لمقارنة السيناريوهات وليست للاعتماد الاستشاري المنفرد.',
+];
+
+/** Structural modelling limits that must be disclosed in every client engineering artefact (Step 10). */
 export const MODELLING_LIMITS_EN: readonly string[] = [
-  'Reentrant flow (parts revisiting the same station, e.g. wafer fabs) is not supported.',
-  'Buffer-driven continuous speed control laws are not modelled.',
-  'Paced/synchronous indexing lines are approximated as asynchronous buffered stages.',
-  'Conveyor accumulation is modelled as count/spacing capacity rather than full physical accumulation release dynamics.',
-  'Operator contention and travel are approximated via discrete task assignment; complex multi-task operator sharing requires dedicated study.',
-  'No whole-plant empirical validation dataset exists in this build; client decisions require calibration against measured plant data and independent engineering review.',
+  'Reentrant flow: returning a unit to an earlier station by route (as opposed to the per-unit rework counter) is not supported.',
+  'Buffer-driven speed control: lines that slow smoothly as downstream buffers fill (instead of stopping) are not modelled.',
+  'Paced lines: lines whose takt is enforced by a moving conveyor or synchronous index table rather than machine cycle and buffer state are approximated as asynchronous buffered stages.',
+  'Conveyor accumulation: modelled via discrete pitch, capacity, and entry delay rather than continuous belt accumulation density and back-pressure.',
+  'Operator travel and contention: operators are modelled as shared resources with travel times, not decomposed task-element work content, so formal labour-content line balancing is outside scope.',
+  'Multi-product changeover at scale (no campaign sequencing): sequencing supports per-unit product lists and mix rules, not batch campaigns (e.g. "run 500 units of A, change over, run B").',
 ];
 
 export const MODELLING_LIMITS_AR: readonly string[] = [
-  'التدفق المرتد (عودة المنتج لنفس المحطة أكثر من مرة) غير مدعوم.',
-  'التحكم المستمر في سرعة الخط بناءً على مستوى المخزون (Buffer-driven speed control) غير ممثَّل.',
-  'الخطوط المتزامنة (Paced/Synchronous) يتم تقريبها كخطوط غير متزامنة بمخازن بينية.',
-  'تراكم السيور ممثَّل كسعة عددية وتباعد وليس كديناميكية تراكم وتحرير كاملة.',
-  'تداخل حركة العمال ومشاركتهم للمهام ممثَّل بتخصيص مهام متقطع؛ تتطلب الحالات المعقدة دراسة مخصصة.',
-  'لا توجد معايرة تجريبية شاملة لمصنع كامل في هذا الإصدار؛ أي قرار عميل يتطلب معايرة ببيانات المصنع الفعلية ومراجعة هندسية مستقلة.',
+  'التدفق المرتد (Reentrant flow): عودة المنتج لمحطة سابقة ضمن المسار (بخلاف عداد إعادة التشغيل) غير مدعومة.',
+  'التحكم في السرعة حسب المخزون (Buffer-driven speed control): إبطاء الخط تدريجياً عند امتلاء المخزن اللاحق بدلاً من التوقف غير ممثَّل.',
+  'الخطوط المتزامنة (Paced lines): الخطوط المحكومة بسرعة سير متحرك أو فهرسة متزامنة يتم تقريبها كمراحل غير متزامنة بمخازن بينية.',
+  'تراكم السيور (Conveyor accumulation): ممثَّل عبر الخطوة الفيزيائية وزمن الدخول المتقطع وليس كتراكم مستمر وضغط خلفي كامل.',
+  'حركة العمال ومنافسة الموارد: العامل ممثَّل كمورد بزمن انتقال وليس كمجموعة مهام تفصيلية لموازنة محتوى العمل البشري.',
+  'تعدد المنتجات والتغيير على نطاق واسع (بدون جدولة حملات Campaign sequencing): التسلسل يدعم قوائم وحدات وقواعد خلط ولا يدعم تشغيل حملات كاملة (مثل 500 وحدة A ثم تغيير إلى B).',
 ];
 
 // Compact FIPS 180-4 SHA-256 (synchronous, zero-dependency, works identically in Browser & Node)

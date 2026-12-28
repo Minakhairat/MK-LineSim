@@ -474,13 +474,15 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
   ) {
     const budget = estimateRunBoundaryBudget(project);
     if (budget.exceedsBudget) {
+      const estMb = Math.round(budget.estimatedHeapBytes / (1024 * 1024));
+      const maxMb = Math.round(budget.maxHeapBytes / (1024 * 1024));
       issues.push({
         id: 'val_boundary_budget_exceeded',
         severity: 'error',
         blocking: true,
         code: 'BOUNDARY_BUDGET_EXCEEDED',
-        message: `Estimated timeline state boundaries (${budget.estimatedBoundaries.toLocaleString()}) exceed the ${budget.maxBoundaries.toLocaleString()} ceiling for a ${budget.horizonHours.toFixed(1)}h run with ${budget.activeObjectCount} objects and ${budget.stationCount} stages.`,
-        messageAr: `عدد حدود الحالات الزمنية المتوقع (${budget.estimatedBoundaries.toLocaleString()}) يتجاوز الحد الأقصى المسموح (${budget.maxBoundaries.toLocaleString()}) لتشغيل مدته ${budget.horizonHours.toFixed(1)} ساعة بـ ${budget.activeObjectCount} معدة و ${budget.stationCount} مرحلة.`,
+        message: `Estimated timeline state boundaries (${budget.estimatedBoundaries.toLocaleString()} / ${budget.maxBoundaries.toLocaleString()}) or memory footprint (~${estMb.toLocaleString()} MB / ${maxMb.toLocaleString()} MB) exceed the safe ceiling for a ${budget.horizonHours.toFixed(1)}h run with ${budget.activeObjectCount} objects and ${budget.stationCount} stages.`,
+        messageAr: `عدد حدود الحالات الزمنية (${budget.estimatedBoundaries.toLocaleString()} / ${budget.maxBoundaries.toLocaleString()}) أو استهلاك الذاكرة المتوقع (~${estMb.toLocaleString()} ميجابايت / ${maxMb.toLocaleString()} ميجابايت) يتجاوز الحد الآمن لتشغيل مدته ${budget.horizonHours.toFixed(1)} ساعة بـ ${budget.activeObjectCount} معدة و ${budget.stationCount} مرحلة.`,
         recommendation: 'Shorten the simulation horizon or aggregate high-speed equipment before running.',
         recommendationAr: 'قلل أفق المحاكاة أو اجمع المعدات عالية السرعة قبل التشغيل.',
         targetType: 'shift',

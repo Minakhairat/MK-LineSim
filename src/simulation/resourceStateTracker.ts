@@ -14,10 +14,18 @@ import {
  * 16-stage automotive line, and a 168h week on the 247m x 151m reference mega-factory.
  */
 export const MAX_TRACKED_STATE_BOUNDARIES = 30_000_000;
+/**
+ * Maximum estimated JS heap footprint (1.5 GB) allowed before a run is refused pre-start.
+ * Prevents extreme high-speed / long-horizon runs (such as a 24h 34,000 u/hr bottling line
+ * whose 816k entities + 16M+ boundaries would exceed browser/Node heap) from exhausting RAM.
+ */
+export const MAX_ESTIMATED_HEAP_BYTES = 1_500_000_000;
 
 export interface BoundaryBudgetEstimate {
   estimatedBoundaries: number;
   maxBoundaries: number;
+  estimatedHeapBytes: number;
+  maxHeapBytes: number;
   horizonHours: number;
   activeObjectCount: number;
   stationCount: number;
@@ -25,8 +33,8 @@ export interface BoundaryBudgetEstimate {
 }
 
 /**
- * Estimates the upper-bound state timeline boundary count for a simulation run before it starts,
- * based on horizon length, active objects/stations, and the fastest arrival/cycle cadence.
+ * Estimates the upper-bound state timeline boundary count and JS heap footprint for a simulation run
+ * before it starts, based on horizon length, active objects/stations, and arrival/cycle cadence.
  */
 export function estimateRunBoundaryBudget(project: ProjectData): BoundaryBudgetEstimate {
   const durationSec = Math.max(0, Number(project.simulationConfig.durationSec) || 0);
@@ -45,13 +53,19 @@ export function estimateRunBoundaryBudget(project: ProjectData): BoundaryBudgetE
   const estUnits = durationSec > 0 ? durationSec / effectiveCadenceSec : 0;
   // Each unit triggers ~2-3 state transitions per station along its route
   const estimatedBoundaries = Math.round(estUnits * Math.max(1, stationCount) * 2.5);
+  // Conservative memory footprint: ~950 B/entity record + ~64 B/timeline boundary
+  const estimatedHeapBytes = Math.round(estUnits * 950 + estimatedBoundaries * 64);
   return {
     estimatedBoundaries,
     maxBoundaries: MAX_TRACKED_STATE_BOUNDARIES,
+    estimatedHeapBytes,
+    maxHeapBytes: MAX_ESTIMATED_HEAP_BYTES,
     horizonHours,
     activeObjectCount,
     stationCount: project.stages.length,
-    exceedsBudget: estimatedBoundaries > MAX_TRACKED_STATE_BOUNDARIES,
+    exceedsBudget:
+      estimatedBoundaries > MAX_TRACKED_STATE_BOUNDARIES ||
+      estimatedHeapBytes > MAX_ESTIMATED_HEAP_BYTES,
   };
 }
 
