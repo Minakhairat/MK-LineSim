@@ -37,6 +37,12 @@ jobs:
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: npm run build
+      - name: Run browser CI tests
+        run: |
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y chromium-browser
+          fi
+          npm run test:browser
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
