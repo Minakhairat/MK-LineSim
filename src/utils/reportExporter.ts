@@ -1220,10 +1220,11 @@ export async function buildKpiPdfDocument(
     );
   }
   addWrapped(
-    `Primary Seed (${prov.seed}) Realisation: Good Units = ${k.goodUnits} | Scrap = ${k.defectiveUnits} | Total Processed = ${k.actualProduction} | Units/Shift = ${k.unitsPerShift.toFixed(1)} (${k.simulatedShiftCount ?? 1} shift(s))`
+    `Primary Seed (${prov.seed}) Realisation: Good Units = ${k.goodUnits} | Scrap = ${k.defectiveUnits} | Total Processed = ${k.actualProduction} | Units/Shift = ${k.unitsPerShift.toFixed(1)} (${k.simulatedShiftCount ?? 1} shift(s))${k.unitsPerDay !== undefined ? ` | Units/Day = ${k.unitsPerDay.toFixed(1)} (${k.unitsPerDayIsExtrapolated ? k.unitsPerDayBasisEn || 'Extrapolated' : 'measured'})` : ''}`
   );
+  const planDenom = k.observedPlannedProduction ?? k.totalPlannedProduction;
   addWrapped(
-    `Attainment = ${k.productionAttainmentPct.toFixed(1)}% (Basis: ${k.goodUnits} good units / ${k.totalPlannedProduction} planned target units) | Good Throughput = ${k.hourlyOutput.toFixed(1)} good u/hr | Avg Lead Time = ${leadTimeText(k.avgLeadTimeSec)} (Proc ${k.avgProcessingTimeSec.toFixed(0)}s, Wait ${k.avgWaitingTimeSec.toFixed(0)}s)`
+    `Attainment = ${k.productionAttainmentPct.toFixed(1)}% (Basis: ${k.goodUnits} good units / ${planDenom.toFixed(0)} ${k.observedPlannedProduction !== undefined ? 'observed-window planned' : 'planned target'} units) | Good Throughput = ${k.hourlyOutput.toFixed(1)} good u/hr | Avg Lead Time = ${leadTimeText(k.avgLeadTimeSec)} (Proc ${k.avgProcessingTimeSec.toFixed(0)}s, Wait ${k.avgWaitingTimeSec.toFixed(0)}s)`
   );
   addWrapped(
     `Line Balance (Static Route Property, NOT run efficiency) = ${k.lineEfficiencyPct.toFixed(1)}% | Worker Util = ${k.workerUtilizationPct.toFixed(1)}% | Machine Util = ${k.machineUtilizationPct.toFixed(1)}% | Bottleneck = ${k.bottleneckStageName || `None (${k.bottleneckReasonEn || 'no units produced'})`}`
@@ -1340,10 +1341,11 @@ export function buildKpiCsv(
     ['Output', 'Good Units', k.goodUnits, 'units', `Primary seed ${prov.seed}`],
     ['Output', 'Defective / Scrap Units', k.defectiveUnits, 'units', 'Scrapped during run'],
     ['Output', 'Total Processed Units', k.actualProduction, 'units', `${k.goodUnits} good + ${k.defectiveUnits} scrap`],
-    ['Output', 'Planned Target Production', k.totalPlannedProduction, 'units', 'Attainment denominator'],
-    ['Output', 'Production Attainment', k.productionAttainmentPct.toFixed(1), '%', `${k.goodUnits} / ${k.totalPlannedProduction}`],
+    ['Output', 'Planned Target Production', (k.observedPlannedProduction ?? k.totalPlannedProduction).toFixed(0), 'units', k.observedPlannedProduction !== undefined ? `Observed-window plan (full shift plan ${k.totalPlannedProduction})` : 'Attainment denominator'],
+    ['Output', 'Production Attainment', k.productionAttainmentPct.toFixed(1), '%', `${k.goodUnits} / ${(k.observedPlannedProduction ?? k.totalPlannedProduction).toFixed(0)}`],
     ['Output', 'Good Throughput', k.hourlyOutput.toFixed(1), 'good u/hr', 'Good units per scheduled hour'],
-    ['Output', 'Units per Shift', k.unitsPerShift.toFixed(1), 'units/shift', `Divided by ${k.simulatedShiftCount ?? 1} simulated shift(s)`],
+    ['Output', 'Units per Shift', k.unitsPerShift.toFixed(1), 'units/shift', `Divided by ${k.simulatedShiftCount ?? 1} observed shift(s)`],
+    ['Output', 'Units per Day', (k.unitsPerDay ?? 0).toFixed(1), 'units/day', k.unitsPerDayBasisEn || (k.unitsPerDayIsExtrapolated ? 'Extrapolated from partial-day run' : 'Measured daily rate')],
     ['OEE', 'Line OEE', (k.oeePct ?? 0).toFixed(1), '%', 'Availability x Performance x Quality'],
     ['OEE', 'Availability (A)', (k.availabilityPct ?? 0).toFixed(1), '%', 'Operating Time / Scheduled Production Time'],
     ['OEE', 'Performance (P)', (k.performancePct ?? 0).toFixed(1), '%', k.performanceAnomaly ? 'ANOMALY >100.05%' : 'Bottleneck Ideal Work / Operating Time'],

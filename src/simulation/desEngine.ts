@@ -187,6 +187,7 @@ interface StageAcc {
   waitingEnterTimes: Map<string, number>;
   stageEnterTimes: Map<string, number>;
   processingStartTimes: Map<string, number>;
+  postWarmupCompleted: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -283,6 +284,7 @@ export class DiscreteEventSimulationEngine {
     { failureCount: number; completedRepairCount: number; completedRepairDurSum: number }
   >();
   private entityCounter = 0;
+  private entityLastProcStartAt = new Map<string, number>();
   private completedCount = 0;
   private completedBatches = 0;
   private scrappedCount = 0;
@@ -467,6 +469,7 @@ export class DiscreteEventSimulationEngine {
     this.productReworkCycles.clear();
     this.rrCursor = 0;
     this.stageAcc.clear();
+    this.entityLastProcStartAt.clear();
     this.objectStageProcessed.clear();
     this.objectFailureTelemetry.clear();
     this.hourlyGood.clear();
@@ -629,6 +632,7 @@ export class DiscreteEventSimulationEngine {
         waitingEnterTimes: new Map(),
         stageEnterTimes: new Map(),
         processingStartTimes: new Map(),
+        postWarmupCompleted: 0,
       });
     }
 
@@ -3677,6 +3681,7 @@ export class DiscreteEventSimulationEngine {
         if (acc) {
           acc.processingStartTimes.set(ev.entityId, ev.timestamp);
         }
+        this.entityLastProcStartAt.set(ev.entityId, ev.timestamp);
       }
       for (const wid of workerIds) {
         const ws = this.workerStates.get(wid);
@@ -4078,6 +4083,10 @@ export class DiscreteEventSimulationEngine {
       }
       objStages.set(stageId, (objStages.get(stageId) || 0) + exitingUnits);
       acc.completed += exitingUnits;
+      const cfgWarmup = Math.max(0, Number(this.project.simulationConfig.warmupSec || 0));
+      if (cfgWarmup > 0 && procStart !== undefined && procStart >= cfgWarmup - 1e-9) {
+        acc.postWarmupCompleted += exitingUnits;
+      }
       acc.batchesCompleted++;
     }
 
@@ -6789,10 +6798,14 @@ export class DiscreteEventSimulationEngine {
       for (const ent of this.entities.values()) {
         if (ent.absorbedIntoEntityId) continue;
         const u = Math.max(1, ent.batchCount ?? 1);
+        const lastStart = this.entityLastProcStartAt.get(ent.id);
         if (!ent.scrapped && ent.completedAt !== undefined && ent.completedAt >= warmupSec) {
+          // Finding 11: Exclude units whose final-stage processing started before the warm-up boundary
+          if (lastStart !== undefined && lastStart < warmupSec - 1e-9) continue;
           ssGood += u;
           ssLeadSum += (ent.completedAt - ent.createdAt) * u;
         } else if (ent.scrapped && ent.scrappedAt !== undefined && ent.scrappedAt >= warmupSec) {
+          if (lastStart !== undefined && lastStart < warmupSec - 1e-9) continue;
           ssScrap += u;
         }
       }
@@ -6803,6 +6816,7 @@ export class DiscreteEventSimulationEngine {
       // Post-warmup scheduled, down, setup time at the constraining stage
       const bnId = lineConstraintStageId || kpis.bottleneckStageId;
       const bnStage = bnId ? this.stagesMap.get(bnId) : undefined;
+      const bnAcc = bnId ? this.stageAcc.get(bnId) : undefined;
       const bnTargets = bnStage ? getStageTargetResources(bnStage) : [];
       let wSumSS = 0;
       let wSptSS = 0;
@@ -6821,15 +6835,19 @@ export class DiscreteEventSimulationEngine {
       const ssSetupSec = wSumSS > 0 ? wSetupSS / wSumSS : 0;
       const ssPlannedDownSec = Math.max(0, obsWindowSec - ssSchedSec);
       const idealCycle = kpis.theoreticalBottleneckCycleSec || timingAuditForLine.bottleneckCycleSec || 0;
-      // Single OEE path with unified >100.05% anomaly flag
+      // Finding 11: Count strictly units whose processing at the constraining stage started >= warmupSec
+      // so units straddling the warm-up boundary or scrapped upstream never push Performance > 100%.
+      const ssOeeTotalUnits =
+        bnAcc && bnAcc.postWarmupCompleted > 0 ? bnAcc.postWarmupCompleted : ssTotal;
+      const ssOeeGoodUnits = Math.min(ssGood, ssOeeTotalUnits);
       const ssOee = computeOeeMetrics({
         calendarTimeSec: obsWindowSec,
         plannedDowntimeSec: ssPlannedDownSec,
         unplannedDowntimeSec: ssDownSec,
         setupTimeSec: ssSetupSec,
         idealCycleTimeSec: idealCycle,
-        totalUnitsProcessed: ssTotal,
-        goodUnitsProduced: ssGood,
+        totalUnitsProcessed: ssOeeTotalUnits,
+        goodUnitsProduced: ssOeeGoodUnits,
       });
 
       const ssHourlyOutput = ssSchedSec > 1e-6 ? ssGood / (ssSchedSec / 3600) : 0;
@@ -6850,22 +6868,28 @@ export class DiscreteEventSimulationEngine {
         oeePct: ssOee.oeePct,
       };
 
-      // Exclude warm-up window from every headline KPI so headline matches steadyStateSummary 1:1
-      const simShifts = Math.max(1, kpis.simulatedShiftCount ?? 1);
+      // Finding 10: Reconcile warm-up derived figures to the observed window while preserving full calendarTimeSec
+      const fullSimShifts = Math.max(1, kpis.simulatedShiftCount ?? 1);
+      const fullSchedSec = Math.max(1e-6, kpis.scheduledProductionTimeSec ?? simTime);
+      const observedShifts = this.calendarEngine.getObservedShiftCount(warmupSec, simTime);
       const shiftsPerDay = Math.max(1, kpis.calendarSummary?.shiftsPerDay ?? 1);
       const workDaysWk = Math.max(1, Math.min(7, Math.round(this.project.simulationConfig.workingDaysPerWeek ?? 7)));
+      const fullSchedPerShiftSec = fullSchedSec / fullSimShifts;
+
       kpis.goodUnits = ssGood;
       kpis.defectiveUnits = ssScrap;
       kpis.actualProduction = ssTotal;
       kpis.hourlyOutput = ssHourlyOutput;
       kpis.throughputPerHour = ssHourlyOutput;
-      kpis.unitsPerShift = ssGood / simShifts;
-      kpis.unitsPerDay = kpis.unitsPerShift * shiftsPerDay;
+      kpis.simulatedShiftCount = observedShifts;
+      kpis.unitsPerShift = ssGood / observedShifts;
+      kpis.unitsPerDay = ssHourlyOutput * (fullSchedPerShiftSec / 3600) * shiftsPerDay;
       kpis.unitsPerWeek = kpis.unitsPerDay * workDaysWk;
       kpis.avgLeadTimeSec = ssAvgLead;
       kpis.avgWip = ssAvgWip;
       kpis.avgCycleTimeSec = ssGood > 0 && ssSchedSec > 0 ? ssSchedSec / ssGood : 0;
-      kpis.calendarTimeSec = obsWindowSec;
+      // Preserve full run calendar horizon on calendarTimeSec; observationWindowSec holds obsWindowSec
+      kpis.calendarTimeSec = simTime;
       kpis.scheduledProductionTimeSec = ssSchedSec;
       kpis.plannedDowntimeSec = ssPlannedDownSec;
       kpis.unplannedDowntimeSec = ssDownSec;
@@ -6882,12 +6906,15 @@ export class DiscreteEventSimulationEngine {
       kpis.qualityPct = ssOee.qualityPct;
       kpis.oeePct = ssOee.oeePct;
       if (kpis.totalPlannedProduction > 0) {
-        kpis.productionAttainmentPct = (ssGood / kpis.totalPlannedProduction) * 100;
+        const observedPlanned = kpis.totalPlannedProduction * Math.min(1, ssSchedSec / fullSchedSec);
+        kpis.observedPlannedProduction = observedPlanned;
+        kpis.productionAttainmentPct = observedPlanned > 0 ? (ssGood / observedPlanned) * 100 : 0;
       }
 
       // Filter hourlySeries & wipSeries to cover strictly the post-warm-up observation window
       const startHourIdx = Math.floor(warmupSec / 3600) + 1;
       let ssCum = 0;
+      const obsPlanForChart = kpis.observedPlannedProduction ?? kpis.totalPlannedProduction;
       finalHourlySeries = hourlySeries
         .filter((pt) => pt.hourIndex >= startHourIdx)
         .map((pt, idx) => {
@@ -6896,11 +6923,28 @@ export class DiscreteEventSimulationEngine {
             ...pt,
             actualCumulative: ssCum,
             plannedCumulative: Math.round(
-              (kpis.totalPlannedProduction * (idx + 1)) / Math.max(1, totalHourCount - startHourIdx + 1)
+              (obsPlanForChart * (idx + 1)) / Math.max(1, totalHourCount - startHourIdx + 1)
             ),
           };
         });
       finalWipSeries = this.wipSeries.filter((pt) => pt.timeSec >= warmupSec - 1e-6);
+    }
+
+    // Finding 33: Explicitly label unitsPerDay when extrapolated from a run shorter than one full shift-day
+    {
+      const dailySpanSec = this.calendarEngine.getDailyShiftSpanSec();
+      const shiftsPerDayCfg = Math.max(1, kpis.calendarSummary?.shiftsPerDay ?? 1);
+      const isExtrapolated = obsWindowSec < dailySpanSec - 60;
+      kpis.unitsPerDayIsExtrapolated = isExtrapolated;
+      if (isExtrapolated) {
+        const hrs = (obsWindowSec / 3600).toFixed(1);
+        kpis.unitsPerDayBasisEn = `Extrapolated from ${hrs}h ${applyWarmup ? 'observed ' : ''}run (${shiftsPerDayCfg}-shift pattern)`;
+        kpis.unitsPerDayBasisAr = `مستنبط من تشغيل ${hrs} ساعة (${shiftsPerDayCfg} ورديات)`;
+      } else {
+        const days = Math.max(1, kpis.calendarSummary?.fullWorkingDays ?? Math.round(obsWindowSec / 86400));
+        kpis.unitsPerDayBasisEn = `Measured across ${days} full shift-day(s) (${shiftsPerDayCfg} shift(s)/day)`;
+        kpis.unitsPerDayBasisAr = `مقاس على مدار ${days} يوم تشغيل كامل (${shiftsPerDayCfg} وردية/يوم)`;
+      }
     }
 
     // Package 1 (V-3): Exact Little's Law reconciliation over [obsStartSec, simTime]

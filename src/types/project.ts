@@ -823,6 +823,12 @@ export interface SimulationKPIs {
   simulatedShiftCount?: number;
   unitsPerDay?: number;
   unitsPerWeek?: number;
+  /** True when unitsPerDay is extrapolated from a run shorter than one full configured shift-day. */
+  unitsPerDayIsExtrapolated?: boolean;
+  unitsPerDayBasisEn?: string;
+  unitsPerDayBasisAr?: string;
+  /** Planned target scaled to the post-warm-up observation window when warm-up > 0. */
+  observedPlannedProduction?: number;
   /** Warm-up period excluded from headline KPIs, hourly series, and WIP series (0 when disabled). */
   warmupExcludedSec?: number;
   observationWindowSec?: number;
