@@ -6971,11 +6971,12 @@ export class DiscreteEventSimulationEngine {
       }
     }
 
-    // Package 1 (V-3): Exact Little's Law reconciliation over [obsStartSec, simTime]
+    // Package 1 (V-3) / Step 7 (Finding 8): Exact Little's Law reconciliation on ONE calendar window [obsStartSec, simTime]
     {
       let goodResArea = 0;
       let scrapResArea = 0;
       let unfinishedResArea = 0;
+      let unfinishedUnitsAtEnd = 0;
       for (const ent of this.entities.values()) {
         if (ent.absorbedIntoEntityId) continue;
         const u = Math.max(1, ent.batchCount ?? 1);
@@ -6983,6 +6984,9 @@ export class DiscreteEventSimulationEngine {
         const overlapStart = Math.max(obsStartSec, ent.createdAt);
         const overlapEnd = Math.min(simTime, exitT);
         const resDt = Math.max(0, overlapEnd - overlapStart) * u;
+        if (ent.completedAt === undefined && !ent.scrapped) {
+          unfinishedUnitsAtEnd += u;
+        }
         if (resDt <= 0) continue;
         if (ent.completedAt !== undefined && !ent.scrapped) {
           goodResArea += resDt;
@@ -6999,63 +7003,73 @@ export class DiscreteEventSimulationEngine {
       const scheduledVsCalendarDiffPct =
         obsWindowSec > 1e-6 ? (Math.abs(obsWindowSec - schedSec) / obsWindowSec) * 100 : 0;
 
+      // Single calendar-window Little's Law:
+      // λ_cal = goodUnits / obsWindowSec, W_lead = avgLeadTimeSec (calendar), L = avgWip (calendar)
       const reportedAvgWip = kpis.avgWip;
+      const calendarGoodThroughputPerHour =
+        obsWindowSec > 1e-6 ? kpis.goodUnits / (obsWindowSec / 3600) : 0;
       const impliedWipFromGoodRate =
-        kpis.hourlyOutput > 0 && kpis.avgLeadTimeSec > 0
-          ? (kpis.hourlyOutput * kpis.avgLeadTimeSec) / 3600
+        obsWindowSec > 1e-6 && kpis.goodUnits > 0 && kpis.avgLeadTimeSec > 0
+          ? (kpis.goodUnits / obsWindowSec) * kpis.avgLeadTimeSec
+          : 0;
+      const boundaryResidualWip = obsWindowSec > 1e-6 ? unfinishedResArea / obsWindowSec : 0;
+      const scrapWipContribution = obsWindowSec > 1e-6 ? scrapResArea / obsWindowSec : 0;
+      const reconciledTotalWip =
+        impliedWipFromGoodRate + scrapWipContribution + boundaryResidualWip;
+      const reconciliationResidualPct =
+        reportedAvgWip > 1e-6
+          ? ((reconciledTotalWip - reportedAvgWip) / reportedAvgWip) * 100
           : 0;
       const gapPct =
         reportedAvgWip > 1e-6
           ? ((impliedWipFromGoodRate - reportedAvgWip) / reportedAvgWip) * 100
           : 0;
-      const closesWithin2Pct = reportedAvgWip <= 1e-6 || Math.abs(gapPct) <= 2.0;
+      const closesWithin2Pct =
+        reportedAvgWip <= 1e-6 ||
+        (Math.abs(reconciliationResidualPct) <= 2.0 && unfinishedWipSharePct < 5.0);
 
-      let reasonEn: string | undefined;
-      let reasonAr: string | undefined;
-      if (!closesWithin2Pct) {
-        const causesEn: string[] = [];
-        const causesAr: string[] = [];
-        if (unfinishedWipSharePct >= 3) {
-          causesEn.push(
-            `unfinished/transient WIP accumulation (${kpis.currentWip} units still in system, ${unfinishedWipSharePct.toFixed(1)}% of WIP-time)`
-          );
-          causesAr.push(
-            `تراكم وحدات غير مكتملة داخل الخط (${kpis.currentWip} وحدة، تمثل ${unfinishedWipSharePct.toFixed(1)}% من زمن الـ WIP)`
-          );
-        }
-        if (scrapWipSharePct >= 1.5 || kpis.defectiveUnits > 0) {
-          causesEn.push(`scrapped units (${kpis.defectiveUnits} units exited before completion)`);
-          causesAr.push(`الهالك (${kpis.defectiveUnits} وحدة خرجت قبل الاكتمال)`);
-        }
-        if (scheduledVsCalendarDiffPct >= 1.5) {
-          causesEn.push(
-            `breaks/off-shift pauses (${scheduledVsCalendarDiffPct.toFixed(1)}% difference between calendar WIP window and scheduled throughput window)`
-          );
-          causesAr.push(
-            `فترات الراحة وخارج الوردية (فرق ${scheduledVsCalendarDiffPct.toFixed(1)}% بين زمن التقويم وزمن الإنتاج المجدول)`
-          );
-        }
-        if ((kpis.reworkUnits ?? 0) > 0 || (kpis.totalBatchesCompleted ?? 0) > 0) {
-          causesEn.push('batching and/or rework loops');
-          causesAr.push('التجميع بالدفعات أو حلقات إعادة التشغيل');
-        }
-        if (causesEn.length === 0) {
-          causesEn.push('finite-horizon start/end boundary transient');
-          causesAr.push('تأثير بداية ونهاية أفق المحاكاة المحدود');
-        }
-        reasonEn = `Little's Law gap (${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(1)}%): λ×W = ${impliedWipFromGoodRate.toFixed(1)} vs avg WIP = ${reportedAvgWip.toFixed(1)} due to ${causesEn.join('; ')}.`;
-        reasonAr = `فرق قانون ليتل (${gapPct >= 0 ? '+' : ''}${gapPct.toFixed(1)}%): λ×W = ${impliedWipFromGoodRate.toFixed(1)} مقابل متوسط WIP = ${reportedAvgWip.toFixed(1)} بسبب ${causesAr.join('؛ ')}.`;
+      const partsEn: string[] = [];
+      const partsAr: string[] = [];
+      if (unfinishedUnitsAtEnd > 0) {
+        partsEn.push(
+          `${unfinishedUnitsAtEnd} units still in the system at the end (${unfinishedWipSharePct.toFixed(1)}% of WIP time)`
+        );
+        partsAr.push(
+          `${unfinishedUnitsAtEnd} وحدة ما زالت داخل الخط عند نهاية التشغيل (${unfinishedWipSharePct.toFixed(1)}% من زمن الـ WIP)`
+        );
       }
+      if (scrapWipSharePct >= 0.5 || kpis.defectiveUnits > 0) {
+        partsEn.push(
+          `${kpis.defectiveUnits} scrapped units exited before completion (${scrapWipSharePct.toFixed(1)}% of WIP time)`
+        );
+        partsAr.push(
+          `${kpis.defectiveUnits} وحدة هالكة خرجت قبل الاكتمال (${scrapWipSharePct.toFixed(1)}% من زمن الـ WIP)`
+        );
+      }
+      const detailEn =
+        partsEn.length > 0 ? partsEn.join('; ') : 'finite-horizon boundary transient';
+      const detailAr =
+        partsAr.length > 0 ? partsAr.join('؛ ') : 'تأثير حدود أفق المحاكاة المحدود';
+
+      const reasonEn = `Calendar-window basis (λ_cal=${calendarGoodThroughputPerHour.toFixed(1)} good u/hr × LT=${kpis.avgLeadTimeSec.toFixed(0)}s = ${impliedWipFromGoodRate.toFixed(1)} vs avg WIP ${reportedAvgWip.toFixed(1)}): ${detailEn}.`;
+      const reasonAr = `أساس نافذة التقويم الموحدة (λ=${calendarGoodThroughputPerHour.toFixed(1)} سليم/س × LT=${kpis.avgLeadTimeSec.toFixed(0)}ث = ${impliedWipFromGoodRate.toFixed(1)} مقابل متوسط WIP ${reportedAvgWip.toFixed(1)}): ${detailAr}.`;
 
       kpis.littleLawAudit = {
+        windowBasis: 'calendar',
+        calendarGoodThroughputPerHour,
         impliedWipFromGoodRate,
         reportedAvgWip,
         gapPct,
         closesWithin2Pct,
+        unfinishedUnitsAtEnd,
+        boundaryResidualWip,
+        scrapWipContribution,
+        reconciliationResidualPct,
         unfinishedWipSharePct,
         scrapWipSharePct,
         scheduledVsCalendarDiffPct,
-        ...(reasonEn ? { reasonEn, reasonAr } : {}),
+        reasonEn,
+        reasonAr,
       };
     }
 

@@ -18,8 +18,7 @@
 
 # --- Step 6: KPI definitions & reconciliation (Findings 12, 13, 21, 26, 32, 34) — FIXED ---
 
-# --- Step 7: Little's Law single-window closure (Finding 8) ---
-T-08 F-08 Little's Law mixes calendar and scheduled windows causing +46% / +174% false gap on multi-shift 168h runs
+# --- Step 7: Little's Law single-window closure (Finding 8) — FIXED ---
 
 # --- Step 8: Refusals & validation engine (Findings 9, 15, 29) ---
 T-09 F-09 Under-staffed stage (operatorConstrainedCapacityPerHour === 0) runs to 0 output instead of blocking

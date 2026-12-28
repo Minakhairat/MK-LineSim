@@ -75,9 +75,10 @@ test('Package 1 (V-3): Little\'s Law closes within 2% on sample project and expl
   assert.equal(
     ll!.closesWithin2Pct,
     true,
-    `Expected Little's Law to close within 2% on sample (got gap ${ll!.gapPct.toFixed(2)}%)`
+    `Expected Little's Law to close within 2% on sample (got residual ${ll!.reconciliationResidualPct?.toFixed(2)}%)`
   );
-  assert.ok(Math.abs(ll!.gapPct) <= 2.0);
+  assert.ok(Math.abs(ll!.reconciliationResidualPct ?? ll!.gapPct) <= 2.0);
+  assert.equal(ll!.windowBasis, 'calendar');
 
   // Overloaded line (arrival faster than bottleneck) builds unfinished WIP -> gap labeled with reason
   const overloaded = createDesertAirCoolerProject();

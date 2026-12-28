@@ -717,15 +717,19 @@ export const AnalyticsModule: React.FC = () => {
                   <div className="font-mono-tabular font-semibold">{fp.flowEfficiencyPct.toFixed(1)}%</div>
                 </div>
                 <div>
-                  <div className="text-[10px] text-neutral-500">{isAr ? 'تدقيق ليتل (TH × LT vs WIP)' : "Little's Law (TH × LT vs WIP)"}</div>
+                  <div className="text-[10px] text-neutral-500">{isAr ? 'تدقيق ليتل (نافذة تقويم واحدة)' : "Little's Law (Calendar Window)"}</div>
                   <div className="font-mono-tabular font-semibold">
                     {ll ? `${ll.impliedWipFromGoodRate.toFixed(1)} vs ${ll.reportedAvgWip.toFixed(1)}` : fp.littlesLawWip.toFixed(1)}
                   </div>
                   {ll && (
                     <div className={`text-[10px] font-mono-tabular ${ll.closesWithin2Pct ? 'text-emerald-600' : 'text-amber-600'}`}>
-                      {ll.closesWithin2Pct
-                        ? isAr ? `متطابق (${ll.gapPct.toFixed(1)}%)` : `Closed (${ll.gapPct.toFixed(1)}%)`
-                        : isAr ? `فرق ${ll.gapPct.toFixed(1)}% (انظر السبب)` : `Gap ${ll.gapPct.toFixed(1)}% (see note)`}
+                      {ll.unfinishedUnitsAtEnd !== undefined
+                        ? isAr
+                          ? `${ll.unfinishedUnitsAtEnd} وحدة متبقية (${ll.unfinishedWipSharePct.toFixed(1)}% من الـ WIP)`
+                          : `${ll.unfinishedUnitsAtEnd} units at end (${ll.unfinishedWipSharePct.toFixed(1)}% of WIP time)`
+                        : ll.closesWithin2Pct
+                          ? isAr ? `متطابق (${ll.gapPct.toFixed(1)}%)` : `Closed (${ll.gapPct.toFixed(1)}%)`
+                          : isAr ? `فرق ${ll.gapPct.toFixed(1)}% (انظر السبب)` : `Gap ${ll.gapPct.toFixed(1)}% (see note)`}
                     </div>
                   )}
                 </div>
@@ -734,11 +738,15 @@ export const AnalyticsModule: React.FC = () => {
                   <div className="font-mono-tabular font-semibold">{fp.pwcThroughputAtActualWip.toFixed(1)} u/hr</div>
                 </div>
               </div>
-              {ll && !ll.closesWithin2Pct && (ll.reasonEn || ll.reasonAr) && (
+              {ll && (ll.reasonEn || ll.reasonAr) && (
                 <div
                   role="note"
                   data-testid="little-law-gap-note"
-                  className="mt-2.5 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200"
+                  className={`mt-2.5 rounded border px-3 py-1.5 text-[11px] ${
+                    ll.closesWithin2Pct
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200'
+                      : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200'
+                  }`}
                 >
                   {isAr ? ll.reasonAr || ll.reasonEn : ll.reasonEn}
                 </div>
