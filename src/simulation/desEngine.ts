@@ -557,59 +557,9 @@ export class DiscreteEventSimulationEngine {
 
     for (let idx = 0; idx < this.project.stages.length; idx++) {
       const st = this.project.stages[idx];
+      // Finding 15: Never fabricate virtual ghost workstations when a stage's floor equipment
+      // is missing or deleted — stages without real equipment cannot process or fabricate output.
       st.assignedObjectIds = st.assignedObjectIds.filter((oid) => this.objectsMap.has(oid));
-      if (st.assignedObjectIds.length === 0) {
-        const virtId = `virt_${st.id}`;
-        const virtObj: LayoutObject = {
-          id: virtId,
-          name: st.name,
-          kind: 'workstation',
-          category: 'workstation',
-          templateId: 'tpl_workstation',
-          stageId: st.id,
-          connectedToIds: [],
-          geometry: {
-            position: { x: 3 + (idx % 6) * 3.5, y: 0, z: 6 + Math.floor(idx / 6) * 4 },
-            dimensions: { length: 1.6, width: 1.0, height: 0.9 },
-            rotationDeg: 0,
-            clearanceM: 0.4,
-          },
-          operations: {
-            processingTimeSec: st.processingTimeSec,
-            setupTimeSec: st.setupTimeSec,
-            loadingTimeSec: st.loadingTimeSec,
-            unloadingTimeSec: st.unloadingTimeSec,
-            capacity: Math.max(1, st.requiredMachines || 1),
-            availability: 1.0,
-            requiredOperators: st.requiredWorkers,
-          },
-          rendering: { color: '#334155', visible: false, locked: true, layer: 'equipment' },
-        };
-        st.assignedObjectIds = [virtId];
-        this.objectsMap.set(virtId, virtObj);
-        this.activeJobs.set(virtId, []);
-        this.pausedJobs.set(virtId, []);
-        this.pendingWalkJobs.set(virtId, []);
-        this.pausedWalkJobs.set(virtId, []);
-        this.stateTracker.initMachine(virtId, 'idle', 0);
-        this.objectStates.set(virtId, {
-          objectId: virtId,
-          status: 'idle',
-          busyUnitIds: [],
-          queueUnitIds: [],
-          processedCount: 0,
-          scrapCount: 0,
-          runningTimeSec: 0,
-          idleTimeSec: 0,
-          blockedTimeSec: 0,
-          starvedTimeSec: 0,
-          setupTimeSec: 0,
-          downTimeSec: 0,
-          maintenanceTimeSec: 0,
-          unavailableTimeSec: 0,
-          lastStateChangeTime: 0,
-        });
-      }
 
       this.stagesMap.set(st.id, st);
       this.stageBuffers.set(st.id, []);
