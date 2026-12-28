@@ -1,0 +1,57 @@
+# Work-order known failures ratchet (baseline commit 0055f41)
+# Format: <test-id> <finding-ref> <one-line description>
+#
+# MERGE RULE:
+# - This list may ONLY shrink; it must be empty before the release gate.
+# - npm test and npm run test:browser MUST FAIL if any listed test starts passing
+#   without being removed from this file.
+
+# --- Step 1: Engine execution (Findings 3, 14, 17) ---
+T-01 F-03,F-14 Two active products deadlock with 0 good units and changeover gate uses fixed 180s constant
+T-20 F-17 Rework loops silently capped at 2 passes without reporting cap hits
+
+# --- Step 2: 3D View, AI build, Runtime Recovery (Findings 1, 2, 27) ---
+B-01 F-01 Reference Mega-Factory 3D View crashes with setHex TypeError on useLightLod MeshBasicMaterial
+B-03 F-02 AI build prompt crashes 3D View with setHex TypeError on light-LOD beacon
+B-10 F-27 Runtime Recovery mixes EN/AR, lacks reload reassurance, and has no Clear Cache library warning
+
+# --- Step 3: Shift repetition & theoretical capacity (Findings 4, 5, 30) ---
+T-02 F-04 Midnight-crossing shift pattern does not repeat across 168h horizon
+T-03 F-05 Theoretical throughput collapses with horizon because demandRateCapPerHour caps it
+T-11 F-30 Empty plant (conveyor only, no stages) reports nonzero theoretical capacity (65.455 u/h)
+
+# --- Step 4: CAD/PDF/SVG import & provenance (Findings 6, 7, 22, 23, 24, 25) ---
+T-12 F-07 DXF import drops tiny items (<0.4m) without counting them in cadImportMeta.droppedItemCount
+T-13 F-07 DWG import drops filtered items without recording droppedItemCount or blocking
+T-14 F-06 PDF import claims semantic detected count instead of built count and leaves importNotes incomplete
+T-15 F-07 Partial CAD/DWG import with importer-filter drops is not blocked by TRUNCATED_CAD_IMPORT
+T-16 F-25 Imported projects lack project.provenanceRecord and print Source=Manual (N/A) in CSV/PDF
+T-17 F-22 Imported stations inherit CAD entity-type strings and PDF title-block fragments as names
+T-18 F-23 SVG hall boundary imports as a 5th machine and floor silently inflates to 16x12m minimum
+T-19 F-24 Generated architectural openings sit outside imported hall walls (offsetM + widthM > wallLen)
+B-08 F-07 UI import of partial CAD drawing does not block Run Full Shift until written acceptance
+
+# --- Step 5: Warm-up accounting & extrapolation (Findings 10, 11, 31, 33) ---
+T-04 F-10,F-31 Warm-up derived attainment, unitsPerShift, unitsPerDay, and calendarTimeSec use mismatched windows; warmup>=duration not blocked
+T-05 F-11 Warm-up boundary counts pre-warm-up starts causing Performance > 100% and performanceAnomaly
+T-27 F-33 Partial-day (4h) unitsPerDay is not labelled as an extrapolation
+
+# --- Step 6: KPI definitions & reconciliation (Findings 12, 13, 26, 32, 34) ---
+T-06 F-12 Line Performance counts line-entry/exit units instead of units processed at the bottleneck stage
+T-07 F-13,F-14 totalChangeoverTimeSec is clamped to horizon (27,000s) instead of measured line switching time
+T-24 F-32 completeStoppageTimeSec and partialCapacityLossTimeSec ignore blocking/starving and report 0
+T-25 F-26 Screen, KPI CSV, and KPI PDF print different headline Good Units for N=20 replicated runs
+T-26 F-34 Collect-batch Packing stage does not label per-batch capacity basis ("per batch of 4")
+
+# --- Step 7: Little's Law single-window closure (Finding 8) ---
+T-08 F-08 Little's Law mixes calendar and scheduled windows causing +46% / +174% false gap on multi-shift 168h runs
+
+# --- Step 8: Refusals & validation engine (Findings 9, 15, 21, 29) ---
+T-09 F-09 Under-staffed stage (operatorConstrainedCapacityPerHour === 0) runs to 0 output instead of blocking
+T-10 F-15 Deleting all machines while keeping stages still fabricates 266 good units
+T-23 F-29 validator.ts deduplicates findings purely on code:targetId dropping distinct findings
+B-09 F-21 Demand warning names wrong limit and files under layout geometry warnings
+
+# --- Step 9: Library cards, language toggle, mobile 44px targets (Findings 18, 19, 20) ---
+B-04 F-18 Clicking project card body in Projects does not open the project
+B-07 F-20 Mobile viewport (390x844) has visible interactive controls smaller than 44x44px
