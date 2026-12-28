@@ -395,9 +395,15 @@ export const AnalyticsModule: React.FC = () => {
                     ? ` · يوم جزئي (${k.calendarSummary.partialDayHours.toFixed(1)}س)`
                     : ` · partial day (${k.calendarSummary.partialDayHours.toFixed(1)}h)`
                   : '';
+                const capTxt =
+                  (k.reworkCapHits ?? 0) > 0
+                    ? isAr
+                      ? ` · حد الإعادة (${k.maxReworkPasses ?? 2}): ${k.reworkCapHits}`
+                      : ` · Rework cap (${k.maxReworkPasses ?? 2}): ${k.reworkCapHits} stopped`
+                    : '';
                 return isAr
-                  ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''})${perShiftTxt}${partialTxt}`
-                  : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''})${perShiftTxt}${partialTxt}`;
+                  ? `إجمالي مُعالج: ${k.actualProduction} (${k.goodUnits} سليم + ${k.defectiveUnits} هالك${k.reworkUnits ? ` · إعادة: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${partialTxt}`
+                  : `Total processed: ${k.actualProduction} (${k.goodUnits} good + ${k.defectiveUnits} scrap${k.reworkUnits ? ` · rework: ${k.reworkUnits}` : ''}${capTxt})${perShiftTxt}${partialTxt}`;
               })(),
             },
             {

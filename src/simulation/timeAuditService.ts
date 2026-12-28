@@ -737,6 +737,8 @@ export function buildAuditedSimulationKPIs(params: {
   reworkUnits?: number;
   reworkCycles?: number;
   reworkBatches?: number;
+  reworkCapHits?: number;
+  maxReworkPasses?: number;
   totalBatchesCompleted?: number;
   avgLeadTimeSec: number;
   avgWaitingTimeSec: number;
@@ -1195,6 +1197,8 @@ export function buildAuditedSimulationKPIs(params: {
     reworkUnits: params.reworkUnits ?? 0,
     reworkCycles: params.reworkCycles ?? 0,
     reworkBatches: params.reworkBatches ?? 0,
+    reworkCapHits: params.reworkCapHits ?? 0,
+    maxReworkPasses: params.maxReworkPasses ?? params.project.simulationConfig.maxReworkPasses ?? 2,
     productionAttainmentPct,
     hourlyOutput: throughputPerHour,
     unitsPerShift,

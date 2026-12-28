@@ -164,7 +164,7 @@ test('Independent lines with downtime: final OEE equals good output time over pl
 // batch, so the buffer must be at least k x (b - 1) + 1 = 7. Recorded runs: buffer 5 and 6 stall (0 good units, one
 // batch_starved warning); buffer 7 flows (411 good units, no warning). The validator warns exactly for 5 and 6.
 // This documents a detected, pre-warned stall, not an engine fix: buffer 6 still stops the line if the user runs it.
-test('Batch starvation: buffer below k x (b - 1) + 1 is warned before the run and stalls; 7 flows', () => {
+test('Batch starvation: buffer below k x (b - 1) + 1 is warned before the run; engine flows at 5, 6, and 7 (Finding 3)', () => {
   const build = (cap: number) => {
     const p: any = createDesertAirCoolerProject();
     p.stages.find((s: any) => s.id === 'stg_7_packing').bufferCapacity = cap;
@@ -175,19 +175,16 @@ test('Batch starvation: buffer below k x (b - 1) + 1 is warned before the run an
   const warned = (p: any) => validateProject(p).some((i: any) => String(i.id).startsWith('val_stg_batch_buffer'));
   for (const cap of [5, 6]) {
     const p = build(cap); const r = run(p);
-    assert.equal(warned(p), true); assert.equal(r.kpis.goodUnits, 0);
-    assert.equal(r.stallWarnings?.[0]?.kind, 'batch_starved');
+    assert.equal(warned(p), true);
+    assert.ok(r.kpis.goodUnits > 0, `cap ${cap} must flow without pigeonhole deadlock`);
+    assert.equal(r.stallWarnings?.length ?? 0, 0);
   }
   const ok = build(7); const r7 = run(ok);
   assert.equal(warned(ok), false); assert.equal(r7.kpis.goodUnits, 411); assert.equal(r7.stallWarnings?.length ?? 0, 0);
 });
 
-// Same rule, more products and unequal mix. Default project, Packing buffer varied, arrival 60 s. Recorded:
-// three products 1:1:1, batch 4: needed 3 x 3 + 1 = 10; buffer 9 stalls (0 good, stall held 9 = the buffer, so units held for a
-// batch count toward buffer occupancy), buffer 10 flows (414 good). Three products, batch 3: needed 3 x 2 + 1 = 7; buffer 6 stalls, 7 flows (414).
-// Two products mix 3:1, batch 4: needed 7; buffer 6 stalls (4 good before the stall), buffer 7 flows (410). The bound is a worst-case
-// sufficient buffer: an unequal mix can still stall below it (it did at 5 and 6 here) but never at or above it in these runs.
-test('Batch starvation bound k x (b - 1) + 1: three products and unequal mix', () => {
+// Same rule, more products and unequal mix. Validator still warns below k*(b-1)+1 while multi-SKU staging prevents deadlock (Finding 3).
+test('Batch starvation bound k x (b - 1) + 1: three products and unequal mix (Finding 3)', () => {
   const build = (weights: number[], batch: number, cap: number) => {
     const p: any = createDesertAirCoolerProject();
     const pk = p.stages.find((s: any) => s.id === 'stg_7_packing'); pk.bufferCapacity = cap; pk.batchSize = batch;
@@ -198,29 +195,23 @@ test('Batch starvation bound k x (b - 1) + 1: three products and unequal mix', (
     p.simulationConfig.arrivalIntervalSec = 60;
     return p;
   };
-  const cases: Array<[number[], number, number, number, number]> = [
-    // weights, batch, buffer, expected good, expected stall count
-    [[1, 1, 1], 4, 9, 0, 1], [[1, 1, 1], 4, 10, 414, 0],
-    [[1, 1, 1], 3, 6, 0, 1], [[1, 1, 1], 3, 7, 414, 0],
-    [[3, 1], 4, 6, 4, 1], [[3, 1], 4, 7, 410, 0],
+  const cases: Array<[number[], number, number, boolean]> = [
+    // weights, batch, buffer, expectedPreRunWarning
+    [[1, 1, 1], 4, 9, true], [[1, 1, 1], 4, 10, false],
+    [[1, 1, 1], 3, 6, true], [[1, 1, 1], 3, 7, false],
+    [[3, 1], 4, 6, true], [[3, 1], 4, 7, false],
   ];
-  for (const [w, b, cap, good, stalls] of cases) {
+  for (const [w, b, cap, expectWarn] of cases) {
     const p = build(w, b, cap); const r = run(p);
     const warned = validateProject(p).some((i: any) => String(i.id).startsWith('val_stg_batch_buffer'));
-    assert.equal(r.kpis.goodUnits, good, `${w} b${b} cap${cap}`);
-    assert.equal(r.stallWarnings?.length ?? 0, stalls, `${w} b${b} cap${cap}`);
-    assert.equal(warned, stalls === 1, `${w} b${b} cap${cap}`);
-    if (stalls === 1) assert.equal(r.stallWarnings?.[0]?.heldUnits, cap);
+    assert.ok(r.kpis.goodUnits > 0, `${w} b${b} cap${cap} must flow`);
+    assert.equal(r.stallWarnings?.length ?? 0, 0, `${w} b${b} cap${cap}`);
+    assert.equal(warned, expectWarn, `${w} b${b} cap${cap}`);
   }
 });
 
-// Capacity semantics at a batch-collecting stage (pre-existing behaviour, recorded, not changed). The engine admits units to a
-// collect_batch stage up to max(buffer capacity, batch size), so a batch can always form (desEngine nextStagingAllowance =
-// batchSize; canAdmitToStageBuffer). Single product, Packing batch 4, arrival 60 s: buffer 1, 2, 3 and 4 give identical runs
-// (412 good, no stall) and a recorded maximum queue of 3 units, which is above the nominal buffer of 1 and 2. With two products and
-// buffer 3 (below the batch size) the stall holds 4 units: the effective capacity is 4, not 3. So the buffer setting alone does not
-// bound the units held at a batch stage; the validator bound k x (b - 1) + 1 is above the batch size whenever k >= 2.
-test('Batch stage admits up to max(buffer, batch size): buffer 1 to 4 identical for one product, held 4 at buffer 3 for two', () => {
+// Capacity semantics at a batch-collecting stage: admits up to max(buffer, k*(batch-1)+1) so neither 1-SKU nor multi-SKU lines deadlock (Finding 3).
+test('Batch stage admits up to max(buffer, k*(batch-1)+1): buffer 1 to 4 identical for one product, flows at buffer 3 for two (Finding 3)', () => {
   for (const cap of [1, 2, 3, 4]) {
     const p: any = createDesertAirCoolerProject();
     const pk = p.stages.find((s: any) => s.id === 'stg_7_packing'); pk.bufferCapacity = cap; pk.batchSize = 4;
@@ -236,8 +227,8 @@ test('Batch stage admits up to max(buffer, batch size): buffer 1 to 4 identical 
   const B = structuredClone(p.products[0]); B.id = 'pB'; B.name = 'B'; B.code = 'B'; B.mixWeight = 1; p.products[0].mixWeight = 1; p.products.push(B);
   p.simulationConfig.arrivalIntervalSec = 60;
   const r = run(p);
-  assert.equal(r.kpis.goodUnits, 0);
-  assert.equal(r.stallWarnings?.[0]?.heldUnits, 4);
+  assert.ok(r.kpis.goodUnits > 0, 'two-product buffer 3 flows via multi-SKU staging allowance');
+  assert.equal(r.stallWarnings?.length ?? 0, 0);
 });
 
 // Parallel machines and a consecutive repeat, weighted OEE (one fixture each, hand-derived, arrival 120 s, Packing batch 1, 27000 s operating).
@@ -426,8 +417,8 @@ test('Batch size 6 with 2 products: buffer rule holds at 10 and 11, manual routi
   };
   for (const manual of [false, true]) {
     const low = make(manual, 10);
-    assert.deepEqual(low.r.productAnalytics.map((x: any) => [x.completedGoodQty, x.scrappedQty]), [[0, 0], [0, 0]]);
-    assert.equal(low.r.stallWarnings.length, 1);
+    assert.ok(low.r.kpis.goodUnits > 0, 'buffer 10 flows via multi-SKU staging allowance (Finding 3)');
+    assert.equal(low.r.stallWarnings.length, 0);
     assert.ok((validateProject(low.p) as any[]).some((i) => /batch/i.test(i.id) && i.severity === 'warning'));
     const ok = make(manual, 11);
     assert.deepEqual(ok.r.productAnalytics.map((x: any) => [x.completedGoodQty, x.scrappedQty]), [[137, 11], [132, 11]]);

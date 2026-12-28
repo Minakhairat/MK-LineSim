@@ -1231,6 +1231,18 @@ export async function buildKpiPdfDocument(
   if (k.capacityGapReasonEn) {
     addWrapped(`Capacity & Constraint Audit: ${k.capacityGapReasonEn}`, 8.5, false, [146, 64, 14]);
   }
+  if ((k.reworkCapHits ?? 0) > 0) {
+    const capStages = result.stageAnalytics
+      .filter((s) => (s.reworkCapHits ?? 0) > 0)
+      .map((s) => `${s.stageName} (${s.reworkCapHits})`)
+      .join(', ');
+    addWrapped(
+      `Rework Pass Limit Audit: ${k.reworkCapHits} unit(s) stopped at configured maxReworkPasses=${k.maxReworkPasses ?? 2}${capStages ? ` — ${capStages}` : ''}.`,
+      8.5,
+      false,
+      [146, 64, 14]
+    );
+  }
 
   // OEE Breakdown & Steady-State Warm-Up (Item 20)
   addHeading('3. OEE Breakdown (A x P x Q), Warm-Up Steady-State & Little\'s Law Audit');
@@ -1344,6 +1356,16 @@ export function buildKpiCsv(
     ['Utilization', 'Machine Utilization', k.machineUtilizationPct.toFixed(1), '%', 'Scheduled window'],
     ['Economics', 'Annual Net Profit', econ.annualNetProfit.toFixed(2), econ.config.currency, econ.isDefaultEconomics ? 'DEFAULT ECONOMICS' : 'Project economics'],
   ];
+
+  if ((k.reworkCapHits ?? 0) > 0) {
+    rows.push([
+      'Quality',
+      'Rework Pass Cap Hits',
+      k.reworkCapHits ?? 0,
+      'units',
+      `Stopped at configured maxReworkPasses=${k.maxReworkPasses ?? 2} per unit`,
+    ]);
+  }
 
   if (ss) {
     rows.push(
