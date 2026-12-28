@@ -58,18 +58,43 @@ export function auditProjectAndSimulationIntegrity(
   }
 
   if (valWarnings.length > 0) {
-    const sampleAr = valWarnings.slice(0, 2).map((w) => w.messageAr || w.message).join(' | ');
-    findings.push({
-      id: 'audit_val_warnings',
-      severity: 'warning',
-      code: 'LAYOUT_VALIDATION_WARNINGS',
-      titleAr: `يوجد ${valWarnings.length} تنبيهات هندسية (تداخل مساحات أو ارتفاع)`,
-      titleEn: `${valWarnings.length} layout geometry warning(s) (overlap/clearance)`,
-      detailAr: sampleAr,
-      detailEn: valWarnings.slice(0, 2).map((w) => w.message).join(' | '),
-      suggestedFixAr: 'اطلب مني إعادة ترتيب الخط أو توسيع المسافات البينية.',
-      suggestedFixEn: 'Ask me to reshape the line or increase inter-station spacing.',
-    });
+    const isCapacityOrOpsWarning = (w: { code?: string; targetType?: string }) =>
+      w.targetType === 'shift' ||
+      w.targetType === 'worker' ||
+      w.targetType === 'product' ||
+      /DEMAND|CAPACITY|SHIFT|WORKER|CHANGEOVER|BATCH|REWORK|WARMUP|MAINT/i.test(w.code || '');
+    const capacityWarnings = valWarnings.filter(isCapacityOrOpsWarning);
+    const geometryWarnings = valWarnings.filter((w) => !isCapacityOrOpsWarning(w));
+
+    if (capacityWarnings.length > 0) {
+      const sampleAr = capacityWarnings.slice(0, 3).map((w) => w.messageAr || w.message).join(' | ');
+      findings.push({
+        id: 'audit_capacity_warnings',
+        severity: 'warning',
+        code: 'CAPACITY_AND_SCHEDULE_WARNINGS',
+        titleAr: `يوجد ${capacityWarnings.length} تنبيهات طاقة وجدولة تشغيل`,
+        titleEn: `${capacityWarnings.length} capacity & schedule warning(s)`,
+        detailAr: sampleAr,
+        detailEn: capacityWarnings.slice(0, 3).map((w) => `[${w.code}] ${w.message}`).join(' | '),
+        suggestedFixAr: 'راجع هدف الإنتاج أو فاصل الوصول أو طاقة الاختناق والعمالة في إعدادات المحاكاة.',
+        suggestedFixEn: 'Review planned demand, arrival interval, bottleneck capacity, or staffing in Simulation settings.',
+      });
+    }
+
+    if (geometryWarnings.length > 0) {
+      const sampleAr = geometryWarnings.slice(0, 2).map((w) => w.messageAr || w.message).join(' | ');
+      findings.push({
+        id: 'audit_val_warnings',
+        severity: 'warning',
+        code: 'LAYOUT_VALIDATION_WARNINGS',
+        titleAr: `يوجد ${geometryWarnings.length} تنبيهات هندسية (تداخل مساحات أو ارتفاع)`,
+        titleEn: `${geometryWarnings.length} layout geometry warning(s) (overlap/clearance)`,
+        detailAr: sampleAr,
+        detailEn: geometryWarnings.slice(0, 2).map((w) => w.message).join(' | '),
+        suggestedFixAr: 'اطلب مني إعادة ترتيب الخط أو توسيع المسافات البينية.',
+        suggestedFixEn: 'Ask me to reshape the line or increase inter-station spacing.',
+      });
+    }
   }
 
   // 2. Unrealistic Engineering Inputs Audit

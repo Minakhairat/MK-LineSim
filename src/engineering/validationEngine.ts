@@ -519,22 +519,35 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
       const plannedDemand =
         simulationConfig.maxPlannedUnits > 0 ? simulationConfig.maxPlannedUnits : plannedFromProducts;
 
-      // Item 9: Flag planned demand exceeding theoretical line capacity or arrival limit
-      if (
-        plannedDemand > 0 &&
-        theoreticalCapacityUnits > 0 &&
-        (plannedDemand > Math.ceil(theoreticalCapacityUnits * 1.03) ||
-          (arrivalLimitUnits > 0 && plannedDemand > Math.ceil(arrivalLimitUnits * 1.03)))
-      ) {
+      // Item 9 / Finding 21: Flag planned demand exceeding ONLY the limit(s) that actually bind
+      const exceedsTheory =
+        theoreticalCapacityUnits > 0 && plannedDemand > Math.ceil(theoreticalCapacityUnits * 1.03);
+      const exceedsArrival =
+        arrivalLimitUnits > 0 && plannedDemand > Math.ceil(arrivalLimitUnits * 1.03);
+      if (plannedDemand > 0 && (exceedsTheory || exceedsArrival)) {
+        const limitsEn: string[] = [];
+        const limitsAr: string[] = [];
+        if (exceedsTheory) {
+          limitsEn.push(`theoretical line capacity (${theoreticalCapacityUnits.toLocaleString()} units)`);
+          limitsAr.push(`الطاقة النظرية للخط (${theoreticalCapacityUnits.toLocaleString()} وحدة)`);
+        }
+        if (exceedsArrival) {
+          limitsEn.push(`arrival-interval limit (${arrivalLimitUnits.toLocaleString()} units)`);
+          limitsAr.push(`حد فاصل الوصول (${arrivalLimitUnits.toLocaleString()} وحدة)`);
+        }
+        const bindingLimit = Math.min(
+          exceedsTheory ? theoreticalCapacityUnits : Infinity,
+          exceedsArrival ? arrivalLimitUnits : Infinity
+        );
         issues.push({
           id: 'val_demand_exceeds_capacity',
           severity: 'warning',
           blocking: false,
           code: 'DEMAND_EXCEEDS_CAPACITY',
-          message: `Planned demand (${plannedDemand.toLocaleString()} units) exceeds theoretical line capacity (${theoreticalCapacityUnits.toLocaleString()} units) and/or arrival limit (${arrivalLimitUnits.toLocaleString()} units) over ${(schedSec / 3600).toFixed(2)}h scheduled.`,
-          messageAr: `الطلب المخطط (${plannedDemand.toLocaleString()} وحدة) يتجاوز الطاقة النظرية للخط (${theoreticalCapacityUnits.toLocaleString()} وحدة) و/أو حد الوصول (${arrivalLimitUnits.toLocaleString()} وحدة) خلال ${(schedSec / 3600).toFixed(2)} ساعة مجدولة.`,
-          recommendation: `Lower planned demand to <= ${Math.min(theoreticalCapacityUnits, arrivalLimitUnits || theoreticalCapacityUnits)} units or add parallel capacity at the bottleneck.`,
-          recommendationAr: `خفّض الطلب المخطط إلى <= ${Math.min(theoreticalCapacityUnits, arrivalLimitUnits || theoreticalCapacityUnits)} وحدة أو أضف طاقة موازية في نقطة الاختناق.`,
+          message: `Planned demand (${plannedDemand.toLocaleString()} units) exceeds ${limitsEn.join(' and ')} over ${(schedSec / 3600).toFixed(2)}h scheduled.`,
+          messageAr: `الطلب المخطط (${plannedDemand.toLocaleString()} وحدة) يتجاوز ${limitsAr.join(' و')} خلال ${(schedSec / 3600).toFixed(2)} ساعة مجدولة.`,
+          recommendation: `Lower planned demand to <= ${bindingLimit.toLocaleString()} units or increase the binding capacity constraint.`,
+          recommendationAr: `خفّض الطلب المخطط إلى <= ${bindingLimit.toLocaleString()} وحدة أو ارفع القيد الحاكم للطاقة.`,
           targetType: 'shift',
         });
       }

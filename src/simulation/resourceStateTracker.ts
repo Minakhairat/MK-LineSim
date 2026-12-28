@@ -514,26 +514,32 @@ export class ResourceStateTracker {
   }
 
   /**
-   * Distinguishes complete stage interruption (all servers stopped while >=1 is down/maintenance)
-   * from partial capacity loss (>=1 server down/maintenance while >=1 remains operational).
+   * Distinguishes breakdown/maintenance stoppages (all servers stopped while >=1 is down/maintenance,
+   * or partial capacity loss while >=1 remains operational) from flow stoppages (all servers blocked or starved).
    */
   public analyzeStageAvailabilityIntervals(
     resourceIds: string[],
     horizonSec = this.horizonSec
   ): {
-    completeStoppageTimeSec: number;
-    partialCapacityLossTimeSec: number;
+    breakdownAndMaintenanceStoppageSec: number;
+    breakdownAndMaintenancePartialLossSec: number;
+    flowBlockedOrStarvedStoppageSec: number;
   } {
     const uniqueIds = Array.from(new Set(resourceIds)).filter((id) => this.machineCurrent.has(id));
     if (uniqueIds.length === 0 || horizonSec <= 1e-9) {
-      return { completeStoppageTimeSec: 0, partialCapacityLossTimeSec: 0 };
+      return {
+        breakdownAndMaintenanceStoppageSec: 0,
+        breakdownAndMaintenancePartialLossSec: 0,
+        flowBlockedOrStarvedStoppageSec: 0,
+      };
     }
     const { timelines, boundaries } = this.buildTimelineSegmentsForIds(uniqueIds, horizonSec);
     const cursors = new Map<string, number>();
     for (const id of uniqueIds) cursors.set(id, 0);
 
-    let completeStoppageTimeSec = 0;
-    let partialCapacityLossTimeSec = 0;
+    let breakdownAndMaintenanceStoppageSec = 0;
+    let breakdownAndMaintenancePartialLossSec = 0;
+    let flowBlockedOrStarvedStoppageSec = 0;
 
     for (let i = 0; i < boundaries.length - 1; i++) {
       const a = boundaries[i];
@@ -544,6 +550,7 @@ export class ResourceStateTracker {
 
       let anyDownOrMaint = false;
       let operationalCount = 0;
+      let blockedOrStarvedCount = 0;
 
       for (const id of uniqueIds) {
         const list = timelines.get(id) || [];
@@ -560,18 +567,27 @@ export class ResourceStateTracker {
         if (state !== 'down' && state !== 'maintenance' && state !== 'unavailable') {
           operationalCount++;
         }
+        if (state === 'blocked' || state === 'starved') {
+          blockedOrStarvedCount++;
+        }
       }
 
       if (anyDownOrMaint) {
         if (operationalCount === 0) {
-          completeStoppageTimeSec += dt;
+          breakdownAndMaintenanceStoppageSec += dt;
         } else {
-          partialCapacityLossTimeSec += dt;
+          breakdownAndMaintenancePartialLossSec += dt;
         }
+      } else if (operationalCount > 0 && blockedOrStarvedCount === operationalCount) {
+        flowBlockedOrStarvedStoppageSec += dt;
       }
     }
 
-    return { completeStoppageTimeSec, partialCapacityLossTimeSec };
+    return {
+      breakdownAndMaintenanceStoppageSec,
+      breakdownAndMaintenancePartialLossSec,
+      flowBlockedOrStarvedStoppageSec,
+    };
   }
 
   /**

@@ -1252,7 +1252,12 @@ export async function buildKpiPdfDocument(
   const perf = k.performancePct ?? 0;
   const qual = k.qualityPct ?? 0;
   addWrapped(
-    `OEE = ${oee.toFixed(1)}%  |  Availability (A) = ${avail.toFixed(1)}% (Operating / Scheduled Time)  |  Performance (P) = ${perf.toFixed(1)}% (Bottleneck Ideal Work / Operating Time${k.performanceAnomaly ? ' [ANOMALY >100.05%]' : ''})  |  Quality (Q) = ${qual.toFixed(1)}% (Good / Total Processed)`,
+    `OEE = ${oee.toFixed(1)}%  |  Availability (A) = ${avail.toFixed(1)}% (OEE availability, time-based: Operating / Scheduled Time)`,
+    9,
+    true
+  );
+  addWrapped(
+    `Performance (P) = ${perf.toFixed(1)}% (Bottleneck Ideal Work / Operating Time${k.performanceAnomaly ? ' [ANOMALY >100.05%]' : ''})  |  Quality (Q) = ${qual.toFixed(1)}% (Good / Total Processed)`,
     9,
     true
   );
@@ -1310,6 +1315,24 @@ export async function buildKpiPdfDocument(
     y += 4.3;
   }
 
+  // Finding 34: Explicitly state per-batch capacity basis for collect-batch stages
+  const collectBatchStages = result.stageAnalytics.filter(
+    (sa) => sa.batchMode === 'collect_batch' && (sa.batchSize ?? 1) > 1
+  );
+  for (const bsa of collectBatchStages) {
+    const bSize = bsa.batchSize ?? 1;
+    const cfgBatchSec = bsa.configuredCycleTimeSec ?? bsa.avgCycleTimeSec;
+    const perUnitSec = bsa.effectiveTheoreticalUnitCycleSec ?? (cfgBatchSec / bSize);
+    const theoUph = bsa.theoreticalCapacityPerHour ?? (perUnitSec > 0 ? 3600 / perUnitSec : 0);
+    const measUph = bsa.actualCapacityPerHour ?? 0;
+    addWrapped(
+      `Batch Capacity Basis (${bsa.stageName}): ${cfgBatchSec.toFixed(1)}s per batch of ${bSize} (${perUnitSec.toFixed(1)}s/unit effective) | Theoretical ${theoUph.toFixed(1)} u/h | Measured ${measUph.toFixed(1)} u/h.`,
+      8.0,
+      false,
+      [30, 64, 175]
+    );
+  }
+
   // Structural Modelling Limits Disclosure
   addHeading('5. Structural Modelling Limits & Scope Disclosure');
   for (const lim of MODELLING_LIMITS_EN) {
@@ -1337,8 +1360,15 @@ export function buildKpiCsv(
     ? 'القسم,المؤشر,القيمة,الوحدة,الأساس_والملاحظات'
     : 'Section,Metric,Value,Unit,Basis_And_Notes';
 
+  // Finding 26: One KPI, one headline number across UI card, CSV, and PDF when replicated (N > 1)
+  const hasRep = Boolean(rep && rep.replications > 1);
+  const headlineGoodVal: string | number = hasRep ? rep!.goodUnitsMean.toFixed(1) : k.goodUnits;
+  const headlineGoodBasis = hasRep
+    ? `Mean of N=${rep!.replications} replications (+/- ${rep!.goodUnitsCi95HalfWidth.toFixed(2)} 95% CI; primary seed ${prov.seed}: ${k.goodUnits})`
+    : `Primary seed ${prov.seed}`;
+
   const rows: Array<[string, string, string | number, string, string]> = [
-    ['Output', 'Good Units', k.goodUnits, 'units', `Primary seed ${prov.seed}`],
+    ['Output', 'Good Units', headlineGoodVal, 'units', headlineGoodBasis],
     ['Output', 'Defective / Scrap Units', k.defectiveUnits, 'units', 'Scrapped during run'],
     ['Output', 'Total Processed Units', k.actualProduction, 'units', `${k.goodUnits} good + ${k.defectiveUnits} scrap`],
     ['Output', 'Planned Target Production', (k.observedPlannedProduction ?? k.totalPlannedProduction).toFixed(0), 'units', k.observedPlannedProduction !== undefined ? `Observed-window plan (full shift plan ${k.totalPlannedProduction})` : 'Attainment denominator'],
@@ -1347,7 +1377,7 @@ export function buildKpiCsv(
     ['Output', 'Units per Shift', k.unitsPerShift.toFixed(1), 'units/shift', `Divided by ${k.simulatedShiftCount ?? 1} observed shift(s)`],
     ['Output', 'Units per Day', (k.unitsPerDay ?? 0).toFixed(1), 'units/day', k.unitsPerDayBasisEn || (k.unitsPerDayIsExtrapolated ? 'Extrapolated from partial-day run' : 'Measured daily rate')],
     ['OEE', 'Line OEE', (k.oeePct ?? 0).toFixed(1), '%', 'Availability x Performance x Quality'],
-    ['OEE', 'Availability (A)', (k.availabilityPct ?? 0).toFixed(1), '%', 'Operating Time / Scheduled Production Time'],
+    ['OEE', 'Availability (A)', (k.availabilityPct ?? 0).toFixed(1), '%', 'OEE availability, time-based (Operating Time / Scheduled Production Time)'],
     ['OEE', 'Performance (P)', (k.performancePct ?? 0).toFixed(1), '%', k.performanceAnomaly ? 'ANOMALY >100.05%' : 'Bottleneck Ideal Work / Operating Time'],
     ['OEE', 'Quality (Q)', (k.qualityPct ?? 0).toFixed(1), '%', 'Good Units / Total Processed'],
     ['Efficiency', 'Line Balance (Static)', k.lineEfficiencyPct.toFixed(1), '%', 'Static route balance property, NOT a run result'],

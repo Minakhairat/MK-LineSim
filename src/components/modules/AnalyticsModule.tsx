@@ -554,6 +554,9 @@ export const AnalyticsModule: React.FC = () => {
               <div className="text-base font-semibold font-mono-tabular text-neutral-900 dark:text-neutral-100">
                 {(k.availabilityPct ?? 0).toFixed(1)}%
               </div>
+              <div className="text-[10px] text-neutral-500">
+                {isAr ? 'توافر OEE (على أساس الزمن)' : 'OEE availability, time-based'}
+              </div>
             </div>
             <div>
               <div className="text-[11px] text-neutral-500">{t.labels.performance}</div>
@@ -869,6 +872,13 @@ export const AnalyticsModule: React.FC = () => {
                 >
                   <td className="px-4 py-2 font-sans font-medium text-neutral-900 dark:text-neutral-100">
                     {sa.stageName}
+                    {sa.batchMode === 'collect_batch' && (sa.batchSize ?? 1) > 1 && (
+                      <span className="ms-2 text-[10px] font-normal text-sky-700 dark:text-sky-400">
+                        {isAr
+                          ? `(لكل دفعة من ${sa.batchSize})`
+                          : `(per batch of ${sa.batchSize})`}
+                      </span>
+                    )}
                     {sa.isBottleneck && !stalledRun && (
                       <span className="ms-2 text-[10px] font-semibold text-red-600">
                         {t.labels.bottleneck}
