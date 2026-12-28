@@ -8,10 +8,7 @@
 
 # --- Step 1: Engine execution (Findings 3, 14, 17) — FIXED ---
 
-# --- Step 2: 3D View, AI build, Runtime Recovery (Findings 1, 2, 27) ---
-B-01 F-01 Reference Mega-Factory 3D View crashes with setHex TypeError on useLightLod MeshBasicMaterial
-B-03 F-02 AI build prompt crashes 3D View with setHex TypeError on light-LOD beacon
-B-10 F-27 Runtime Recovery mixes EN/AR, lacks reload reassurance, and has no Clear Cache library warning
+# --- Step 2: 3D View, AI build, Runtime Recovery (Findings 1, 2, 27) — FIXED ---
 
 # --- Step 3: Shift repetition & theoretical capacity (Findings 4, 5, 30) ---
 T-02 F-04 Midnight-crossing shift pattern does not repeat across 168h horizon

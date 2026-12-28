@@ -508,15 +508,18 @@ try {
   // -------------------------------------------------------------------------
   await runCheck('B-10', 'recovery-screen-is-actionable', async () => {
     const mainSrc = fs.readFileSync(path.resolve(ROOT, 'src/main.tsx'), 'utf8');
-    const hasMixed = /Runtime Recovery/i.test(mainSrc) && /[\u0600-\u06FF]/.test(mainSrc);
-    const hasReloadReassurance = /survive|preserved|محفوظة|تبقى محفوظة/i.test(mainSrc);
-    const hasClearWarning = /delete.*library|destroys.*library|حذف.*المشاريع/i.test(mainSrc);
-    if (hasMixed || !hasReloadReassurance || !hasClearWarning) {
+    const copyPath = path.resolve(ROOT, 'src/utils/recoveryCopy.ts');
+    const copySrc = fs.existsSync(copyPath) ? fs.readFileSync(copyPath, 'utf8') : '';
+    const hasMixedInMain = /Runtime Recovery/i.test(mainSrc) && /[\u0600-\u06FF]/.test(mainSrc);
+    const hasMixedButton = /Reload\s*\/\s*إعادة|Clear Cache\s*\/\s*مسح/i.test(mainSrc + copySrc);
+    const hasReloadReassurance = /survive|preserved/i.test(copySrc || mainSrc) && /تبقى محفوظة|محفوظة/i.test(copySrc);
+    const hasClearWarning = /deletes?.*local project library|delete.*library/i.test(copySrc || mainSrc) && /حذف.*مكتبة المشاريع/i.test(copySrc);
+    if (hasMixedInMain || hasMixedButton || !hasReloadReassurance || !hasClearWarning) {
       throw new Error(
-        `Recovery screen check failed: mixedLanguages=${hasMixed}, reloadReassurance=${hasReloadReassurance}, clearCacheWarning=${hasClearWarning}`
+        `Recovery screen check failed: mixedMain=${hasMixedInMain}, mixedBtn=${hasMixedButton}, reloadReassurance=${hasReloadReassurance}, clearCacheWarning=${hasClearWarning}`
       );
     }
-    return 'Recovery screen copy is single-language, reassures Reload safety, and warns before Clear Cache';
+    return 'Recovery screen copy is strictly single-language (EN/AR), reassures Reload safety, and warns before Clear Cache';
   });
 } finally {
   if (browser) await browser.close().catch(() => {});

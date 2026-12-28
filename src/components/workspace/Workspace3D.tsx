@@ -1702,7 +1702,7 @@ export const Workspace3D: React.FC = () => {
 
         let statusBeacon: THREE.Mesh | undefined;
         if (obj.kind === 'machine' || obj.kind === 'workstation' || obj.kind === 'conveyor') {
-          const beaconMat = new THREE.MeshBasicMaterial({ color: 0x64748b });
+          const beaconMat = new THREE.MeshLambertMaterial({ color: 0x64748b, emissive: 0x000000 });
           statusBeacon = new THREE.Mesh(sharedBeaconGeo, beaconMat);
           statusBeacon.position.set(0, Math.max(0.2, H) + 0.16, 0);
           group.add(statusBeacon);
@@ -1887,35 +1887,38 @@ export const Workspace3D: React.FC = () => {
 
   // Sync Live Simulation State (status colors, worker movement, product 3D models)
   useEffect(() => {
-    // Update machine beacon colors
+    // Update machine beacon colors (defensively guard emissive so non-standard materials never throw)
     for (const [objId, entry] of objectMeshMap.current.entries()) {
       if (!entry.beacon) continue;
-      const mat = entry.beacon.material as THREE.MeshStandardMaterial;
+      const mat = entry.beacon.material as THREE.Material & {
+        color?: THREE.Color;
+        emissive?: THREE.Color;
+      };
       const rt = simSnapshot.objects[objId];
       if (rt && simSnapshot.clockSec > 0) {
         const hex = STATUS_COLORS[rt.status] ?? 0x64748b;
-        mat.color.setHex(hex);
-        mat.emissive.setHex(hex);
+        mat.color?.setHex(hex);
+        mat.emissive?.setHex(hex);
       } else {
-        mat.color.setHex(0x64748b);
-        mat.emissive.setHex(0x000000);
+        mat.color?.setHex(0x64748b);
+        mat.emissive?.setHex(0x000000);
       }
     }
 
     // Update worker positions & vest status colors
     for (const [wid, entry] of workerMeshMap.current.entries()) {
       const rt = simSnapshot.workers[wid];
-      const mat = entry.vest.material as THREE.MeshStandardMaterial;
+      const mat = entry.vest.material as THREE.Material & { color?: THREE.Color };
       const def = project.workers.find((w) => w.id === wid);
       if (def) {
         entry.group.rotation.y = (-((def.rotation ?? def.rotationDeg ?? 0)) * Math.PI) / 180;
       }
       if (rt && simSnapshot.clockSec > 0) {
         entry.group.position.set(rt.position.x, 0, rt.position.z);
-        mat.color.setHex(WORKER_STATUS_COLORS[rt.status] ?? 0x1d4ed8);
+        mat.color?.setHex(WORKER_STATUS_COLORS[rt.status] ?? 0x1d4ed8);
       } else if (def) {
         entry.group.position.set(def.position.x, 0, def.position.z);
-        mat.color.set(def.color || '#1D4ED8');
+        mat.color?.set(def.color || '#1D4ED8');
       }
     }
 
@@ -1990,9 +1993,9 @@ export const Workspace3D: React.FC = () => {
                 | { colorHex: number; emissiveHex: number; emissiveIntensity: number }
                 | undefined;
               if (orig) {
-                m.color.setHex(orig.colorHex);
-                m.emissive.setHex(orig.emissiveHex);
-                m.emissiveIntensity = orig.emissiveIntensity;
+                if (m.color) m.color.setHex(orig.colorHex);
+                if (m.emissive) m.emissive.setHex(orig.emissiveHex);
+                if (typeof m.emissiveIntensity === 'number') m.emissiveIntensity = orig.emissiveIntensity;
               }
             });
           }
@@ -2031,9 +2034,9 @@ export const Workspace3D: React.FC = () => {
           visitMaterials(child.material, (m) => {
             if (!m.userData.__origHeatMat) {
               m.userData.__origHeatMat = {
-                colorHex: m.color.getHex(),
-                emissiveHex: m.emissive.getHex(),
-                emissiveIntensity: m.emissiveIntensity,
+                colorHex: m.color ? m.color.getHex() : 0x64748b,
+                emissiveHex: m.emissive ? m.emissive.getHex() : 0x000000,
+                emissiveIntensity: typeof m.emissiveIntensity === 'number' ? m.emissiveIntensity : 0,
               };
             }
             const orig = m.userData.__origHeatMat as {
@@ -2041,9 +2044,9 @@ export const Workspace3D: React.FC = () => {
               emissiveHex: number;
               emissiveIntensity: number;
             };
-            m.color.setHex(orig.colorHex).lerp(heatColor, tintLerp);
-            m.emissive.setHex(heat.colorNum);
-            m.emissiveIntensity = emissivePower;
+            if (m.color) m.color.setHex(orig.colorHex).lerp(heatColor, tintLerp);
+            if (m.emissive) m.emissive.setHex(heat.colorNum);
+            if (typeof m.emissiveIntensity === 'number') m.emissiveIntensity = emissivePower;
           });
         }
       });
@@ -2074,8 +2077,8 @@ export const Workspace3D: React.FC = () => {
       }
 
       const padMat = entry.heatmapPad.material as THREE.MeshStandardMaterial;
-      padMat.color.setHex(heat.colorNum);
-      padMat.emissive.setHex(heat.colorNum);
+      padMat.color?.setHex(heat.colorNum);
+      padMat.emissive?.setHex(heat.colorNum);
       padMat.emissiveIntensity = heat.tier === 'downtime' || heat.tier === 'bottleneck' ? 0.72 : 0.45;
       padMat.opacity = heat.tier === 'idle' ? 0.16 : heat.tier === 'downtime' || heat.tier === 'bottleneck' ? 0.52 : 0.36;
       entry.heatmapPad.visible = true;
