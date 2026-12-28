@@ -19,6 +19,13 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import { getT } from '../../i18n/translations';
+import {
+  APP_VERSION,
+  MODELLING_LIMITS_AR,
+  MODELLING_LIMITS_EN,
+  VALIDATION_STATUS_AR,
+  VALIDATION_STATUS_EN,
+} from '../../utils/appVersion';
 
 interface HelpGuideModalProps {
   open: boolean;
@@ -32,7 +39,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
   const t = getT(language);
   const isAr = language === 'ar';
 
-  const [tab, setTab] = useState<'quickstart' | 'modules' | 'conveyors' | 'shortcuts'>('quickstart');
+  const [tab, setTab] = useState<'quickstart' | 'modules' | 'conveyors' | 'shortcuts' | 'limits'>('quickstart');
 
   if (!open) return null;
 
@@ -88,6 +95,11 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
               id: 'shortcuts',
               label: isAr ? 'اختصارات لوحة المفاتيح' : 'Keyboard Shortcuts',
               icon: Keyboard,
+            },
+            {
+              id: 'limits',
+              label: isAr ? 'حالة التحقق وحدود النمذجة' : 'Validation & Limits',
+              icon: ShieldCheck,
             },
           ].map((item) => {
             const Icon = item.icon;
@@ -333,6 +345,41 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({ open, onClose })
                   </kbd>
                 </div>
               ))}
+            </div>
+          )}
+
+          {tab === 'limits' && (
+            <div className="space-y-4" data-testid="about-validation-limits-panel">
+              <div className="rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                    {isAr
+                      ? 'حالة التحقق التجريبي والمراجعة الهندسية المستقلة'
+                      : 'Empirical Validation Status & Independent Engineering Review'}
+                  </h3>
+                  <span className="rounded bg-amber-200/70 dark:bg-amber-900/60 px-2 py-0.5 font-mono-tabular text-[10px] font-semibold text-amber-900 dark:text-amber-100">
+                    v{APP_VERSION}
+                  </span>
+                </div>
+                <ul className="list-disc ps-5 space-y-1.5 text-[11px] leading-relaxed text-amber-950 dark:text-amber-100">
+                  {(isAr ? VALIDATION_STATUS_AR : VALIDATION_STATUS_EN).map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-3.5 space-y-2">
+                <h3 className="text-xs font-bold text-neutral-900 dark:text-white">
+                  {isAr
+                    ? 'حدود النمذجة الهيكلية (ما لا يمثّله المحرك)'
+                    : 'Structural Modelling Limits (Out of Scope)'}
+                </h3>
+                <ul className="list-disc ps-5 space-y-1.5 text-[11px] leading-relaxed text-neutral-700 dark:text-neutral-300">
+                  {(isAr ? MODELLING_LIMITS_AR : MODELLING_LIMITS_EN).map((line, idx) => (
+                    <li key={idx}>{line}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
           )}
         </div>

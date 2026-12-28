@@ -11,7 +11,7 @@ import { computeShiftEconomics, formatCurrency } from '../engineering/economicsE
 import type { MonteCarloReport } from '../engineering/monteCarloEngine';
 import type { FleetLogisticsReport } from '../engineering/fleetLogisticsEngine';
 import type { PlantCalibrationReport } from '../engineering/calibrationEngine';
-import { buildRunProvenanceMetadata, MODELLING_LIMITS_EN } from './appVersion';
+import { buildRunProvenanceMetadata, MODELLING_LIMITS_EN, VALIDATION_STATUS_EN } from './appVersion';
 
 async function loadJsPdf() {
   const mod = await import('jspdf');
@@ -1337,10 +1337,13 @@ export async function buildKpiPdfDocument(
     );
   }
 
-  // Structural Modelling Limits Disclosure
-  addHeading('5. Structural Modelling Limits & Scope Disclosure');
+  // Validation Status, Independent Review & Structural Modelling Limits Disclosure (Step 10)
+  addHeading('5. Validation Status, Independent Review & Structural Modelling Limits');
+  for (const vs of VALIDATION_STATUS_EN) {
+    addWrapped(`- ${vs}`, 7.6, false, [120, 53, 15]);
+  }
   for (const lim of MODELLING_LIMITS_EN) {
-    addWrapped(`- ${lim}`, 7.8, false, [71, 85, 105]);
+    addWrapped(`- ${lim}`, 7.6, false, [71, 85, 105]);
   }
 
   return doc;
