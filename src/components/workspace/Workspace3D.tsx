@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
+  ArrowDown,
+  ArrowUp,
   Building2,
+  Camera,
   Check,
   Crosshair,
   Eye,
@@ -20,6 +23,7 @@ import {
   Square,
   Sun,
   Timer,
+  Truck,
   Volume2,
   VolumeX,
   X,
@@ -29,6 +33,7 @@ import {
   AdminBuildingSpec,
   buildEquipmentGroup,
   buildFactoryEnvironmentGroup,
+  buildFactoryStructuresGroup,
   buildFirstPersonHandsGroup,
   buildProductGroup,
   buildWorkerGroup,
@@ -42,6 +47,19 @@ import {
   findSafeWalkSpawn,
   resolveWalkCollision,
 } from '../../three/walkCollision';
+import {
+  DrivableForkliftRig,
+  DrivableSemiTruckRig,
+  ImmersiveDriveMode,
+  VehicleCameraView,
+  VehicleDriveState,
+  buildArticulatedSemiTruckRig,
+  buildDrivableForkliftRig,
+  findSafeVehicleSpawn,
+  forwardVectorFromYaw,
+  stepForkliftDrive,
+  stepSemiTrailerDrive,
+} from '../../three/vehicleDrivePhysics';
 import {
   CameraPreset,
   FactoryEnvironmentTheme,
@@ -174,6 +192,25 @@ export const Workspace3D: React.FC = () => {
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [lookKnob, setLookKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  // Vehicle Driving Mode (Walk / Diesel Forklift / Articulated Semi-Trailer Truck)
+  const [driveMode, setDriveMode] = useState<ImmersiveDriveMode>('walk');
+  const [vehicleCamView, setVehicleCamView] = useState<VehicleCameraView>('cab');
+  const [vehicleHud, setVehicleHud] = useState<{
+    speedKmh: number;
+    gear: 'R' | 'N' | 'D';
+    forkHeightM: number;
+    articulationDeg: number;
+    nearestDockDistM: number | null;
+    nearestDockLabel: string | null;
+  }>({
+    speedKmh: 0,
+    gear: 'N',
+    forkHeightM: 0.22,
+    articulationDeg: 0,
+    nearestDockDistM: null,
+    nearestDockLabel: null,
+  });
+
   // Refs for stable WebGL loop
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -191,6 +228,15 @@ export const Workspace3D: React.FC = () => {
   const selectionBoxRef = useRef<THREE.BoxHelper | null>(null);
 
   const handsRigRef = useRef<ReturnType<typeof buildFirstPersonHandsGroup> | null>(null);
+  const forkliftRigRef = useRef<DrivableForkliftRig | null>(null);
+  const semiTruckRigRef = useRef<DrivableSemiTruckRig | null>(null);
+  const vehicleStateRef = useRef<VehicleDriveState | null>(null);
+  const driveModeRef = useRef<ImmersiveDriveMode>(driveMode);
+  driveModeRef.current = driveMode;
+  const vehicleCamViewRef = useRef<VehicleCameraView>(vehicleCamView);
+  vehicleCamViewRef.current = vehicleCamView;
+  const mobileForkDeltaRef = useRef<number>(0);
+
   const laserGroupRef = useRef<THREE.Group | null>(null);
   const laserDotRef = useRef<THREE.Mesh | null>(null);
   const laserLiveHitRef = useRef<THREE.Vector3 | null>(null);
@@ -270,6 +316,9 @@ export const Workspace3D: React.FC = () => {
       turnLeft: false,
       turnRight: false,
       sprint: false,
+      forkUp: false,
+      forkDown: false,
+      handbrake: false,
     },
     lookDragging: false,
     lastMouseX: -1,
@@ -302,6 +351,7 @@ export const Workspace3D: React.FC = () => {
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       preserveDrawingBuffer: true,
+      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
     });
     renderer.setSize(width, height);
@@ -379,6 +429,14 @@ export const Workspace3D: React.FC = () => {
     handsRig.group.visible = false;
     camera.add(handsRig.group);
 
+    // Drivable Diesel Forklift & Articulated 13.6m Semi-Trailer rigs (hidden unless driving)
+    const forkliftRig = buildDrivableForkliftRig();
+    forkliftRig.root.visible = false;
+    scene.add(forkliftRig.root);
+    const semiTruckRig = buildArticulatedSemiTruckRig();
+    semiTruckRig.root.visible = false;
+    scene.add(semiTruckRig.root);
+
     // Live glowing red laser hit-dot reticle
     const laserDot = new THREE.Mesh(
       new THREE.SphereGeometry(0.055, 12, 12),
@@ -402,6 +460,8 @@ export const Workspace3D: React.FC = () => {
     productsGroupRef.current = productsGroup;
     flowGroupRef.current = flowGroup;
     handsRigRef.current = handsRig;
+    forkliftRigRef.current = forkliftRig;
+    semiTruckRigRef.current = semiTruckRig;
     laserGroupRef.current = laserGroup;
     laserDotRef.current = laserDot;
 
@@ -636,8 +696,15 @@ export const Workspace3D: React.FC = () => {
           ev.preventDefault();
           break;
         case 'ArrowLeft':
-        case 'KeyQ':
           k.turnLeft = true;
+          ev.preventDefault();
+          break;
+        case 'KeyQ':
+          if (driveModeRef.current === 'forklift') {
+            k.forkDown = true;
+          } else {
+            k.turnLeft = true;
+          }
           ev.preventDefault();
           break;
         case 'ArrowRight':
@@ -645,19 +712,45 @@ export const Workspace3D: React.FC = () => {
           ev.preventDefault();
           break;
         case 'KeyE':
-          window.dispatchEvent(new CustomEvent('mk-walk-grab'));
+          if (driveModeRef.current === 'forklift') {
+            k.forkUp = true;
+          } else if (driveModeRef.current === 'walk') {
+            window.dispatchEvent(new CustomEvent('mk-walk-grab'));
+          }
           ev.preventDefault();
+          break;
+        case 'KeyH':
+          if (driveModeRef.current === 'semi_trailer') {
+            audio.playTruckAirHorn(0.8);
+            ev.preventDefault();
+          } else if (driveModeRef.current === 'forklift') {
+            audio.playForkliftHorn(0.75);
+            ev.preventDefault();
+          }
+          break;
+        case 'KeyV':
+          if (driveModeRef.current !== 'walk') {
+            setVehicleCamView((prev) => (prev === 'cab' ? 'chase' : 'cab'));
+            ev.preventDefault();
+          }
           break;
         case 'KeyL':
-          setWalkTool((prev) => (prev === 'laser' ? 'hands' : 'laser'));
-          ev.preventDefault();
+          if (driveModeRef.current === 'walk') {
+            setWalkTool((prev) => (prev === 'laser' ? 'hands' : 'laser'));
+            ev.preventDefault();
+          }
           break;
         case 'KeyT':
-          setWalkTool((prev) => (prev === 'stopwatch' ? 'hands' : 'stopwatch'));
-          ev.preventDefault();
+          if (driveModeRef.current === 'walk') {
+            setWalkTool((prev) => (prev === 'stopwatch' ? 'hands' : 'stopwatch'));
+            ev.preventDefault();
+          }
           break;
         case 'Space':
-          if (walkToolRef.current === 'laser') {
+          if (driveModeRef.current !== 'walk') {
+            k.handbrake = true;
+            ev.preventDefault();
+          } else if (walkToolRef.current === 'laser') {
             window.dispatchEvent(new CustomEvent('mk-walk-laser-mark'));
             ev.preventDefault();
           } else if (walkToolRef.current === 'stopwatch') {
@@ -704,11 +797,20 @@ export const Workspace3D: React.FC = () => {
           k.right = false;
           break;
         case 'ArrowLeft':
+          k.turnLeft = false;
+          break;
         case 'KeyQ':
           k.turnLeft = false;
+          k.forkDown = false;
+          break;
+        case 'KeyE':
+          k.forkUp = false;
           break;
         case 'ArrowRight':
           k.turnRight = false;
+          break;
+        case 'Space':
+          k.handbrake = false;
           break;
         case 'ShiftLeft':
         case 'ShiftRight':
@@ -771,10 +873,145 @@ export const Workspace3D: React.FC = () => {
       }
 
       if (st.walkMode3D) {
-        // First-Person Engineer Walkthrough physics & VR-ready camera rig
+        const activeDrive = driveModeRef.current;
         const w = walkRef.current;
         const k = w.keys;
         const joy = joystickVecRef.current;
+
+        if (activeDrive === 'forklift' || activeDrive === 'semi_trailer') {
+          handsRig.group.visible = false;
+          laserDot.visible = false;
+          const isTruck = activeDrive === 'semi_trailer';
+          let v = vehicleStateRef.current;
+          if (!v || v.mode !== activeDrive) {
+            v = findSafeVehicleSpawn(activeDrive, st.project.factory, st.project.layoutObjects, w.x, w.z);
+            vehicleStateRef.current = v;
+          }
+
+          const throttle = Math.max(-1, Math.min(1, (k.forward ? 1 : 0) - (k.backward ? 1 : 0) + (joy.active ? -joy.y : 0)));
+          const steer = Math.max(-1, Math.min(1, (k.right || k.turnRight ? 1 : 0) - (k.left || k.turnLeft ? 1 : 0) + (joy.active ? joy.x : 0)));
+          const forkDelta = (k.forkUp ? 1 : 0) - (k.forkDown ? 1 : 0) + mobileForkDeltaRef.current;
+
+          const prevX = v.x;
+          const prevZ = v.z;
+          v = isTruck
+            ? stepSemiTrailerDrive(
+                v,
+                { throttle, steer, handbrake: k.handbrake },
+                delta,
+                st.project.factory,
+                st.project.layoutObjects,
+                st.factoryEnvironment !== 'open_daylight'
+              )
+            : stepForkliftDrive(
+                v,
+                { throttle, steer, handbrake: k.handbrake, forkDelta },
+                delta,
+                st.project.factory,
+                st.project.layoutObjects,
+                st.factoryEnvironment !== 'open_daylight'
+              );
+          vehicleStateRef.current = v;
+          w.x = v.x;
+          w.z = v.z;
+          w.distanceM += Math.hypot(v.x - prevX, v.z - prevZ);
+
+          // Update 3D vehicle rigs
+          forkliftRig.root.visible = !isTruck;
+          semiTruckRig.root.visible = isTruck;
+
+          const { fx, fz } = forwardVectorFromYaw(v.yaw);
+          if (!isTruck) {
+            forkliftRig.root.position.set(v.x, 0, v.z);
+            forkliftRig.root.rotation.y = v.yaw;
+            forkliftRig.carriage.position.y = v.forkHeightM;
+            forkliftRig.steeringWheel.rotation.y = v.steerAngleRad * 2.2;
+            const beaconMat = forkliftRig.beacon.material as THREE.MeshStandardMaterial;
+            if (beaconMat?.emissiveIntensity !== undefined) {
+              beaconMat.emissiveIntensity = 1.0 + Math.sin(performance.now() * 0.012) * 0.8;
+            }
+          } else {
+            semiTruckRig.tractorGroup.position.set(v.x, 0, v.z);
+            semiTruckRig.tractorGroup.rotation.y = v.yaw;
+            semiTruckRig.steeringWheel.rotation.y = v.steerAngleRad * 3.0;
+            // Fifth-wheel kingpin sits 1.4m behind tractor center (-fx*1.4, -fz*1.4)
+            semiTruckRig.trailerGroup.position.set(v.x - fx * 1.4, 0, v.z - fz * 1.4);
+            semiTruckRig.trailerGroup.rotation.y = v.trailerYaw;
+          }
+
+          // Camera positioning: 1st-Person Cab OR 3rd-Person Chase View
+          const camView = vehicleCamViewRef.current;
+          if (camView === 'cab') {
+            // Smoothly pull look yaw toward vehicle heading when moving so driving feels natural
+            if (Math.abs(v.speedMps) > 0.3 && !w.lookDragging && !lookPadRef.current.active) {
+              let diff = v.yaw - w.yaw;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              w.yaw += diff * Math.min(1, delta * 4.5);
+            }
+            if (!isTruck) {
+              // Seated in diesel forklift operator cab looking right through the ROPS & live moving forks
+              camera.position.set(v.x - fx * 0.14, 1.66, v.z - fz * 0.14);
+            } else {
+              // High semi-truck left driver seat looking over the hood / side mirrors
+              const rx = Math.cos(v.yaw);
+              const rz = -Math.sin(v.yaw);
+              camera.position.set(v.x + fx * 1.72 - rx * 0.55, 2.74, v.z + fz * 1.72 - rz * 0.55);
+            }
+            walkEuler.set(w.pitch, w.yaw, 0, 'YXZ');
+            camera.quaternion.setFromEuler(walkEuler);
+          } else {
+            // 3rd-person chase camera with free orbit offset from right stick / mouse
+            const camDist = isTruck ? 17.5 : 5.6;
+            const camH = isTruck ? 7.6 : 3.1;
+            const camYaw = isTruck ? v.trailerYaw : v.yaw;
+            const cFwd = forwardVectorFromYaw(camYaw);
+            const lookTargetX = isTruck ? v.x - fx * 2.5 : v.x;
+            const lookTargetZ = isTruck ? v.z - fz * 2.5 : v.z;
+            const desiredX = lookTargetX - cFwd.fx * camDist;
+            const desiredZ = lookTargetZ - cFwd.fz * camDist;
+            camera.position.lerp(new THREE.Vector3(desiredX, camH, desiredZ), Math.min(1, delta * 7.5));
+            camera.lookAt(lookTargetX, isTruck ? 2.1 : 1.35, lookTargetZ);
+            w.yaw = v.yaw;
+          }
+
+          // Diesel engine rumble & reverse backup beeper
+          if (st.walkAudioEnabled) {
+            audio.updateVehicleEngine(true, Math.abs(v.speedMps), isTruck, v.speedMps < -0.15, delta);
+          } else {
+            audio.updateVehicleEngine(false, 0, isTruck, false, delta);
+          }
+
+          const nowMs = performance.now();
+          if (nowMs - w.lastHudSyncMs > 120) {
+            w.lastHudSyncMs = nowMs;
+            const fLNow = st.project.factory.lengthM;
+            const fWNow = st.project.factory.widthM;
+            const isOutside = v.x < -0.2 || v.x > fLNow + 0.2 || v.z < -0.2 || v.z > fWNow + 0.2;
+            const headingDeg = ((Math.round((-v.yaw * 180) / Math.PI) % 360) + 360) % 360;
+            setVehicleHud({
+              speedKmh: Math.round(Math.abs(v.speedMps) * 3.6),
+              gear: v.speedMps > 0.15 ? 'D' : v.speedMps < -0.15 ? 'R' : 'N',
+              forkHeightM: Number(v.forkHeightM.toFixed(2)),
+              articulationDeg: v.articulationDeg,
+              nearestDockDistM: v.nearestDockDistM,
+              nearestDockLabel: v.nearestDockLabel,
+            });
+            setWalkStats((prevStats) => ({
+              ...prevStats,
+              x: Math.round(v.x * 10) / 10,
+              z: Math.round(v.z * 10) / 10,
+              floor: 1,
+              isOutside,
+              distanceM: Math.round(w.distanceM * 10) / 10,
+              headingDeg,
+            }));
+          }
+        } else {
+        // First-Person Engineer Walkthrough physics & VR-ready camera rig
+        forkliftRig.root.visible = false;
+        semiTruckRig.root.visible = false;
+        audio.updateVehicleEngine(false, 0, false, false, delta);
         const turnSpeed = 1.85;
         if (k.turnLeft) w.yaw += turnSpeed * delta;
         if (k.turnRight) w.yaw -= turnSpeed * delta;
@@ -964,8 +1201,12 @@ export const Workspace3D: React.FC = () => {
             laserLiveDistM: liveLaserDist,
           });
         }
+        }
       } else {
         handsRig.group.visible = false;
+        forkliftRig.root.visible = false;
+        semiTruckRig.root.visible = false;
+        audio.updateVehicleEngine(false, 0, false, false, delta);
         laserDot.visible = false;
         // Smooth exponential camera preset transition
         if (targetCamPos.current && targetOrbitCenter.current) {
@@ -1487,6 +1728,9 @@ export const Workspace3D: React.FC = () => {
         turnLeft: false,
         turnRight: false,
         sprint: false,
+        forkUp: false,
+        forkDown: false,
+        handbrake: false,
       };
       walkRef.current.lookDragging = false;
       walkRef.current.lastMouseX = -1;
@@ -1538,7 +1782,7 @@ export const Workspace3D: React.FC = () => {
       disposeThreeObject(c);
     }
 
-    const { lengthM: L, widthM: W, heightM: H, columns, zones, openings } = project.factory;
+    const { lengthM: L, widthM: W, heightM: H, columns, zones, openings, structures } = project.factory;
 
     // Concrete factory slab (centered at L/2, W/2 so 0..L and 0..W align 1:1 with 2D!)
     const floorGeo = new THREE.BoxGeometry(L, 0.16, W);
@@ -1565,7 +1809,10 @@ export const Workspace3D: React.FC = () => {
 
     // Full Factory Building Shell (Industrial Hangar with Steel Trusses, Open Gates aligned 1:1 with openings, Sun, Outdoor Yard & Admin Buildings)
     adminSpecsRef.current = getAdminBuildingsForFactory(L, W, H, zones);
-    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D, zones, openings));
+    fg.add(buildFactoryEnvironmentGroup(L, W, H, factoryEnvironment, theme === 'dark', walkMode3D, zones, openings, structures));
+    if (structures && structures.length > 0) {
+      fg.add(buildFactoryStructuresGroup(structures, theme === 'dark', walkMode3D));
+    }
 
     // Windows (translucent panes) & open-daylight doorway frames (never block walkable doors with a solid slab!)
     const windowMat = new THREE.MeshStandardMaterial({
@@ -1584,11 +1831,11 @@ export const Workspace3D: React.FC = () => {
         let ox = L / 2;
         let oz = 0;
         let bw = op.widthM;
-        let bd = 0.16;
-        if (op.wall === 'north') { ox = op.offsetM + op.widthM / 2; oz = -0.06; }
-        else if (op.wall === 'south') { ox = op.offsetM + op.widthM / 2; oz = W + 0.06; }
-        else if (op.wall === 'west') { ox = -0.06; oz = op.offsetM + op.widthM / 2; bw = 0.16; bd = op.widthM; }
-        else if (op.wall === 'east') { ox = L + 0.06; oz = op.offsetM + op.widthM / 2; bw = 0.16; bd = op.widthM; }
+        let bd = 0.08;
+        if (op.wall === 'north') { ox = op.offsetM + op.widthM / 2; oz = -0.25; }
+        else if (op.wall === 'south') { ox = op.offsetM + op.widthM / 2; oz = W + 0.25; }
+        else if (op.wall === 'west') { ox = -0.25; oz = op.offsetM + op.widthM / 2; bw = 0.08; bd = op.widthM; }
+        else if (op.wall === 'east') { ox = L + 0.25; oz = op.offsetM + op.widthM / 2; bw = 0.08; bd = op.widthM; }
         const pane = new THREE.Mesh(new THREE.BoxGeometry(bw, opH, bd), windowMat);
         pane.position.set(ox, sill + opH / 2, oz);
         fg.add(pane);
@@ -1679,12 +1926,13 @@ export const Workspace3D: React.FC = () => {
     }
     objectMeshMap.current.clear();
 
-    // Item 13: On large plants (>= 40 objects) or software WebGL (SwiftShader), use lightweight LOD
-    // geometry (1-2 meshes per object instead of 15-30) so 3D FPS matches the 2D view's frame rate.
+    // Render full detailed procedural 3D machine meshes on real GPUs up to 300 objects
+    // (covers the 121-object Reference Mega-Factory with real presses, welders, racks & conveyors);
+    // keep lightweight LOD fallback only for headless software WebGL (SwiftShader) or ultra-massive 300+ plants.
     const visibleObjs = project.layoutObjects.filter(
       (obj) => obj.rendering.visible && layersVisible[obj.rendering.layer]
     );
-    const useLightLod = isSoftwareGl && visibleObjs.length >= 25 || visibleObjs.length >= 60;
+    const useLightLod = isSoftwareGl ? visibleObjs.length >= 25 : visibleObjs.length >= 300;
     const sharedUnitBox = useLightLod ? new THREE.BoxGeometry(1, 1, 1) : null;
     const sharedBeaconGeo = useLightLod ? new THREE.SphereGeometry(0.11, 6, 6) : null;
 
@@ -2219,6 +2467,67 @@ export const Workspace3D: React.FC = () => {
     }
   };
 
+  const handleSwitchDriveMode = (nextMode: ImmersiveDriveMode) => {
+    if (nextMode === 'walk') {
+      const curV = vehicleStateRef.current;
+      if (curV) {
+        const safe = findSafeWalkSpawn(curV.x, curV.z, project.factory, project.layoutObjects);
+        walkRef.current.x = safe.x;
+        walkRef.current.z = safe.z;
+        walkRef.current.yaw = curV.yaw;
+      }
+      vehicleStateRef.current = null;
+      mobileForkDeltaRef.current = 0;
+      setDriveMode('walk');
+      return;
+    }
+
+    const spawn = findSafeVehicleSpawn(
+      nextMode,
+      project.factory,
+      project.layoutObjects,
+      walkMode3D ? walkRef.current.x : undefined,
+      walkMode3D ? walkRef.current.z : undefined
+    );
+    vehicleStateRef.current = spawn;
+    walkRef.current.x = spawn.x;
+    walkRef.current.z = spawn.z;
+    walkRef.current.yaw = spawn.yaw;
+    walkRef.current.pitch = nextMode === 'semi_trailer' ? -0.04 : -0.08;
+    setVehicleCamView(nextMode === 'semi_trailer' ? 'chase' : 'cab');
+    setDriveMode(nextMode);
+    setVehicleHud({
+      speedKmh: 0,
+      gear: 'N',
+      forkHeightM: spawn.forkHeightM,
+      articulationDeg: 0,
+      nearestDockDistM: spawn.nearestDockDistM,
+      nearestDockLabel: spawn.nearestDockLabel,
+    });
+    if (walkAudioEnabled) audioRef.current?.start();
+    if (!walkMode3D) {
+      if (project.layoutObjects.length > MAX_3D_WALKTHROUGH_OBJECTS) {
+        setToast(
+          isAr
+            ? `وضع التجول والقيادة ثلاثي الأبعاد يدعم حتى ${MAX_3D_WALKTHROUGH_OBJECTS} عنصر كحد أقصى.`
+            : `3D Walk & Drive supports up to ${MAX_3D_WALKTHROUGH_OBJECTS} objects.`,
+          'error'
+        );
+        return;
+      }
+      setWalkMode3D(true);
+    }
+  };
+
+  const handleTriggerHorn = () => {
+    if (walkAudioEnabled) audioRef.current?.start();
+    if (driveModeRef.current === 'semi_trailer') {
+      audioRef.current?.playTruckAirHorn(0.8);
+    } else {
+      audioRef.current?.playForkliftHorn(0.75);
+    }
+  };
+
   const handleEnterOrExitWalk = () => {
     const next = !walkMode3D;
     if (next && project.layoutObjects.length > MAX_3D_WALKTHROUGH_OBJECTS) {
@@ -2229,6 +2538,11 @@ export const Workspace3D: React.FC = () => {
         'error'
       );
       return;
+    }
+    if (!next) {
+      setDriveMode('walk');
+      vehicleStateRef.current = null;
+      mobileForkDeltaRef.current = 0;
     }
     setWalkMode3D(next);
     if (next) {
@@ -2406,48 +2720,144 @@ export const Workspace3D: React.FC = () => {
               type="button"
               data-testid="toggle-walk-3d"
               onClick={handleEnterOrExitWalk}
-              className="flex items-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 text-xs font-semibold text-white shadow-md transition-all"
+              className="flex items-center gap-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-semibold text-white shadow-md transition-all"
             >
               <Footprints className="w-3.5 h-3.5" />
               <span>{isAr ? 'تجوّل داخل المصنع' : 'Walk Inside Factory'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="drive-forklift-3d"
+              onClick={() => handleSwitchDriveMode('forklift')}
+              title={isAr ? 'سواقة الكلارك الديزل داخل وخارج الهنجر' : 'Drive Diesel Forklift inside & outside hangar'}
+              className="flex items-center gap-1 rounded-md bg-amber-500 hover:bg-amber-600 px-2.5 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-semibold text-neutral-950 shadow-md transition-all"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>{isAr ? 'كلارك' : 'Forklift'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="drive-truck-3d"
+              onClick={() => handleSwitchDriveMode('semi_trailer')}
+              title={isAr ? 'سواقة المقطورة / التريلا لاختبار رصيف التحميل والتعتيق' : 'Drive Semi-Trailer Truck around compound & loading dock'}
+              className="flex items-center gap-1 rounded-md bg-sky-600 hover:bg-sky-700 px-2.5 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-semibold text-white shadow-md transition-all"
+            >
+              <Truck className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تريلا' : 'Semi-Truck'}</span>
             </button>
           </div>
         </>
       )}
 
-      {/* IMMERSIVE 100% FULLSCREEN FIRST-PERSON GAME UI (ZERO CLUTTER — dir="ltr" so Left=Walk, Right=Look ALWAYS!) */}
+      {/* IMMERSIVE 100% FULLSCREEN FIRST-PERSON GAME UI (ZERO CLUTTER — dir="ltr" so Left=Walk/Drive, Right=Look ALWAYS!) */}
       {walkMode3D && (
         <div data-testid="walk-hud-3d" dir="ltr" className="pointer-events-none absolute inset-0 z-20">
           {/* Ultra-Slim Top Floating Bar */}
-          <div className="absolute inset-x-3 top-3 flex items-center justify-between gap-2">
-            {/* Top-Left: Minimal 1-line steps pill + Indoor/Outdoor badge + Admin Floors */}
+          <div className="absolute inset-x-3 top-3 flex flex-wrap items-center justify-between gap-2">
+            {/* Top-Left: Minimal 1-line steps OR live vehicle telemetry pill */}
             <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-              <div className="flex items-center gap-2 rounded-full bg-black/50 border border-white/15 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm">
-                <span data-testid="walk-steps-counter" className="font-semibold text-amber-300">
-                  {walkStats.distanceM.toFixed(1)}m · {walkStats.steps} {isAr ? 'خطوة' : 'st'}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] border-l border-white/20 pl-2 text-sky-200">
-                  {walkStats.isOutside ? (
-                    <>
-                      <Sun className="w-3 h-3 text-amber-300 shrink-0" />
-                      <span>{isAr ? 'خارج الهنجر' : 'Outdoor'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Building2 className="w-3 h-3 text-emerald-300 shrink-0" />
-                      <span>{isAr ? 'داخل الهنجر' : 'Hangar'}</span>
-                    </>
-                  )}
-                </span>
-                {walkStats.nearestName && (
-                  <span className="hidden md:inline-flex items-center gap-1 text-neutral-200 border-l border-white/20 pl-2 max-w-[180px] truncate">
-                    <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
-                    <span className="truncate">{walkStats.nearestName}</span>
+              {driveMode === 'walk' ? (
+                <div className="flex items-center gap-2 rounded-full bg-black/50 border border-white/15 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm">
+                  <span data-testid="walk-steps-counter" className="font-semibold text-amber-300">
+                    {walkStats.distanceM.toFixed(1)}m · {walkStats.steps} {isAr ? 'خطوة' : 'st'}
                   </span>
-                )}
+                  <span className="inline-flex items-center gap-1 text-[10px] border-l border-white/20 pl-2 text-sky-200">
+                    {walkStats.isOutside ? (
+                      <>
+                        <Sun className="w-3 h-3 text-amber-300 shrink-0" />
+                        <span>{isAr ? 'خارج الهنجر' : 'Outdoor'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Building2 className="w-3 h-3 text-emerald-300 shrink-0" />
+                        <span>{isAr ? 'داخل الهنجر' : 'Hangar'}</span>
+                      </>
+                    )}
+                  </span>
+                  {walkStats.nearestName && (
+                    <span className="hidden md:inline-flex items-center gap-1 text-neutral-200 border-l border-white/20 pl-2 max-w-[180px] truncate">
+                      <MapPin className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="truncate">{walkStats.nearestName}</span>
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div
+                  data-testid="vehicle-telemetry-pill"
+                  className="flex flex-wrap items-center gap-2 rounded-full bg-black/65 border border-amber-400/35 px-3 py-1 text-[11px] font-mono-tabular text-white backdrop-blur-sm"
+                >
+                  <span
+                    className={`rounded px-1.5 py-0.2 font-bold ${
+                      vehicleHud.gear === 'R'
+                        ? 'bg-red-600 text-white'
+                        : vehicleHud.gear === 'D'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-neutral-600 text-white'
+                    }`}
+                  >
+                    {vehicleHud.gear}
+                  </span>
+                  <span className="font-bold text-amber-300">{vehicleHud.speedKmh} km/h</span>
+                  {driveMode === 'forklift' ? (
+                    <span className="border-l border-white/20 pl-2 text-sky-200">
+                      {isAr ? 'الشوكة' : 'Fork'}: {vehicleHud.forkHeightM.toFixed(2)}m
+                    </span>
+                  ) : (
+                    <span className="border-l border-white/20 pl-2 text-sky-200">
+                      {isAr ? 'زاوية المقطورة' : 'Hitch'}: {vehicleHud.articulationDeg}°
+                    </span>
+                  )}
+                  {vehicleHud.nearestDockDistM !== null && (
+                    <span className="hidden sm:inline-flex items-center gap-1 border-l border-white/20 pl-2 text-emerald-300">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span>
+                        {vehicleHud.nearestDockLabel}: {vehicleHud.nearestDockDistM}m
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Sleek 3-Mode Switcher: Walk / Diesel Forklift / Articulated Semi-Trailer */}
+              <div
+                data-testid="immersive-mode-switcher"
+                className="flex items-center gap-0.5 rounded-full bg-black/55 border border-white/15 p-0.5 text-[10px] text-white backdrop-blur-sm"
+              >
+                <button
+                  type="button"
+                  data-testid="mode-pill-walk"
+                  onClick={() => handleSwitchDriveMode('walk')}
+                  className={`rounded-full px-2.5 py-1 font-bold transition-colors ${
+                    driveMode === 'walk' ? 'bg-emerald-600 text-white' : 'text-neutral-200 hover:bg-white/15'
+                  }`}
+                >
+                  {isAr ? '🚶 مشي' : '🚶 Walk'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-pill-forklift"
+                  onClick={() => handleSwitchDriveMode('forklift')}
+                  className={`rounded-full px-2.5 py-1 font-bold transition-colors ${
+                    driveMode === 'forklift' ? 'bg-amber-500 text-neutral-950' : 'text-neutral-200 hover:bg-white/15'
+                  }`}
+                >
+                  {isAr ? '🚜 كلارك' : '🚜 Forklift'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-pill-truck"
+                  onClick={() => handleSwitchDriveMode('semi_trailer')}
+                  className={`rounded-full px-2.5 py-1 font-bold transition-colors ${
+                    driveMode === 'semi_trailer' ? 'bg-sky-600 text-white' : 'text-neutral-200 hover:bg-white/15'
+                  }`}
+                >
+                  {isAr ? '🚛 تريلا' : '🚛 Semi-Truck'}
+                </button>
               </div>
 
-              {maxAdminFloors >= 2 && (
+              {driveMode === 'walk' && maxAdminFloors >= 2 && (
                 <div
                   data-testid="walk-admin-floors"
                   className="flex items-center gap-1 rounded-full bg-black/50 border border-white/15 px-2 py-0.5 text-[10px] text-white backdrop-blur-sm"
@@ -2854,7 +3264,7 @@ export const Workspace3D: React.FC = () => {
                 style={{ transform: `translate(${joystickKnob.x}px, ${joystickKnob.y}px)` }}
                 className="pointer-events-none flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-full bg-emerald-500/85 shadow-lg border-2 border-white/70 text-[10px] font-bold text-white"
               >
-                {isAr ? 'مشي' : 'WALK'}
+                {driveMode === 'walk' ? (isAr ? 'مشي' : 'WALK') : isAr ? 'قيادة' : 'DRIVE'}
               </div>
             </div>
           </div>
@@ -2863,47 +3273,108 @@ export const Workspace3D: React.FC = () => {
           <div className="pointer-events-auto absolute bottom-5 right-4 flex flex-col items-end gap-2.5">
             {/* Compact translucent icon-only game action buttons (NO blocking text!) */}
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="walk-btn-grab"
-                onClick={handleGrabToggle}
-                title={grabbedLabel ? (isAr ? 'وضع المكون [E]' : 'Drop [E]') : isAr ? 'إمساك مكون [E]' : 'Grab [E]'}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
-                  grabbedLabel
-                    ? 'bg-amber-500/90 border-amber-200 text-white scale-105'
-                    : 'bg-black/45 border-white/25 text-white hover:bg-amber-600/80'
-                }`}
-              >
-                <Hand className="w-4 h-4" />
-              </button>
+              {driveMode === 'walk' ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid="walk-btn-grab"
+                    onClick={handleGrabToggle}
+                    title={grabbedLabel ? (isAr ? 'وضع المكون [E]' : 'Drop [E]') : isAr ? 'إمساك مكون [E]' : 'Grab [E]'}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
+                      grabbedLabel
+                        ? 'bg-amber-500/90 border-amber-200 text-white scale-105'
+                        : 'bg-black/45 border-white/25 text-white hover:bg-amber-600/80'
+                    }`}
+                  >
+                    <Hand className="w-4 h-4" />
+                  </button>
 
-              <button
-                type="button"
-                data-testid="walk-btn-laser"
-                onClick={() => setWalkTool((p) => (p === 'laser' ? 'hands' : 'laser'))}
-                title={isAr ? 'متر ليزر 3D [L]' : 'Laser Meter [L]'}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
-                  walkTool === 'laser'
-                    ? 'bg-red-600/90 border-red-200 text-white scale-105'
-                    : 'bg-black/45 border-white/25 text-white hover:bg-red-600/80'
-                }`}
-              >
-                <Crosshair className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    data-testid="walk-btn-laser"
+                    onClick={() => setWalkTool((p) => (p === 'laser' ? 'hands' : 'laser'))}
+                    title={isAr ? 'متر ليزر 3D [L]' : 'Laser Meter [L]'}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
+                      walkTool === 'laser'
+                        ? 'bg-red-600/90 border-red-200 text-white scale-105'
+                        : 'bg-black/45 border-white/25 text-white hover:bg-red-600/80'
+                    }`}
+                  >
+                    <Crosshair className="w-4 h-4" />
+                  </button>
 
-              <button
-                type="button"
-                data-testid="walk-btn-stopwatch"
-                onClick={() => setWalkTool((p) => (p === 'stopwatch' ? 'hands' : 'stopwatch'))}
-                title={isAr ? 'قياس الزمن [T]' : 'Stopwatch [T]'}
-                className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
-                  walkTool === 'stopwatch'
-                    ? 'bg-emerald-600/90 border-emerald-200 text-white scale-105'
-                    : 'bg-black/45 border-white/25 text-white hover:bg-emerald-600/80'
-                }`}
-              >
-                <Timer className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    data-testid="walk-btn-stopwatch"
+                    onClick={() => setWalkTool((p) => (p === 'stopwatch' ? 'hands' : 'stopwatch'))}
+                    title={isAr ? 'قياس الزمن [T]' : 'Stopwatch [T]'}
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
+                      walkTool === 'stopwatch'
+                        ? 'bg-emerald-600/90 border-emerald-200 text-white scale-105'
+                        : 'bg-black/45 border-white/25 text-white hover:bg-emerald-600/80'
+                    }`}
+                  >
+                    <Timer className="w-4 h-4" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  {driveMode === 'forklift' && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="vehicle-btn-fork-up"
+                        onPointerDown={() => { mobileForkDeltaRef.current = 1; }}
+                        onPointerUp={() => { mobileForkDeltaRef.current = 0; }}
+                        onPointerLeave={() => { mobileForkDeltaRef.current = 0; }}
+                        onPointerCancel={() => { mobileForkDeltaRef.current = 0; }}
+                        title={isAr ? 'رفع الشوكة [E]' : 'Raise Forks [E]'}
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/60 bg-amber-500/85 text-neutral-950 shadow-lg backdrop-blur-sm active:scale-95"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="vehicle-btn-fork-down"
+                        onPointerDown={() => { mobileForkDeltaRef.current = -1; }}
+                        onPointerUp={() => { mobileForkDeltaRef.current = 0; }}
+                        onPointerLeave={() => { mobileForkDeltaRef.current = 0; }}
+                        onPointerCancel={() => { mobileForkDeltaRef.current = 0; }}
+                        title={isAr ? 'خفض الشوكة [Q]' : 'Lower Forks [Q]'}
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/60 bg-amber-500/85 text-neutral-950 shadow-lg backdrop-blur-sm active:scale-95"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="vehicle-btn-camera"
+                    onClick={() => setVehicleCamView((prev) => (prev === 'cab' ? 'chase' : 'cab'))}
+                    title={
+                      vehicleCamView === 'cab'
+                        ? isAr ? 'منظور خارجي [V]' : '3rd-Person Chase [V]'
+                        : isAr ? 'منظور الكابينة [V]' : 'Cab View [V]'
+                    }
+                    className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm transition-all ${
+                      vehicleCamView === 'chase'
+                        ? 'bg-sky-600/90 border-sky-200 text-white'
+                        : 'bg-black/45 border-white/25 text-white hover:bg-sky-600/80'
+                    }`}
+                  >
+                    <Camera className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="vehicle-btn-horn"
+                    onClick={handleTriggerHorn}
+                    title={isAr ? 'كلاكس [H]' : 'Horn [H]'}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/50 bg-black/55 text-amber-300 hover:bg-amber-500 hover:text-neutral-950 shadow-lg backdrop-blur-sm text-sm font-bold"
+                  >
+                    📣
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"

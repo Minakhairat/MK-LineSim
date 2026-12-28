@@ -85,6 +85,34 @@ export interface FactoryBlueprintUnderlay {
   visible?: boolean;
 }
 
+export type FactoryStructureKind =
+  | 'hangar'
+  | 'office_room'
+  | 'partition_wall'
+  | 'safety_barrier'
+  | 'elevator';
+
+export type PartitionMaterial = 'sandwich_panel' | 'brick' | 'glass' | 'steel';
+
+export interface FactoryStructure {
+  id: string;
+  name: string;
+  kind: FactoryStructureKind;
+  position: { x: number; z: number };
+  lengthM: number;
+  widthM: number;
+  heightM: number;
+  rotationDeg: number;
+  material?: PartitionMaterial;
+  floors?: number;
+  capacityKg?: number;
+  doorSide?: WallSide;
+  doorWidthM?: number;
+  doorHeightM?: number;
+  color?: string;
+  visible: boolean;
+}
+
 export interface FactorySpec {
   name: string;
   lengthM: number;
@@ -96,6 +124,7 @@ export interface FactorySpec {
   columns: StructuralColumn[];
   openings: WallOpening[];
   zones: FactoryZone[];
+  structures?: FactoryStructure[];
   blueprintUnderlay?: FactoryBlueprintUnderlay;
 }
 

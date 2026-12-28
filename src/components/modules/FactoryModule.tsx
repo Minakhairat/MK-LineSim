@@ -1,7 +1,15 @@
 import React, { useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
-import { MeasurementUnit, OpeningType, WallSide, ZoneType } from '../../types/project';
+import {
+  FactoryStructure,
+  FactoryStructureKind,
+  MeasurementUnit,
+  OpeningType,
+  PartitionMaterial,
+  WallSide,
+  ZoneType,
+} from '../../types/project';
 import { fromMeters, toMeters, uid } from '../../utils/units';
 import { getT } from '../../i18n/translations';
 
@@ -41,6 +49,9 @@ export const FactoryModule: React.FC = () => {
   const [editingZoneId, setEditingZoneId] = useState<string | null>(null);
   const [editingColId, setEditingColId] = useState<string | null>(null);
   const [editingOpenId, setEditingOpenId] = useState<string | null>(null);
+  const [newStructKind, setNewStructKind] = useState<FactoryStructureKind>('hangar');
+  const [newStructMat, setNewStructMat] = useState<PartitionMaterial>('sandwich_panel');
+  const [editingStructId, setEditingStructId] = useState<string | null>(null);
 
   const [dimWarning, setDimWarning] = useState<string | null>(null);
   const { factory } = project;
@@ -572,6 +583,377 @@ export const FactoryModule: React.FC = () => {
                       className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
                       title="Width (m)"
                     />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Additional Hangars, Admin Offices, Partitions, Safety Barriers & Elevators */}
+      <section className="flex flex-col gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-4 min-w-0">
+        <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+          {isAr
+            ? `هناجر ومكاتب وفواصل وحواجز وأسانسير (${(factory.structures ?? []).length})`
+            : `Hangars, Offices, Partitions, Safety Barriers & Elevators (${(factory.structures ?? []).length})`}
+        </h3>
+        <div className="flex flex-col gap-1.5 min-w-0">
+          <div className="flex gap-1.5 min-w-0">
+            <select
+              aria-label={isAr ? 'نوع الإضافة الإنشائية' : 'Structure type'}
+              value={newStructKind}
+              onChange={(e) => setNewStructKind(e.target.value as FactoryStructureKind)}
+              className="flex-1 min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-1 text-[11px]"
+            >
+              <option value="hangar">{isAr ? '🏭 هنجر إضافي داخل سور المصنع' : '🏭 Additional Hangar (In Compound)'}</option>
+              <option value="office_room">{isAr ? '🏢 مكتب إداري / غرفة بمواصفاتها' : '🏢 Admin Office / Room'}</option>
+              <option value="partition_wall">{isAr ? '🧱 حائط فاصل داخلي (ساندوتش بانل / طوب / زجاج)' : '🧱 Internal Partition Wall'}</option>
+              <option value="safety_barrier">{isAr ? '🚧 حاجز حديد للأمن الصناعي' : '🚧 Steel Industrial Safety Barrier'}</option>
+              <option value="elevator">{isAr ? '🛗 أسانسير (مصعد بضائع / أفراد)' : '🛗 Freight / Passenger Elevator'}</option>
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                commitProjectEdit((draft) => {
+                  const list = draft.factory.structures ?? (draft.factory.structures = []);
+                  const idx = list.filter((s) => s.kind === newStructKind).length + 1;
+                  const fL = draft.factory.lengthM || 30;
+                  const fW = draft.factory.widthM || 20;
+                  let item: FactoryStructure;
+                  if (newStructKind === 'hangar') {
+                    const hLen = Math.min(40, Math.max(18, Math.round(fL * 0.6)));
+                    const hWid = Math.min(26, Math.max(12, Math.round(fW * 0.75)));
+                    item = {
+                      id: uid('struct'),
+                      kind: 'hangar',
+                      name: isAr ? `هنجر إضافي ${idx}` : `Hangar ${idx + 1}`,
+                      position: {
+                        x: Number((fL + hLen / 2 + 12).toFixed(1)),
+                        z: Number((fW / 2).toFixed(1)),
+                      },
+                      lengthM: hLen,
+                      widthM: hWid,
+                      heightM: Math.max(6.5, Math.min(14, draft.factory.heightM || 7)),
+                      rotationDeg: 0,
+                      doorSide: 'south',
+                      doorWidthM: 6,
+                      visible: true,
+                    };
+                  } else if (newStructKind === 'office_room') {
+                    item = {
+                      id: uid('struct'),
+                      kind: 'office_room',
+                      name: isAr ? `مكتب إداري ${idx}` : `Admin Office ${idx}`,
+                      position: {
+                        x: Number(Math.min(fL - 4.5, 5 + (idx - 1) * 2).toFixed(1)),
+                        z: 3.2,
+                      },
+                      lengthM: 7.5,
+                      widthM: 4.8,
+                      heightM: 3.4,
+                      rotationDeg: 0,
+                      material: 'sandwich_panel',
+                      doorSide: 'south',
+                      doorWidthM: 1.6,
+                      floors: 1,
+                      visible: true,
+                    };
+                  } else if (newStructKind === 'partition_wall') {
+                    const matLabelAr: Record<PartitionMaterial, string> = {
+                      sandwich_panel: 'ساندوتش بانل صاج',
+                      brick: 'حائط طوب',
+                      glass: 'فاصل زجاج',
+                      steel: 'صاج حديد',
+                    };
+                    const matLabelEn: Record<PartitionMaterial, string> = {
+                      sandwich_panel: 'Sandwich Panel',
+                      brick: 'Brick Wall',
+                      glass: 'Glass Partition',
+                      steel: 'Steel Partition',
+                    };
+                    item = {
+                      id: uid('struct'),
+                      kind: 'partition_wall',
+                      name: isAr ? `فاصل ${matLabelAr[newStructMat]} ${idx}` : `${matLabelEn[newStructMat]} ${idx}`,
+                      position: {
+                        x: Number((fL / 2).toFixed(1)),
+                        z: Number((fW / 2).toFixed(1)),
+                      },
+                      lengthM: Math.min(12, Math.max(4, Math.round(fW * 0.45))),
+                      widthM: newStructMat === 'brick' ? 0.22 : 0.14,
+                      heightM: Math.min(draft.factory.heightM - 0.5, 4.0),
+                      rotationDeg: 90,
+                      material: newStructMat,
+                      visible: true,
+                    };
+                  } else if (newStructKind === 'safety_barrier') {
+                    item = {
+                      id: uid('struct'),
+                      kind: 'safety_barrier',
+                      name: isAr ? `حاجز أمن صناعي ${idx}` : `Safety Barrier ${idx}`,
+                      position: {
+                        x: Number((fL * 0.5).toFixed(1)),
+                        z: Number((fW * 0.28).toFixed(1)),
+                      },
+                      lengthM: 6,
+                      widthM: 0.24,
+                      heightM: 1.15,
+                      rotationDeg: 0,
+                      visible: true,
+                    };
+                  } else {
+                    item = {
+                      id: uid('struct'),
+                      kind: 'elevator',
+                      name: isAr ? `أسانسير ${idx}` : `Elevator ${idx}`,
+                      position: {
+                        x: Number(Math.max(2.5, fL - 3).toFixed(1)),
+                        z: 2.5,
+                      },
+                      lengthM: 2.6,
+                      widthM: 2.6,
+                      heightM: 7.2,
+                      rotationDeg: 0,
+                      doorSide: 'south',
+                      floors: 2,
+                      capacityKg: 2000,
+                      visible: true,
+                    };
+                  }
+                  list.push(item);
+                  setEditingStructId(item.id);
+                })
+              }
+              className="flex items-center gap-1 rounded bg-neutral-900 dark:bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-white dark:text-neutral-900 shrink-0"
+            >
+              <Plus className="w-3 h-3" />
+              <span>{t.actions.add}</span>
+            </button>
+          </div>
+
+          {(newStructKind === 'partition_wall' || newStructKind === 'office_room') && (
+            <div className="flex items-center gap-1.5 text-[10px]">
+              <span className="text-neutral-500 shrink-0">{isAr ? 'خامة الفاصل:' : 'Material:'}</span>
+              <select
+                aria-label={isAr ? 'خامة الحائط الفاصل' : 'Partition wall material'}
+                value={newStructMat}
+                onChange={(e) => setNewStructMat(e.target.value as PartitionMaterial)}
+                className="flex-1 min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-[10px]"
+              >
+                <option value="sandwich_panel">{isAr ? 'ساندوتش بانل صاج معزول' : 'Insulated Sandwich Panel (Steel)'}</option>
+                <option value="brick">{isAr ? 'حائط مباني / طوب' : 'Masonry / Brick Wall'}</option>
+                <option value="glass">{isAr ? 'زجاج إداري بإطار ألوميتال' : 'Aluminum-Framed Glass'}</option>
+                <option value="steel">{isAr ? 'ألواح صاج حديد صناعي' : 'Industrial Steel Plate'}</option>
+              </select>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-1.5 max-h-56 overflow-y-auto min-w-0">
+          {(factory.structures ?? []).map((st) => {
+            const isEditing = editingStructId === st.id;
+            const kindBadge =
+              st.kind === 'hangar'
+                ? '🏭'
+                : st.kind === 'office_room'
+                  ? '🏢'
+                  : st.kind === 'partition_wall'
+                    ? '🧱'
+                    : st.kind === 'safety_barrier'
+                      ? '🚧'
+                      : '🛗';
+            const updateStruct = (patch: Partial<FactoryStructure>) =>
+              commitProjectEdit((draft) => {
+                const target = (draft.factory.structures ?? []).find((x) => x.id === st.id);
+                if (target) Object.assign(target, patch);
+              });
+            return (
+              <div
+                key={st.id}
+                className="flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1.5 text-[11px] min-w-0"
+              >
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate font-medium">
+                      {kindBadge} {st.name}
+                    </div>
+                    <div className="text-[10px] font-mono-tabular text-neutral-500 truncate">
+                      ({st.position.x}m, {st.position.z}m) · {st.lengthM}×{st.widthM}×{st.heightM}m
+                      {st.kind === 'elevator' && st.capacityKg ? ` · ${st.capacityKg}kg` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEditingStructId(isEditing ? null : st.id)}
+                      title={t.actions.edit}
+                      className={`p-1 rounded border ${
+                        isEditing
+                          ? 'border-red-500 text-red-600 bg-red-50 dark:bg-red-950/30'
+                          : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                      }`}
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitProjectEdit((draft) => {
+                          draft.factory.structures = (draft.factory.structures ?? []).filter((x) => x.id !== st.id);
+                        })
+                      }
+                      title={t.actions.delete}
+                      className="p-1 rounded border border-neutral-200 dark:border-neutral-700 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                {isEditing && (
+                  <div className="grid grid-cols-3 gap-1 rounded border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950 p-1.5 min-w-0">
+                    <label className="col-span-3 flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">{isAr ? 'الاسم / الوصف' : 'Name / Label'}</span>
+                      <input
+                        type="text"
+                        value={st.name}
+                        onChange={(e) => updateStruct({ name: e.target.value })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1.5 py-0.5 text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">X (m)</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        value={st.position.x}
+                        onChange={(e) => updateStruct({ position: { ...st.position, x: Number(e.target.value) } })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">Z (m)</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        value={st.position.z}
+                        onChange={(e) => updateStruct({ position: { ...st.position, z: Number(e.target.value) } })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">{isAr ? 'دوران°' : 'Rot°'}</span>
+                      <input
+                        type="number"
+                        step={15}
+                        value={st.rotationDeg}
+                        onChange={(e) => updateStruct({ rotationDeg: Number(e.target.value) })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">{isAr ? 'الطول' : 'Length'}</span>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={0.2}
+                        value={st.lengthM}
+                        onChange={(e) => updateStruct({ lengthM: Math.max(0.2, Number(e.target.value)) })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">{isAr ? 'العرض/السمك' : 'Width'}</span>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.1}
+                        value={st.widthM}
+                        onChange={(e) => updateStruct({ widthM: Math.max(0.1, Number(e.target.value)) })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-0.5 min-w-0">
+                      <span className="text-[9px] text-neutral-500">{isAr ? 'الارتفاع' : 'Height'}</span>
+                      <input
+                        type="number"
+                        step={0.2}
+                        min={0.5}
+                        value={st.heightM}
+                        onChange={(e) => updateStruct({ heightM: Math.max(0.5, Number(e.target.value)) })}
+                        className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                      />
+                    </label>
+                    {(st.kind === 'partition_wall' || st.kind === 'office_room') && (
+                      <label className="col-span-3 flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[9px] text-neutral-500">{isAr ? 'الخامة' : 'Material'}</span>
+                        <select
+                          value={st.material || 'sandwich_panel'}
+                          onChange={(e) => updateStruct({ material: e.target.value as PartitionMaterial })}
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 text-[10px]"
+                        >
+                          <option value="sandwich_panel">{isAr ? 'ساندوتش بانل صاج' : 'Sandwich Panel Steel'}</option>
+                          <option value="brick">{isAr ? 'طوب / مباني' : 'Brick / Masonry'}</option>
+                          <option value="glass">{isAr ? 'زجاج' : 'Glass'}</option>
+                          <option value="steel">{isAr ? 'صاج حديد' : 'Steel Sheet'}</option>
+                        </select>
+                      </label>
+                    )}
+                    {(st.kind === 'hangar' || st.kind === 'office_room' || st.kind === 'elevator') && (
+                      <label className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[9px] text-neutral-500">{isAr ? 'اتجاه الباب' : 'Door Side'}</span>
+                        <select
+                          value={st.doorSide || 'south'}
+                          onChange={(e) => updateStruct({ doorSide: e.target.value as WallSide })}
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 text-[10px]"
+                        >
+                          <option value="north">{t.factory.north}</option>
+                          <option value="south">{t.factory.south}</option>
+                          <option value="east">{t.factory.east}</option>
+                          <option value="west">{t.factory.west}</option>
+                        </select>
+                      </label>
+                    )}
+                    {(st.kind === 'hangar' || st.kind === 'office_room') && (
+                      <label className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[9px] text-neutral-500">{isAr ? 'عرض البوابة' : 'Door W (m)'}</span>
+                        <input
+                          type="number"
+                          step={0.5}
+                          min={0.9}
+                          value={st.doorWidthM ?? (st.kind === 'hangar' ? 6 : 1.6)}
+                          onChange={(e) => updateStruct({ doorWidthM: Math.max(0.9, Number(e.target.value)) })}
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                        />
+                      </label>
+                    )}
+                    {(st.kind === 'office_room' || st.kind === 'elevator') && (
+                      <label className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[9px] text-neutral-500">{isAr ? 'الأدوار' : 'Floors'}</span>
+                        <input
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={6}
+                          value={st.floors ?? (st.kind === 'elevator' ? 2 : 1)}
+                          onChange={(e) => updateStruct({ floors: Math.max(1, Math.min(6, Number(e.target.value))) })}
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                        />
+                      </label>
+                    )}
+                    {st.kind === 'elevator' && (
+                      <label className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[9px] text-neutral-500">{isAr ? 'الحمولة (كجم)' : 'Load (kg)'}</span>
+                        <input
+                          type="number"
+                          step={250}
+                          min={250}
+                          value={st.capacityKg ?? 2000}
+                          onChange={(e) => updateStruct({ capacityKg: Math.max(250, Number(e.target.value)) })}
+                          className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 px-1 py-0.5 font-mono-tabular text-[10px]"
+                        />
+                      </label>
+                    )}
                   </div>
                 )}
               </div>

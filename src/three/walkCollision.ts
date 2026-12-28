@@ -47,6 +47,45 @@ export function getSiteFenceOffset(lengthM: number, widthM: number): number {
   return isMega ? 42 : 28;
 }
 
+export interface SiteCompoundBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Computes the outer compound fence rectangle enclosing the main hangar AND all additional hangars /
+ * outdoor facility structures with a generous truck maneuvering margin.
+ */
+export function getSiteCompoundBounds(
+  factory: Pick<FactorySpec, 'lengthM' | 'widthM'> & { structures?: FactorySpec['structures'] }
+): SiteCompoundBounds {
+  const fL = Math.max(4, Math.min(600, Number.isFinite(factory.lengthM) ? factory.lengthM : 30));
+  const fW = Math.max(4, Math.min(400, Number.isFinite(factory.widthM) ? factory.widthM : 20));
+  const fenceOffset = getSiteFenceOffset(fL, fW);
+  let minX = -fenceOffset;
+  let maxX = fL + fenceOffset;
+  let minZ = -fenceOffset;
+  let maxZ = fW + fenceOffset;
+
+  for (const st of factory.structures || []) {
+    if (!st.visible) continue;
+    const pad = st.kind === 'hangar' ? 22 : 12;
+    const rad = ((st.rotationDeg || 0) * Math.PI) / 180;
+    const c = Math.abs(Math.cos(rad));
+    const s = Math.abs(Math.sin(rad));
+    const halfSpanX = (st.lengthM * c + st.widthM * s) * 0.5 + pad;
+    const halfSpanZ = (st.lengthM * s + st.widthM * c) * 0.5 + pad;
+    minX = Math.min(minX, st.position.x - halfSpanX);
+    maxX = Math.max(maxX, st.position.x + halfSpanX);
+    minZ = Math.min(minZ, st.position.z - halfSpanZ);
+    maxZ = Math.max(maxZ, st.position.z + halfSpanZ);
+  }
+
+  return { minX, maxX, minZ, maxZ };
+}
+
 function mergeWallGates(gates: ResolvedWallGate[]): ResolvedWallGate[] {
   if (gates.length <= 1) return gates;
   const sorted = [...gates].sort((a, b) => a.start - b.start);
@@ -259,6 +298,70 @@ function buildNearbyObstacles(
     }
     obstacles.push({ cx: col.x, cz: col.z, halfL: hw, halfW: hd, cos: 1, sin: 0 });
   }
+
+  // Architectural & Industrial Safety Structures (hangars, offices, partition walls, safety barriers, elevators)
+  for (const st of factory.structures || []) {
+    if (!st.visible) continue;
+    const len = Math.max(0.1, st.lengthM);
+    const wid = Math.max(0.08, st.widthM);
+    const maxReach = Math.hypot(len, wid) * 0.5 + radius + searchPad;
+    if (Math.abs(refX - st.position.x) > maxReach || Math.abs(refZ - st.position.z) > maxReach) {
+      continue;
+    }
+    const rad = ((st.rotationDeg || 0) * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    if (st.kind === 'partition_wall' || st.kind === 'safety_barrier' || st.kind === 'elevator') {
+      obstacles.push({
+        cx: st.position.x,
+        cz: st.position.z,
+        halfL: len / 2,
+        halfW: wid / 2,
+        cos,
+        sin,
+      });
+    } else if (st.kind === 'hangar' || st.kind === 'office_room') {
+      // Hollow building with 4 perimeter walls and a passable doorway on doorSide
+      const wt = st.kind === 'hangar' ? 0.24 : 0.16;
+      const halfL = len / 2;
+      const halfW = wid / 2;
+      const doorSide = st.doorSide || 'south';
+      const defaultDoorW = st.kind === 'hangar' ? Math.min(len * 0.35, 6.0) : Math.min(len * 0.35, 1.4);
+      const doorW = Math.max(0.9, Math.min((doorSide === 'north' || doorSide === 'south' ? len : wid) - 0.8, st.doorWidthM ?? defaultDoorW));
+
+      const pushLocalBox = (lx: number, lz: number, hl: number, hw: number) => {
+        if (hl <= 0.04 || hw <= 0.04) return;
+        const wx = st.position.x + lx * cos - lz * sin;
+        const wz = st.position.z + lx * sin + lz * cos;
+        obstacles.push({ cx: wx, cz: wz, halfL: hl, halfW: hw, cos, sin });
+      };
+
+      const addWallAlongX = (lz: number, hasDoor: boolean) => {
+        if (!hasDoor) {
+          pushLocalBox(0, lz, halfL, wt / 2);
+        } else {
+          const seg = Math.max(0.1, (len - doorW) / 2);
+          pushLocalBox(-halfL + seg / 2, lz, seg / 2, wt / 2);
+          pushLocalBox(halfL - seg / 2, lz, seg / 2, wt / 2);
+        }
+      };
+      const addWallAlongZ = (lx: number, hasDoor: boolean) => {
+        if (!hasDoor) {
+          pushLocalBox(lx, 0, wt / 2, halfW);
+        } else {
+          const seg = Math.max(0.1, (wid - doorW) / 2);
+          pushLocalBox(lx, -halfW + seg / 2, wt / 2, seg / 2);
+          pushLocalBox(lx, halfW - seg / 2, wt / 2, seg / 2);
+        }
+      };
+
+      addWallAlongX(-halfW, doorSide === 'north');
+      addWallAlongX(halfW, doorSide === 'south');
+      addWallAlongZ(-halfL, doorSide === 'west');
+      addWallAlongZ(halfL, doorSide === 'east');
+    }
+  }
   return obstacles;
 }
 
@@ -269,15 +372,15 @@ function enforceWallAndFenceBounds(
   candZ: number,
   fL: number,
   fW: number,
-  fenceOffset: number,
+  bounds: SiteCompoundBounds,
   r: number,
   gates: ResolvedWallOpenings,
   hasWalls: boolean
 ): { x: number; z: number; collided: boolean } {
-  const outerMinX = -fenceOffset + r + 0.25;
-  const outerMaxX = fL + fenceOffset - r - 0.25;
-  const outerMinZ = -fenceOffset + r + 0.25;
-  const outerMaxZ = fW + fenceOffset - r - 0.25;
+  const outerMinX = bounds.minX + r + 0.25;
+  const outerMaxX = bounds.maxX - r - 0.25;
+  const outerMinZ = bounds.minZ + r + 0.25;
+  const outerMaxZ = bounds.maxZ - r - 0.25;
 
   let x = Math.max(outerMinX, Math.min(outerMaxX, candX));
   let z = Math.max(outerMinZ, Math.min(outerMaxZ, candZ));
@@ -340,13 +443,13 @@ function resolveCandidatePosition(
   candZ: number,
   fL: number,
   fW: number,
-  fenceOffset: number,
+  bounds: SiteCompoundBounds,
   r: number,
   gates: ResolvedWallOpenings,
   obstacles: OrientedObstacle[],
   hasWalls: boolean
 ): { x: number; z: number; collided: boolean; hitNormalX: number; hitNormalZ: number; residualOverlap: boolean } {
-  const wallRes = enforceWallAndFenceBounds(prevX, prevZ, candX, candZ, fL, fW, fenceOffset, r, gates, hasWalls);
+  const wallRes = enforceWallAndFenceBounds(prevX, prevZ, candX, candZ, fL, fW, bounds, r, gates, hasWalls);
   let x = wallRes.x;
   let z = wallRes.z;
   let collided = wallRes.collided;
@@ -367,7 +470,7 @@ function resolveCandidatePosition(
       }
     }
     if (anyHit) {
-      const reWall = enforceWallAndFenceBounds(prevX, prevZ, x, z, fL, fW, fenceOffset, r, gates, hasWalls);
+      const reWall = enforceWallAndFenceBounds(prevX, prevZ, x, z, fL, fW, bounds, r, gates, hasWalls);
       x = reWall.x;
       z = reWall.z;
       if (reWall.collided) collided = true;
@@ -433,6 +536,7 @@ export function findSafeWalkSpawn(
 /**
  * Resolves 3D first-person walkthrough movement against all solid factory equipment (machines, racks,
  * conveyors, buffers, columns), perimeter walls (using the exact same resolved openings as the 3D hangar shell),
+ * additional hangars/offices/partitions/safety barriers/elevators,
  * and the visible site perimeter fence, with smooth tangent/axis sliding so the player never gets pinned.
  */
 export function resolveWalkCollision(params: {
@@ -452,7 +556,7 @@ export function resolveWalkCollision(params: {
   const hasWalls = params.hasWalls ?? true;
   const fL = Math.max(4, Math.min(600, factory.lengthM || 30));
   const fW = Math.max(4, Math.min(400, factory.widthM || 20));
-  const fenceOffset = getSiteFenceOffset(fL, fW);
+  const compoundBounds = getSiteCompoundBounds(factory);
 
   // Upper floors inside a walkable multi-story admin building clamp inside the floor slab
   if (currentFloor >= 2 && activeAdmin) {
@@ -461,10 +565,39 @@ export function resolveWalkCollision(params: {
     return { x: cx, z: cz, collided: cx !== params.targetX || cz !== params.targetZ };
   }
 
-  const gates = getResolvedWallOpenings(factory);
   const moveDx = params.targetX - prevX;
   const moveDz = params.targetZ - prevZ;
   const moveDist = Math.hypot(moveDx, moveDz);
+
+  // Swept sub-stepping prevents fast vehicles or large steps from tunneling through thin 0.14m partitions/barriers
+  const maxSubStep = Math.max(0.22, r * 0.55);
+  if (moveDist > maxSubStep) {
+    const steps = Math.min(20, Math.ceil(moveDist / maxSubStep));
+    let curX = prevX;
+    let curZ = prevZ;
+    let anyCollided = false;
+    const stepDx = moveDx / steps;
+    const stepDz = moveDz / steps;
+    for (let i = 0; i < steps; i++) {
+      const res = resolveWalkCollision({
+        ...params,
+        prevX: curX,
+        prevZ: curZ,
+        targetX: curX + stepDx,
+        targetZ: curZ + stepDz,
+      });
+      curX = res.x;
+      curZ = res.z;
+      if (res.collided) {
+        anyCollided = true;
+        // Stop sub-stepping if blocked head-on
+        if (Math.hypot(res.x - (curX - stepDx), res.z - (curZ - stepDz)) < 1e-4) break;
+      }
+    }
+    return { x: curX, z: curZ, collided: anyCollided };
+  }
+
+  const gates = getResolvedWallOpenings(factory);
   const obstacles = buildNearbyObstacles(
     (prevX + params.targetX) * 0.5,
     (prevZ + params.targetZ) * 0.5,
@@ -482,7 +615,7 @@ export function resolveWalkCollision(params: {
     params.targetZ,
     fL,
     fW,
-    fenceOffset,
+    compoundBounds,
     r,
     gates,
     obstacles,
@@ -514,7 +647,7 @@ export function resolveWalkCollision(params: {
     prevZ,
     fL,
     fW,
-    fenceOffset,
+    compoundBounds,
     r,
     gates,
     obstacles,
@@ -527,7 +660,7 @@ export function resolveWalkCollision(params: {
     params.targetZ,
     fL,
     fW,
-    fenceOffset,
+    compoundBounds,
     r,
     gates,
     obstacles,
@@ -553,7 +686,7 @@ export function resolveWalkCollision(params: {
             prevZ + tanZ,
             fL,
             fW,
-            fenceOffset,
+            compoundBounds,
             r,
             gates,
             obstacles,
