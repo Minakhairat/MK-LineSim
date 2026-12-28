@@ -731,7 +731,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   openProjectById: async (id) => {
     const target = get().projectsList.find((p) => p.id === id);
-    if (!target) return;
+    if (!target) {
+      get().setToast(
+        get().language === 'ar'
+          ? 'تعذّر العثور على المشروع المطلوب في المكتبة المحلية.'
+          : 'Could not find the requested project in the local library.',
+        'error'
+      );
+      return;
+    }
     await saveProjectToDb(target);
     const engine = new DiscreteEventSimulationEngine(target);
     set({

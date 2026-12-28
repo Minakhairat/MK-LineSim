@@ -51,3 +51,15 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(115, 115, 115, 0.55);
 }
+
+/* Finding 20 (B-07): Enforce >= 44x44px WCAG/Apple HIG touch targets on mobile phone viewports */
+@media (max-width: 640px) {
+  button,
+  a,
+  select,
+  input:not([type='hidden']):not([type='file']),
+  [role='button'] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

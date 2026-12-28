@@ -22,6 +22,5 @@
 
 # --- Step 8: Refusals & validation engine (Findings 9, 15, 29) — FIXED ---
 
-# --- Step 9: Library cards, language toggle, mobile 44px targets (Findings 18, 19, 20) ---
-B-04 F-18 Clicking project card body in Projects does not open the project
-B-07 F-20 Mobile viewport (390x844) has visible interactive controls smaller than 44x44px
+# --- Step 9: Library cards, language toggle, mobile 44px targets (Findings 18, 19, 20) — FIXED ---
+# All 34 findings across Steps 0–9 are fixed; zero known failures remain.

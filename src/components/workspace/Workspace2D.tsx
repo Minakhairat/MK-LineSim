@@ -747,33 +747,40 @@ export const Workspace2D: React.FC = () => {
           {t.labels.viewport2d}
         </span>
         <button
+          type="button"
           onClick={() => setPxPerM((s) => Math.min(120, s * 1.18))}
           title="+"
-          className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
+          aria-label="+"
+          className="flex items-center justify-center p-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
         >
           <ZoomIn className="w-3.5 h-3.5" />
         </button>
         <button
+          type="button"
           onClick={() => setPxPerM((s) => Math.max(1.1, s * 0.85))}
           title="-"
-          className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
+          aria-label="-"
+          className="flex items-center justify-center p-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
         >
           <ZoomOut className="w-3.5 h-3.5" />
         </button>
         <button
+          type="button"
           onClick={fitView}
           title={t.actions.fitView}
-          className="p-1 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
+          aria-label={t.actions.fitView}
+          className="flex items-center justify-center p-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
         <button
+          type="button"
           onClick={() => {
             setMeasureMode(!measureMode);
             setMeasurePts({ a: null, b: null });
           }}
           title={t.actions.measure}
-          className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors ${
+          className={`flex items-center justify-center gap-1 px-2 py-0.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded text-xs font-medium transition-colors ${
             measureMode
               ? 'bg-red-600 text-white'
               : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200'
@@ -787,7 +794,7 @@ export const Workspace2D: React.FC = () => {
           data-testid="toggle-spaghetti-2d"
           onClick={toggleSpaghettiOverlay}
           title={language === 'ar' ? 'خريطة الإسباجتي ومسار الميلك مان' : 'Spaghetti Diagram & Milk-Man Route'}
-          className={`flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors ${
+          className={`flex items-center justify-center gap-1 px-2 py-0.5 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 rounded text-xs font-medium transition-colors ${
             spaghettiOverlayEnabled
               ? 'bg-amber-600 text-white shadow-sm'
               : 'hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-700 dark:text-neutral-200'
