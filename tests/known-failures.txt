@@ -20,10 +20,7 @@
 
 # --- Step 7: Little's Law single-window closure (Finding 8) — FIXED ---
 
-# --- Step 8: Refusals & validation engine (Findings 9, 15, 29) ---
-T-09 F-09 Under-staffed stage (operatorConstrainedCapacityPerHour === 0) runs to 0 output instead of blocking
-T-10 F-15 Deleting all machines while keeping stages still fabricates 266 good units
-T-23 F-29 validator.ts deduplicates findings purely on code:targetId dropping distinct findings
+# --- Step 8: Refusals & validation engine (Findings 9, 15, 29) — FIXED ---
 
 # --- Step 9: Library cards, language toggle, mobile 44px targets (Findings 18, 19, 20) ---
 B-04 F-18 Clicking project card body in Projects does not open the project

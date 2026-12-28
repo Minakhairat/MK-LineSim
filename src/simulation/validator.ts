@@ -375,12 +375,16 @@ export function validateProject(project: ProjectData): ValidationIssue[] {
         stage.assignedObjectIds.includes(w.assignedTo || w.assignedStationId || '')
     );
     if (stage.requiredWorkers > 0 && eligibleWorkers.length < stage.requiredWorkers) {
+      const hasRoster = workers.length > 0;
       issues.push({
         id: `val_stg_wrk_${stage.id}`,
-        severity: 'warning',
+        severity: hasRoster ? 'error' : 'warning',
+        blocking: hasRoster,
         code: 'INSUFFICIENT_WORKERS',
-        message: `Stage "${stage.name}" requires ${stage.requiredWorkers} worker(s), but ${eligibleWorkers.length} assigned.`,
-        messageAr: `المرحلة "${stage.name}" تتطلب ${stage.requiredWorkers} عامل، لكن المعين حالياً ${eligibleWorkers.length}.`,
+        message: `Stage "${stage.name}" requires ${stage.requiredWorkers} operator(s) to start, but only ${eligibleWorkers.length} assigned (stage cannot run).`,
+        messageAr: `المرحلة "${stage.name}" تتطلب ${stage.requiredWorkers} عامل للبدء، لكن المعين حالياً ${eligibleWorkers.length} فقط (لا يمكن تشغيل المرحلة).`,
+        recommendation: `Assign at least ${stage.requiredWorkers} operator(s) to "${stage.name}" or reduce required operators.`,
+        recommendationAr: `عيّن ${stage.requiredWorkers} عامل على الأقل للمرحلة "${stage.name}" أو خفّض عدد العمال المطلوبين.`,
         targetId: stage.id,
         targetType: 'stage',
       });
@@ -627,13 +631,14 @@ export function validateProject(project: ProjectData): ValidationIssue[] {
   }
 
   // 7. Shared engineering checks (shift/break overlaps, maintenance, conveyor fit, failure models, demand/capacity, changeover, budget)
+  // Finding 29: Deduplicate by finding identity (id / message) so distinct findings with the same code on the same target both survive.
   const engIssues = runEngineeringValidations(project);
-  const existingCodes = new Set(issues.map((i) => `${i.code}:${i.targetId ?? ''}`));
+  const existingFindingIds = new Set(issues.map((i) => (i.id ? i.id : `${i.code}|${i.message}`)));
   for (const ei of engIssues) {
-    const key = `${ei.code}:${ei.targetId ?? ''}`;
-    if (!existingCodes.has(key)) {
+    const key = ei.id ? ei.id : `${ei.code}|${ei.message}`;
+    if (!existingFindingIds.has(key)) {
       issues.push(ei);
-      existingCodes.add(key);
+      existingFindingIds.add(key);
     }
   }
 

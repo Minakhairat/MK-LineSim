@@ -447,18 +447,18 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
     });
   }
 
-  // Item 25: Refuse factories with zero processing equipment and zero stages (no fake conveyor-only pass-through)
+  // Item 25 / Finding 15: Refuse factories with zero processing equipment (even if stages or conveyors remain)
   const hasProcessingEquipment = activeObjects.some(
     (o) => o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'buffer'
   );
-  if (!hasProcessingEquipment && project.stages.length === 0) {
+  if (!hasProcessingEquipment) {
     issues.push({
       id: 'val_no_processing_equipment',
       severity: 'error',
       blocking: true,
       code: 'NO_PROCESSING_EQUIPMENT',
-      message: 'No processing machines, workstations, or stages exist in the factory. Add at least one machine/stage before running.',
-      messageAr: 'لا توجد أي ماكينات أو محطات تشغيل أو مراحل إنتاج في المصنع. أضف ماكينة أو مرحلة واحدة على الأقل قبل التشغيل.',
+      message: 'No processing machines or workstations exist in the factory. Add at least one machine/workstation before running.',
+      messageAr: 'لا توجد أي ماكينات أو محطات تشغيل في المصنع. أضف ماكينة أو محطة عمل واحدة على الأقل قبل التشغيل.',
       recommendation: 'Place at least one machine or workstation and connect it to a product route.',
       recommendationAr: 'أضف ماكينة أو محطة عمل واحدة على الأقل واربطها بمسار الإنتاج.',
       targetType: 'stage',
