@@ -408,12 +408,32 @@ export function expandDailyShiftsToHorizon(
   if (baseShifts.length === 0) {
     return { shifts: [], repeated: false, shiftsPerDay: 0 };
   }
-  const maxConfiguredEnd = baseShifts.reduce(
-    (mx, sh) => Math.max(mx, sh.startSec + Math.max(0, sh.durationSec)),
+  const minConfiguredStart = baseShifts.reduce(
+    (mn, sh) => Math.min(mn, sh.startSec),
+    Infinity
+  );
+  const maxConfiguredStart = baseShifts.reduce(
+    (mx, sh) => Math.max(mx, sh.startSec),
     0
   );
+  const maxSingleShiftDur = baseShifts.reduce(
+    (mx, sh) => Math.max(mx, Math.max(0, sh.durationSec)),
+    0
+  );
+  const totalBaseShiftDur = baseShifts.reduce(
+    (sum, sh) => sum + Math.max(0, sh.durationSec),
+    0
+  );
+  // A daily pattern has all shift starts within [0, 24h), each shift <= 24h, and total duration <= 24h
+  // (allowing a night shift such as 22:00-06:00 to cross midnight into the next day).
+  const isDailyPattern =
+    minConfiguredStart >= -1e-3 &&
+    maxConfiguredStart < DAY_SEC - 1e-3 &&
+    maxSingleShiftDur <= DAY_SEC + 1e-3 &&
+    totalBaseShiftDur <= DAY_SEC + 1e-3;
+
   // Only repeat when horizon exceeds 24h and the user supplied a single-day shift pattern
-  if (!repeatDailyShifts || horizonSec <= DAY_SEC + 1e-3 || maxConfiguredEnd > DAY_SEC + 1e-3) {
+  if (!repeatDailyShifts || horizonSec <= DAY_SEC + 1e-3 || !isDailyPattern) {
     return {
       shifts: baseShifts,
       repeated: false,
@@ -424,6 +444,27 @@ export function expandDailyShiftsToHorizon(
   const workDays = Math.max(1, Math.min(7, Math.round(workingDaysPerWeek || 7)));
   const totalDays = Math.ceil(horizonSec / DAY_SEC);
   const expanded: ShiftDefinition[] = [];
+
+  // Carry-in tail from Day -1 for any shift that crosses midnight (startSec + durationSec > DAY_SEC)
+  // so [0, overflowEnd) on Day 0 is continuously covered just like Days 1..N-1.
+  for (const sh of baseShifts) {
+    const endInDay = sh.startSec + Math.max(0, sh.durationSec);
+    if (endInDay > DAY_SEC + 1e-3) {
+      const carryStart = sh.startSec - DAY_SEC; // negative, clipped to [0, endInDay - DAY_SEC]
+      expanded.push({
+        id: sh.id,
+        name: `${sh.name} (Carry-in)`,
+        startSec: carryStart,
+        durationSec: sh.durationSec,
+        breaks: (sh.breaks || []).map((b) => ({
+          ...b,
+          id: `${b.id}_carryin`,
+          startSec: b.startSec - DAY_SEC,
+        })),
+      });
+    }
+  }
+
   for (let day = 0; day < totalDays; day++) {
     if (day % 7 >= workDays) continue;
     const dayOffset = day * DAY_SEC;
@@ -500,14 +541,20 @@ export class ResourceCalendarEngine {
 
   public getShiftCalendarSummary(upToSec?: number): ShiftCalendarSummary {
     const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec ?? this.simDurationSec));
-    let simulatedShiftCount = 0;
+    let shiftStartsInHorizon = 0;
+    let activeSegments = 0;
     for (const sh of this.shifts) {
       const s = Math.max(0, sh.startSec);
       const e = Math.min(horizon, sh.startSec + Math.max(0, sh.durationSec));
       if (e > s + 1e-6) {
-        simulatedShiftCount++;
+        activeSegments++;
+        // Exclude pre-t=0 midnight carry-in tails from shift start counts so 7 days x 3 shifts = 21 starts
+        if (sh.startSec >= -1e-6 && sh.startSec < horizon - 1e-6) {
+          shiftStartsInHorizon++;
+        }
       }
     }
+    const simulatedShiftCount = shiftStartsInHorizon > 0 ? shiftStartsInHorizon : activeSegments;
     const simulatedDays = horizon / DAY_SEC;
     const fullWorkingDays = Math.floor((horizon + 1e-6) / DAY_SEC);
     const remainderSec = horizon > DAY_SEC ? horizon - fullWorkingDays * DAY_SEC : 0;
@@ -520,7 +567,7 @@ export class ResourceCalendarEngine {
       hasPartialDay,
       partialDayHours: hasPartialDay ? remainderSec / 3600 : 0,
       dailyPatternRepeated: this.dailyPatternRepeated,
-      shiftStartsLogged: simulatedShiftCount,
+      shiftStartsLogged: shiftStartsInHorizon > 0 ? shiftStartsInHorizon : activeSegments,
     };
   }
 

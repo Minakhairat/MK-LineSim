@@ -689,13 +689,21 @@ export class DiscreteEventSimulationEngine {
       this.productReworkCycles.set(p.id, 0);
     }
 
-    const globalMax = Number(cfg.maxPlannedUnits);
-    const hasGlobalMax = Number.isFinite(globalMax) && globalMax > 0;
+    const calSumInit = this.calendarEngine.getShiftCalendarSummary(cfg.durationSec);
+    const baseShiftCountInit = Math.max(1, cfg.shifts?.length || 1);
+    const repeatPlanScale =
+      calSumInit.dailyPatternRepeated && calSumInit.simulatedShiftCount > baseShiftCountInit
+        ? calSumInit.simulatedShiftCount / baseShiftCountInit
+        : 1;
+
+    const rawGlobalMax = Number(cfg.maxPlannedUnits);
+    const hasGlobalMax = Number.isFinite(rawGlobalMax) && rawGlobalMax > 0;
+    const globalMax = hasGlobalMax ? Math.round(rawGlobalMax * repeatPlanScale) : 0;
     const sumProdTargets = prods.reduce(
       (s, p) =>
         s +
         (Number.isFinite(Number(p.targetQuantity)) && Number(p.targetQuantity) > 0
-          ? Number(p.targetQuantity)
+          ? Math.round(Number(p.targetQuantity) * repeatPlanScale)
           : 0),
       0
     );
@@ -719,7 +727,7 @@ export class DiscreteEventSimulationEngine {
     } else if (sumProdTargets > 0) {
       for (const p of prods) {
         const t = Number(p.targetQuantity || 0);
-        this.productTargetQuota.set(p.id, t > 0 ? t : 0);
+        this.productTargetQuota.set(p.id, t > 0 ? Math.round(t * repeatPlanScale) : 0);
       }
     } else {
       for (const p of prods) {
