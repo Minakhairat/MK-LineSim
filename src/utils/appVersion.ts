@@ -116,18 +116,19 @@ export function buildRunProvenanceMetadata(
 ): RunProvenanceRecord {
   const rep = result?.replicatedSummary;
   const meta = project.cadImportMeta;
+  const projProv = project.provenanceRecord;
   return {
     appVersion: APP_VERSION,
     seed: project.simulationConfig.randomSeed,
     replications: rep?.replications ?? 1,
-    sourceFileName: meta?.sourceFileName,
-    sourceFileHash: meta?.sourceFileHash,
+    sourceFileName: projProv?.sourceFileName || meta?.sourceFileName,
+    sourceFileHash: projProv?.sourceFileHash || meta?.sourceFileHash,
     operatorName: project.operatorName?.trim() || 'Unspecified Operator',
     runHorizonSec: project.simulationConfig.durationSec,
     warmupSec: project.simulationConfig.warmupSec ?? 0,
     shiftCount: result?.kpis.simulatedShiftCount ?? Math.max(1, project.simulationConfig.shifts.length),
-    acceptedDropCount: meta?.acceptedDropCount,
-    droppedItemCount: meta?.droppedItemCount,
+    acceptedDropCount: meta?.acceptedDropCount ?? projProv?.acceptedDropCount,
+    droppedItemCount: meta?.droppedItemCount ?? projProv?.droppedItemCount,
     unscaledLayout: meta?.unscaledLayout,
     generatedAt: result?.completedAtWallTime || new Date().toISOString(),
   };

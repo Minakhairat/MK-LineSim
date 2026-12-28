@@ -406,12 +406,12 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
           }
           const w = maxX - minX;
           const h = maxY - minY;
-          if (Math.max(w, h) * probeScale >= 0.35) {
+          if (Math.max(w, h) > 1e-6) {
             rawBoxes.push({
               cx: (minX + maxX) / 2,
               cy: (minY + maxY) / 2,
-              w: Math.max(w, 0.35 / probeScale),
-              h: Math.max(h, 0.35 / probeScale),
+              w: Math.max(w, 1e-4),
+              h: Math.max(h, 1e-4),
               rotationDeg: 0,
               layer,
               source: 'polyline',
@@ -443,7 +443,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
       } else if (type === 'CIRCLE') {
         const c = e.center as { x: number; y: number } | undefined;
         const r = Math.abs(Number(e.radius || 0)) * Math.max(Math.abs(tf.sx), Math.abs(tf.sy));
-        if (c && Number.isFinite(c.x) && r * probeScale >= 0.28) {
+        if (c && Number.isFinite(c.x) && r > 1e-6) {
           const wc = applyTransform(c, tf);
           rawBoxes.push({
             cx: wc.x,
@@ -462,7 +462,7 @@ export function extractGeometryFromDwgDatabase(db: DwgDatabase): {
           const ys = pts.map((p) => p.y);
           const w = Math.max(...xs) - Math.min(...xs);
           const h = Math.max(...ys) - Math.min(...ys);
-          if (Math.max(w, h) * probeScale >= 0.4) {
+          if (Math.max(w, h) > 1e-6) {
             rawBoxes.push({
               cx: (Math.min(...xs) + Math.max(...xs)) / 2,
               cy: (Math.min(...ys) + Math.max(...ys)) / 2,

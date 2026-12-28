@@ -1039,6 +1039,16 @@ export interface CadImportMeta {
   unclassifiedEntities?: string[];
 }
 
+export interface ProjectProvenanceRecord {
+  sourceFileName: string;
+  sourceFileHash: string;
+  format: string;
+  scaleBasis: string;
+  importedAt: string;
+  droppedItemCount?: number;
+  acceptedDropCount?: number;
+}
+
 export interface ProjectData {
   schemaVersion: string;
   id: string;
@@ -1061,6 +1071,7 @@ export interface ProjectData {
   lastSimulationResult?: SimulationResult;
   importNotes?: string[]; // assumptions made when an older or incomplete file was opened; cleared by the user
   cadImportMeta?: CadImportMeta;
+  provenanceRecord?: ProjectProvenanceRecord;
   operatorName?: string;
   scenarios: ScenarioRecord[];
 }

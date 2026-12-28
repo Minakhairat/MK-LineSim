@@ -12,16 +12,7 @@
 
 # --- Step 3: Shift repetition & theoretical capacity (Findings 4, 5, 30) — FIXED ---
 
-# --- Step 4: CAD/PDF/SVG import & provenance (Findings 6, 7, 22, 23, 24, 25) ---
-T-12 F-07 DXF import drops tiny items (<0.4m) without counting them in cadImportMeta.droppedItemCount
-T-13 F-07 DWG import drops filtered items without recording droppedItemCount or blocking
-T-14 F-06 PDF import claims semantic detected count instead of built count and leaves importNotes incomplete
-T-15 F-07 Partial CAD/DWG import with importer-filter drops is not blocked by TRUNCATED_CAD_IMPORT
-T-16 F-25 Imported projects lack project.provenanceRecord and print Source=Manual (N/A) in CSV/PDF
-T-17 F-22 Imported stations inherit CAD entity-type strings and PDF title-block fragments as names
-T-18 F-23 SVG hall boundary imports as a 5th machine and floor silently inflates to 16x12m minimum
-T-19 F-24 Generated architectural openings sit outside imported hall walls (offsetM + widthM > wallLen)
-B-08 F-07 UI import of partial CAD drawing does not block Run Full Shift until written acceptance
+# --- Step 4: CAD/PDF/SVG import & provenance (Findings 6, 7, 22, 23, 24, 25) — FIXED ---
 
 # --- Step 5: Warm-up accounting & extrapolation (Findings 10, 11, 31, 33) ---
 T-04 F-10,F-31 Warm-up derived attainment, unitsPerShift, unitsPerDay, and calendarTimeSec use mismatched windows; warmup>=duration not blocked
