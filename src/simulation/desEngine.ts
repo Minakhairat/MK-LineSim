@@ -47,7 +47,15 @@ import {
   resolveStageBatchConfig,
   StageBatchConfig,
 } from './timeAuditService';
-import { ResourceAvailabilityState, ResourceCalendarEngine } from './resourceCalendar';
+import {
+  intersectIntervals,
+  mergeIntervals,
+  ResourceAvailabilityState,
+  ResourceCalendarEngine,
+  subtractIntervals,
+  sumIntervals,
+  TimeInterval,
+} from './resourceCalendar';
 import { ResourceStateTracker } from './resourceStateTracker';
 import {
   computeInherentAvailability,
@@ -253,6 +261,7 @@ export class DiscreteEventSimulationEngine {
   private lastProcessedProductByObject = new Map<string, string>();
   private changeoverCount = 0;
   private totalChangeoverTimeSec = 0;
+  private changeoverIntervals: TimeInterval[] = [];
   private busyMaintenanceCrew = 0;
   private maintenanceQueue: Array<{
     objectId: string;
@@ -453,6 +462,7 @@ export class DiscreteEventSimulationEngine {
     this.lastProcessedProductByObject.clear();
     this.changeoverCount = 0;
     this.totalChangeoverTimeSec = 0;
+    this.changeoverIntervals = [];
     this.busyMaintenanceCrew = 0;
     this.maintenanceQueue = [];
     this.totalMaintenanceWaitSec = 0;
@@ -3401,6 +3411,10 @@ export class DiscreteEventSimulationEngine {
         stationObj
       );
       const startAt = now + maxWalkTime;
+      if (changeoverSec > 0) {
+        const coStart = startAt + initialSetupSec;
+        this.changeoverIntervals.push({ startSec: coStart, endSec: coStart + changeoverSec });
+      }
 
       let walkToken: number | undefined;
       if (maxWalkTime > 1e-6) {
@@ -6320,8 +6334,11 @@ export class DiscreteEventSimulationEngine {
         calendarTimeSec: avgCalSec,
         scheduledTimeSec: avgSchedSec,
         plannedDowntimeSec: avgPlannedDownSec,
-        completeStoppageTimeSec: stoppageStats.completeStoppageTimeSec,
-        partialCapacityLossTimeSec: stoppageStats.partialCapacityLossTimeSec,
+        breakdownAndMaintenanceStoppageSec: stoppageStats.breakdownAndMaintenanceStoppageSec,
+        breakdownAndMaintenancePartialLossSec: stoppageStats.breakdownAndMaintenancePartialLossSec,
+        flowBlockedOrStarvedStoppageSec: stoppageStats.flowBlockedOrStarvedStoppageSec,
+        completeStoppageTimeSec: stoppageStats.breakdownAndMaintenanceStoppageSec,
+        partialCapacityLossTimeSec: stoppageStats.breakdownAndMaintenancePartialLossSec,
         propagatedDownTimeSec: propRes.weightedPropagatedDowntimeSec,
         isBottleneck: false,
         batchesCompleted: acc.batchesCompleted,
@@ -6753,7 +6770,8 @@ export class DiscreteEventSimulationEngine {
       linePropagatedDowntimeSec,
     });
 
-    // Item 7: Bound line changeover time strictly by the active horizon; keep per-stage sum separately as diagnostic
+    // Finding 13: Measure actual line-clock changeover time (union of changeover intervals during active scheduled time),
+    // never clamping machine-hour sum to the horizon; keep raw per-stage sum separately as perStageChangeoverSumSec.
     if (
       this.changeoverCount > 0 ||
       (this.project.simulationConfig.changeoverMatrix?.length ?? 0) > 0 ||
@@ -6761,9 +6779,15 @@ export class DiscreteEventSimulationEngine {
     ) {
       kpis.changeoverCount = this.changeoverCount;
       kpis.perStageChangeoverSumSec = this.totalChangeoverTimeSec;
-      const maxHorizonBound = Math.max(0, kpis.scheduledProductionTimeSec ?? simTime);
-      // Item 7: Keep line-level changeover time bounded by active horizon, with raw per-stage sum exposed separately
-      kpis.totalChangeoverTimeSec = Math.min(maxHorizonBound, this.totalChangeoverTimeSec);
+      const plantActiveIntervals = subtractIntervals(
+        this.calendarEngine.getClippedShiftIntervals(undefined, undefined, simTime),
+        this.calendarEngine.getClippedBreakIntervals(undefined, undefined, simTime)
+      );
+      const measuredLineChangeoverSec =
+        this.changeoverIntervals.length > 0
+          ? sumIntervals(intersectIntervals(mergeIntervals(this.changeoverIntervals), plantActiveIntervals))
+          : 0;
+      kpis.totalChangeoverTimeSec = measuredLineChangeoverSec;
     }
 
     const crewSize = Math.max(0, Math.round(Number(this.project.simulationConfig.maintenanceCrewSize || 0)));

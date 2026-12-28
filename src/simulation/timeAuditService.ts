@@ -1029,13 +1029,25 @@ export function buildAuditedSimulationKPIs(params: {
         : (params.totalSetupTimeSec ?? 0) / stageCount;
     }
 
+    // Finding 12: On single-product lines, units scrapped strictly upstream of the bottleneck
+    // never reached the constraint; cap totalUnitsProcessed at bnAnalytics.completedCount when
+    // actualProduction exceeds what the bottleneck actually processed (without inflating by downstream WIP).
+    const constraintProcessedUnits =
+      project.products.length <= 1 &&
+      bnAnalytics &&
+      bnAnalytics.completedCount > 0 &&
+      bnAnalytics.completedCount >= goodUnits &&
+      actualProduction > bnAnalytics.completedCount
+        ? bnAnalytics.completedCount
+        : actualProduction;
+
     lineOee = computeOeeMetrics({
       calendarTimeSec: lineCalendarSec,
       plannedDowntimeSec: linePlannedDownSec,
       unplannedDowntimeSec: lineUnplannedDownSec,
       setupTimeSec: lineSetupSec,
       idealCycleTimeSec: lineIdealCycleSec,
-      totalUnitsProcessed: actualProduction,
+      totalUnitsProcessed: constraintProcessedUnits,
       goodUnitsProduced: goodUnits,
     });
   } else {
@@ -1068,6 +1080,15 @@ export function buildAuditedSimulationKPIs(params: {
       ? ((bnAnalytics.setupPct ?? 0) / 100) * lineScheduledSec
       : (params.totalSetupTimeSec ?? 0) / stageCount;
 
+    const constraintProcessedUnits =
+      project.products.length <= 1 &&
+      bnAnalytics &&
+      bnAnalytics.completedCount > 0 &&
+      bnAnalytics.completedCount >= goodUnits &&
+      actualProduction > bnAnalytics.completedCount
+        ? bnAnalytics.completedCount
+        : actualProduction;
+
     lineOee = computeOeeMetrics({
       calendarTimeSec: shiftAudit.simTimeSec,
       plannedDowntimeSec: linePlannedDowntimeSec,
@@ -1075,7 +1096,7 @@ export function buildAuditedSimulationKPIs(params: {
       setupTimeSec: lineSetupSec,
       idealCycleTimeSec:
         timingAudit.bottleneckCycleSec > 0 ? timingAudit.bottleneckCycleSec : 0,
-      totalUnitsProcessed: actualProduction,
+      totalUnitsProcessed: constraintProcessedUnits,
       goodUnitsProduced: goodUnits,
     });
   }

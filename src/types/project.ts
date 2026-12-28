@@ -628,7 +628,15 @@ export interface StageAnalytics {
   performanceAnomalyReason?: string;
   qualityPct?: number;
   oeePct?: number;
+  /** Time (sec) all stage servers were stopped specifically due to breakdowns or maintenance (excludes blocking/starving). */
+  breakdownAndMaintenanceStoppageSec?: number;
+  /** Time (sec) >=1 server was down/in maintenance while >=1 remained operational (excludes blocking/starving). */
+  breakdownAndMaintenancePartialLossSec?: number;
+  /** Time (sec) all stage servers were stopped by flow constraints (blocked or starved). */
+  flowBlockedOrStarvedStoppageSec?: number;
+  /** Legacy alias for breakdownAndMaintenanceStoppageSec (breakdowns & maintenance only). */
   completeStoppageTimeSec?: number;
+  /** Legacy alias for breakdownAndMaintenancePartialLossSec (breakdowns & maintenance only). */
   partialCapacityLossTimeSec?: number;
   propagatedDownTimeSec?: number;
   batchesCompleted?: number;
