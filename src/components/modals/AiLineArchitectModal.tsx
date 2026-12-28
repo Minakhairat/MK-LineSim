@@ -423,10 +423,15 @@ export const AiLineArchitectModal: React.FC<AiLineArchitectModalProps> = ({ open
       }
       setActiveModule('layout');
       setViewportMode('split');
-      try {
-        await useAppStore.getState().runFullShiftSimulation();
-      } catch {
-        // Non-fatal on pure architectural floorplans without active production routing
+      const preImportBlockers = validateProject(useAppStore.getState().project).filter(
+        (i) => i.blocking || i.severity === 'error'
+      );
+      if (preImportBlockers.length === 0) {
+        try {
+          await useAppStore.getState().runFullShiftSimulation();
+        } catch {
+          // Non-fatal on pure architectural floorplans without active production routing
+        }
       }
 
       const freshProj = useAppStore.getState().project;

@@ -218,6 +218,7 @@ export function computePdfPointsToMetersScale(
 
 export interface PdfPageExtractedData {
   pageCount: number;
+  selectedPage: number;
   pageWidthPt: number;
   pageHeightPt: number;
   rawBoxes: RawCadBox[];
@@ -487,7 +488,7 @@ export async function extractPdfPageData(arrayBuffer: ArrayBuffer): Promise<PdfP
       }
 
       const score = rawBoxes.length * 5 + Math.min(rawTexts.length, 40) + (pageWidthPt > pageHeightPt ? 8 : 0);
-      return { page, pageWidthPt, pageHeightPt, rawBoxes, rawTexts, totalRawSegments: rawSegments.length, score };
+      return { pageNum, page, pageWidthPt, pageHeightPt, rawBoxes, rawTexts, totalRawSegments: rawSegments.length, score };
     };
 
     let best = await inspectPage(1);
@@ -524,6 +525,7 @@ export async function extractPdfPageData(arrayBuffer: ArrayBuffer): Promise<PdfP
 
     return {
       pageCount,
+      selectedPage: best.pageNum,
       pageWidthPt: best.pageWidthPt,
       pageHeightPt: best.pageHeightPt,
       rawBoxes: best.rawBoxes,
@@ -847,9 +849,31 @@ export async function parsePdfLayoutToProject(params: {
   }
 
   const hasExplicitPdfScale = !scaleRes.unscaledLayout;
+  const pageUsed = extracted.selectedPage || 1;
+  const scaleBasisNote = scaleRes.unscaledLayout
+    ? `PDF_SCALE_BASIS: UNSCALED — ${scaleRes.assumedDescEn || 'Assumed PDF fallback scale'}`
+    : `PDF_SCALE_BASIS: Explicit drawing scale 1:${scaleRes.scaleDenominator ?? detectedScaleDenom ?? 'custom'}`;
+  const pageUsedNote = `PDF_PAGE_USED: Page ${pageUsed} of ${extracted.pageCount}`;
+
+  const finalizePdfImport = (built: CadImportSummary, detectedCount: number, isSemantic: boolean): CadImportSummary => {
+    const dropped = built.project.cadImportMeta?.droppedItemCount ?? 0;
+    const summaryEn = isSemantic
+      ? `Reconstructed AutoCAD PDF factory layout (${built.machineCount} machines, ${built.conveyorCount} conveyors, ${built.zoneCount} zones built from ${detectedCount} detected semantic items and ${extracted.totalRawSegments.toLocaleString()} vector segments on page ${pageUsed}/${extracted.pageCount}).`
+      : `Parsed vector PDF layout offline (page ${pageUsed}/${extracted.pageCount}: built ${built.machineCount} machines, ${built.conveyorCount} conveyors, ${built.zoneCount} zones from ${extracted.rawBoxes.length} vector shapes and ${extracted.rawTexts.length} labels${detectedScaleDenom && !scaleRes.unscaledLayout ? `, scale 1:${detectedScaleDenom}` : ', UNSCALED'}).`;
+    const summaryAr = isSemantic
+      ? `تم بناء مخطط المصنع من AutoCAD PDF (${built.machineCount} ماكينة، ${built.conveyorCount} سير، ${built.zoneCount} منطقة فعلية من أصل ${detectedCount} عنصر مكتشف و${extracted.totalRawSegments.toLocaleString()} خط Vector في الصفحة ${pageUsed}/${extracted.pageCount}).`
+      : `تمت قراءة مخطط PDF أوفلاين (صفحة ${pageUsed}/${extracted.pageCount}: بناء ${built.machineCount} ماكينة، ${built.conveyorCount} سير، ${built.zoneCount} منطقة من ${extracted.rawBoxes.length} شكل Vector و${extracted.rawTexts.length} تسمية${detectedScaleDenom && !scaleRes.unscaledLayout ? ` بمقياس 1:${detectedScaleDenom}` : ' — بدون مقياس مؤكد'}).`;
+    const buildSummaryNote = `PDF_BUILD_SUMMARY: Built ${built.machineCount} machines, ${built.conveyorCount} conveyors, ${built.zoneCount} zones (detected ${detectedCount}, dropped ${dropped}).`;
+
+    const existingNotes = built.project.importNotes ?? [];
+    built.project.importNotes = [pageUsedNote, scaleBasisNote, buildSummaryNote, ...existingNotes];
+    built.notesEn = [built.notesEn[0], summaryEn, ...built.notesEn.slice(1)].filter(Boolean);
+    built.notesAr = [built.notesAr[0], summaryAr, ...built.notesAr.slice(1)].filter(Boolean);
+    return built;
+  };
 
   if (isDenseAutoCadPdf && semanticBoxes.length >= 4) {
-    return buildProjectFromCadGeometry({
+    const built = buildProjectFromCadGeometry({
       name: cleanName,
       sourceFileName: params.fileName,
       sourceFileHash,
@@ -867,16 +891,11 @@ export async function parsePdfLayoutToProject(params: {
       assumedScaleDescEn: scaleRes.assumedDescEn,
       assumedScaleDescAr: scaleRes.assumedDescAr,
       engineLabel: 'AutoCAD PDF Semantic Extractor',
-      extraNotesAr: [
-        `تمت قراءة مخطط المصنع الكامل من AutoCAD PDF بدقة هندسية (استخراج ${semanticBoxes.length} ماكينة وخط إنتاج ومخزن من ${extracted.rawTexts.length} تسمية حقيقية و${extracted.totalRawSegments.toLocaleString()} خط Vector في مواقعها الأصلية تماماً).`,
-      ],
-      extraNotesEn: [
-        `Reconstructed full AutoCAD PDF factory layout (${semanticBoxes.length} machines, production lines & zones from ${extracted.rawTexts.length} real CAD labels and ${extracted.totalRawSegments.toLocaleString()} vector segments at true coordinates).`,
-      ],
     });
+    return finalizePdfImport(built, semanticBoxes.length, true);
   }
 
-  return buildProjectFromCadGeometry({
+  const built = buildProjectFromCadGeometry({
     name: cleanName,
     sourceFileName: params.fileName,
     sourceFileHash,
@@ -894,14 +913,6 @@ export async function parsePdfLayoutToProject(params: {
     assumedScaleDescEn: scaleRes.assumedDescEn,
     assumedScaleDescAr: scaleRes.assumedDescAr,
     engineLabel: 'PDF Vector CAD Extractor',
-    extraNotesAr: [
-      `تمت قراءة ملف الـ PDF هندسياً أوفلاين (استخراج ${extracted.rawBoxes.length} شكل Vector و${extracted.rawTexts.length} نص${detectedScaleDenom && !scaleRes.unscaledLayout ? ` بمقياس 1:${detectedScaleDenom}` : ' — بدون مقياس مؤكد'}).`,
-      ...(params.apiKey?.trim()
-        ? []
-        : ['نصيحة: لتصنيف وتسمية أدق لمخططات الـ PDF المعقدة، يمكنك تفعيل مفتاح Gemini API من الإعدادات لقراءة المخطط بصرياً أيضاً.']),
-    ],
-    extraNotesEn: [
-      `Parsed vector PDF layout offline (${extracted.rawBoxes.length} vector shapes, ${extracted.rawTexts.length} text labels${detectedScaleDenom && !scaleRes.unscaledLayout ? `, scale 1:${detectedScaleDenom}` : ', UNSCALED'}).`,
-    ],
   });
+  return finalizePdfImport(built, extracted.rawBoxes.length, false);
 }

@@ -528,6 +528,15 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
       ? { calibrationHistory: obj.calibrationHistory as ProjectData['calibrationHistory'] }
       : {}),
     lastSimulationResult: obj.lastSimulationResult as ProjectData['lastSimulationResult'],
+    ...(obj.cadImportMeta && typeof obj.cadImportMeta === 'object'
+      ? { cadImportMeta: obj.cadImportMeta as ProjectData['cadImportMeta'] }
+      : {}),
+    ...(obj.provenanceRecord && typeof obj.provenanceRecord === 'object'
+      ? { provenanceRecord: obj.provenanceRecord as ProjectData['provenanceRecord'] }
+      : {}),
+    ...(typeof obj.operatorName === 'string' && obj.operatorName.trim()
+      ? { operatorName: obj.operatorName }
+      : {}),
     ...(() => {
       const prior = Array.isArray(obj.importNotes) ? (obj.importNotes as unknown[]).map(String) : [];
       const merged = Array.from(new Set([...prior, ...detectImportNotes(obj)]));

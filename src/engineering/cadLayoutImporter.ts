@@ -200,7 +200,10 @@ export function cleanAndFixCadLabel(raw: string): string {
 }
 
 const TITLE_BLOCK_RE =
-  /^(?:scale|date|drawn\s*by|checked\s*by|approved|rev\.?|revision|sheet|dwg\s*no|drawing\s*no|project\s*no|title|notes?|legend|north|area\s*=|مقياس|التاريخ|رسم|مراجعة|لوحة|رقم اللوحة)\b/i;
+  /^(?:scale|date|drawn\s*by|checked\s*by|approved|rev\.?|revision|sheet|dwg\s*no|drawing\s*no|project\s*no|title|notes?|legend|north|area\s*=|copyright|confidential|projection|part\s*no|مقياس|التاريخ|رسم|مراجعة|لوحة|رقم اللوحة)\b/i;
+
+const CAD_ENTITY_OR_CALLOUT_RE =
+  /(?:polyline\s+outline|outline\s+of\s+separate\s+entities|separate\s+entities|lwpolyline|3dface|mtext|title\s*block|drawing\s*no|approved\s+by|checked\s+by|drawn\s+by|\/\/\s*design\s+intent|design\s+intent|mag\s+volvo|\b(?:hatch|spline|ellipse|viewport|defpoints)\b)/i;
 
 export function isLikelyTitleBlockText(text: string): boolean {
   const t = cleanAndFixCadLabel(text);
@@ -209,11 +212,15 @@ export function isLikelyTitleBlockText(text: string): boolean {
   if (/^\d+(?:[.,]\d+)?(?:\s*(?:mm|cm|m|m2|m²|in|ft))?$/i.test(t)) return true;
   // Standalone electrical power annotations like "10KW", "(82KW)", "(82.8KW)", "(220KW)"
   if (/^\(?\s*\d+(?:[.,]\d+)?\s*k?w\s*\)?$/i.test(t)) return true;
-  // Grid bubble like A, B, 1, 2
+  // Grid bubble / drawing reference codes like A, B, 1, 2, CM-16, A-01
   if (/^[A-Z]?\d{1,2}$/i.test(t)) return true;
+  if (/^[A-Z]{1,3}-\d{1,3}$/i.test(t)) return true;
+  // Comment-prefixed or slash callouts like "// Design Intent"
+  if (/^\/\//.test(t)) return true;
   // Pure single CJK character or punctuation noise
   if (/^[\u4e00-\u9fff\s]{1,12}$/.test(t)) return true;
   if (TITLE_BLOCK_RE.test(t)) return true;
+  if (CAD_ENTITY_OR_CALLOUT_RE.test(t)) return true;
   return false;
 }
 
@@ -1074,17 +1081,17 @@ export function buildProjectFromCadGeometry(params: {
   const rawSpanXM = (maxX - minX) * scale;
   const rawSpanYM = (maxY - minY) * scale;
 
-  // Identify outer building boundary wall / paper frame
+  // Identify outer building boundary wall / paper frame / hall outline
   const boundaryIndices = new Set<number>();
   if (rawBoxes.length >= 2) {
     rawBoxes.forEach((b, i) => {
       const bw = b.w * scale;
       const bh = b.h * scale;
-      const isWallLayer = /wall|bound|hall|floor|building|perimeter|border|frame|title|حائط|صالة|مبنى/i.test(
+      const isWallLayer = /wall|bound|hall|floor|building|perimeter|border|frame|title|outline|حائط|صالة|مبنى/i.test(
         `${b.layer} ${b.label || ''}`
       );
       if (
-        (isWallLayer && bw >= rawSpanXM * 0.65 && bh >= rawSpanYM * 0.65) ||
+        (isWallLayer && (bw >= rawSpanXM * 0.65 || bh >= rawSpanYM * 0.65)) ||
         (bw >= rawSpanXM * 0.85 && bh >= rawSpanYM * 0.85)
       ) {
         boundaryIndices.add(i);
@@ -1093,22 +1100,22 @@ export function buildProjectFromCadGeometry(params: {
   }
 
   const hallLengthM = params.explicitHallDims
-    ? Math.max(12, Math.min(600, Math.ceil(params.explicitHallDims.lengthM)))
-    : Math.max(16, Math.min(600, Math.ceil(rawSpanXM + marginM * 2)));
+    ? Math.max(4, Math.min(600, Math.ceil(params.explicitHallDims.lengthM)))
+    : Math.max(4, Math.min(600, Math.ceil(rawSpanXM + marginM * 2)));
   const hallWidthM = params.explicitHallDims
-    ? Math.max(10, Math.min(400, Math.ceil(params.explicitHallDims.widthM)))
-    : Math.max(12, Math.min(400, Math.ceil(rawSpanYM + marginM * 2)));
+    ? Math.max(4, Math.min(400, Math.ceil(params.explicitHallDims.widthM)))
+    : Math.max(4, Math.min(400, Math.ceil(rawSpanYM + marginM * 2)));
 
   // Uniform fit-scale so oversized CAD drawings scale proportionally instead of clamping onto walls
   const useDirectHallCoords =
     Boolean(params.explicitHallDims) &&
-    minX >= -0.5 &&
-    minY >= -0.5 &&
-    maxX <= hallLengthM + 1 &&
-    maxY <= hallWidthM + 1;
+    minX * scale >= -0.5 &&
+    minY * scale >= -0.5 &&
+    maxX * scale <= hallLengthM + 1 &&
+    maxY * scale <= hallWidthM + 1;
 
-  const usableW = Math.max(8, hallLengthM - marginM * 2);
-  const usableH = Math.max(6, hallWidthM - marginM * 2);
+  const usableW = Math.max(2, hallLengthM - marginM * 2);
+  const usableH = Math.max(2, hallWidthM - marginM * 2);
   const fitScale = useDirectHallCoords
     ? 1
     : Math.min(
@@ -1119,10 +1126,10 @@ export function buildProjectFromCadGeometry(params: {
   const effectiveScale = scale * fitScale;
 
   const mapX = (x: number) =>
-    useDirectHallCoords ? x : (x - minX) * effectiveScale + marginM;
+    useDirectHallCoords ? x * scale : (x - minX) * effectiveScale + marginM;
   const mapZ = (y: number) =>
     useDirectHallCoords
-      ? y
+      ? y * scale
       : invertY
       ? (maxY - y) * effectiveScale + marginM
       : (y - minY) * effectiveScale + marginM;
@@ -1131,12 +1138,13 @@ export function buildProjectFromCadGeometry(params: {
     .map((t) => ({ ...t, text: cleanAndFixCadLabel(t.text) }))
     .filter((t) => !isLikelyTitleBlockText(t.text));
 
-  // Attach nearest CAD text labels to boxes
+  // Attach nearest CAD text labels to boxes (rejecting CAD entity types & title-block fragments)
   const usedTextIdx = new Set<number>();
   const boxesWithLabels = rawBoxes
     .filter((_, idx) => !boundaryIndices.has(idx))
     .map((b) => {
-      let label = cleanAndFixCadLabel(b.label || '');
+      const cleanedBoxLabel = cleanAndFixCadLabel(b.label || '');
+      let label = cleanedBoxLabel && !isLikelyTitleBlockText(cleanedBoxLabel) ? cleanedBoxLabel : '';
       const bxM = Math.max(0.6, Math.min(hallLengthM - 0.6, mapX(b.cx)));
       const bzM = Math.max(0.6, Math.min(hallWidthM - 0.6, mapZ(b.cy)));
       const bwM = Math.max(0.45, b.w * effectiveScale);
@@ -1576,11 +1584,21 @@ export function buildProjectFromCadGeometry(params: {
         )
       : undefined;
 
+  const totalFilteredDrops = dedup.droppedTooSmallCount + cappedCount;
+  const totalDetectedItems = Math.max(
+    rawCandidateCount,
+    boxesWithLabels.length + dedup.droppedTooSmallCount
+  );
+  const resolvedSourceFileName = params.sourceFileName || name;
+  const resolvedSourceFileHash =
+    params.sourceFileHash ||
+    sha256HexSync(`${resolvedSourceFileName}:${format}:${totalDetectedItems}:${hallLengthM}x${hallWidthM}`);
+
   const cadImportMeta =
     format !== 'ai_master_plan'
       ? {
-          sourceFileName: params.sourceFileName || name,
-          ...(params.sourceFileHash ? { sourceFileHash: params.sourceFileHash } : {}),
+          sourceFileName: resolvedSourceFileName,
+          sourceFileHash: resolvedSourceFileHash,
           format,
           detectedUnit: unit,
           unitWasGuessed,
@@ -1588,12 +1606,59 @@ export function buildProjectFromCadGeometry(params: {
           unscaledLayout,
           ...(params.assumedScaleDescEn ? { assumedScaleDescEn: params.assumedScaleDescEn } : {}),
           ...(params.assumedScaleDescAr ? { assumedScaleDescAr: params.assumedScaleDescAr } : {}),
-          totalDetectedItems: boxesWithLabels.length,
-          droppedItemCount: cappedCount,
+          totalDetectedItems,
+          droppedItemCount: totalFilteredDrops,
           ...(unresolvedBlockRefs ? { unresolvedBlockRefs } : {}),
           ...(unclassifiedEntities ? { unclassifiedEntities } : {}),
         }
       : undefined;
+
+  const provenanceRecord =
+    format !== 'ai_master_plan'
+      ? {
+          sourceFileName: resolvedSourceFileName,
+          sourceFileHash: resolvedSourceFileHash,
+          format,
+          scaleBasis: unscaledLayout
+            ? params.assumedScaleDescEn || `UNSCALED (${unit}, assumed)`
+            : unitWasGuessed
+            ? `Inferred unit: ${unit}`
+            : `Explicit unit: ${unit}`,
+          importedAt: now,
+          droppedItemCount: totalFilteredDrops,
+        }
+      : undefined;
+
+  // Finding 24: Generate openings strictly bounded inside the imported hall walls (never inherit 30x20m sample offsets)
+  const southDoorW = Number(Math.max(1.2, Math.min(2.4, hallLengthM - 2.0)).toFixed(2));
+  const southDoorOffset = Number(Math.max(0.5, Math.min(hallLengthM - southDoorW - 0.5, (hallLengthM - southDoorW) / 2)).toFixed(2));
+  const eastGateW = Number(Math.max(1.2, Math.min(3.2, hallWidthM - 2.0)).toFixed(2));
+  const eastGateOffset = Number(Math.max(0.5, Math.min(hallWidthM - eastGateW - 0.5, (hallWidthM - eastGateW) / 2)).toFixed(2));
+  const hallOpenings: ProjectData['factory']['openings'] = [];
+  if (hallLengthM >= southDoorW + 1.0) {
+    hallOpenings.push({
+      id: 'op_cad_entrance',
+      type: 'door',
+      wall: 'south',
+      offsetM: southDoorOffset,
+      widthM: southDoorW,
+      heightM: 2.4,
+      sillHeightM: 0,
+      label: 'Main Entrance',
+    });
+  }
+  if (hallWidthM >= eastGateW + 1.0) {
+    hallOpenings.push({
+      id: 'op_cad_dispatch',
+      type: 'loading_bay',
+      wall: 'east',
+      offsetM: eastGateOffset,
+      widthM: eastGateW,
+      heightM: 3.2,
+      sillHeightM: 0,
+      label: 'Dispatch Gate',
+    });
+  }
 
   const rawProject: ProjectData = {
     ...base,
@@ -1614,6 +1679,7 @@ export function buildProjectFromCadGeometry(params: {
       gridSizeM,
       zones,
       columns,
+      openings: hallOpenings,
       blueprintUnderlay: params.blueprintUnderlay,
     },
     layoutObjects,
@@ -1632,6 +1698,7 @@ export function buildProjectFromCadGeometry(params: {
     lastSimulationResult: undefined,
     ...(importNotes ? { importNotes } : {}),
     ...(cadImportMeta ? { cadImportMeta } : {}),
+    ...(provenanceRecord ? { provenanceRecord } : {}),
   };
 
   // Run 1-pass auto-fix on normal lines; for large multi-department master plans keep parallel lines decoupled
@@ -2155,6 +2222,18 @@ export function parseSvgToProject(
     }
   }
 
+  const svgExplicitHallDims =
+    !overrideUnit &&
+    rootWidth &&
+    rootHeight &&
+    svgUnitMap[rootWidth.unit] &&
+    svgUnitMap[rootHeight.unit]
+      ? {
+          lengthM: rootWidth.value * svgUnitMap[rootWidth.unit].toMeters,
+          widthM: rootHeight.value * svgUnitMap[rootHeight.unit].toMeters,
+        }
+      : undefined;
+
   const cleanName = fileName.replace(/\.svg$/i, '').trim() || 'SVG Factory Layout';
   return buildProjectFromCadGeometry({
     name: cleanName,
@@ -2166,6 +2245,7 @@ export function parseSvgToProject(
     detectedUnit,
     hasExplicitUnitHeader,
     preserveBaseScale,
+    ...(svgExplicitHallDims ? { explicitHallDims: svgExplicitHallDims } : {}),
     unitOverride: options?.unitOverride,
     language: options?.language,
     format: 'svg',

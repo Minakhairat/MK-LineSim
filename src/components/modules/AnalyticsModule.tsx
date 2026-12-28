@@ -355,11 +355,11 @@ export const AnalyticsModule: React.FC = () => {
                       {prov.sourceFileHash ? ` (${prov.sourceFileHash.slice(0, 12)}…)` : ''}
                     </span>
                   )}
-                  {(prov.acceptedDropCount ?? 0) > 0 && (
+                  {((prov.acceptedDropCount ?? 0) > 0 || prov.unscaledLayout) && (
                     <span className="text-amber-700 dark:text-amber-300 font-semibold">
                       {isAr
-                        ? `استيراد جزئي مقبول كتابياً: ${prov.acceptedDropCount} عنصر`
-                        : `Accepted Partial Import Drops: ${prov.acceptedDropCount}`}
+                        ? `عرض توضيحي على هندسة مُعلَّمة (${(prov.acceptedDropCount ?? 0) > 0 ? `استيراد جزئي مقبول كتابياً: ${prov.acceptedDropCount} عنصر` : 'مخطط بدون مقياس مؤكد'})`
+                        : `Demonstration on flagged geometry (${(prov.acceptedDropCount ?? 0) > 0 ? `Accepted partial import drops: ${prov.acceptedDropCount}` : 'Unscaled CAD layout'})`}
                     </span>
                   )}
                 </div>
