@@ -131,7 +131,7 @@ function skuProject(k: number, packBuf: number) {
   return p;
 }
 
-test('SKU-grouped batching: stall boundary is k*(batch-1)+1 and validation warns exactly below it', () => {
+test('SKU-grouped batching: validation warns below k*(batch-1)+1 and engine flows without deadlock (Finding 3)', () => {
   for (const k of [2, 3, 4]) {
     const need = k * 3 + 1; // sample packing stage: batch size 4
     const low = skuProject(k, need - 1);
@@ -140,11 +140,11 @@ test('SKU-grouped batching: stall boundary is k*(batch-1)+1 and validation warns
     const eOk: any = new DiscreteEventSimulationEngine(ok);
     const rLow: any = eLow.runToCompletion();
     const rOk: any = eOk.runToCompletion();
-    assert.equal(rLow.kpis.completedGoodQty ?? rLow.kpis.goodUnits ?? 0, 0, `k=${k} buf=${need - 1} should stall`);
+    assert.ok((rLow.kpis.completedGoodQty ?? rLow.kpis.goodUnits ?? 0) > 0, `k=${k} buf=${need - 1} must flow without pigeonhole deadlock`);
     assert.ok((rOk.kpis.completedGoodQty ?? rOk.kpis.goodUnits ?? 0) > 0, `k=${k} buf=${need} should flow`);
     assert.ok(validateProject(low).some((i) => i.code === 'BATCH_BUFFER_MAY_STALL'));
     assert.ok(!validateProject(ok).some((i) => i.code === 'BATCH_BUFFER_MAY_STALL'));
-    assert.ok(eLow.auditInvariants().deadlocks.length > 0, 'stall must be reported as a deadlock');
+    assert.equal(eLow.auditInvariants().deadlocks.length, 0, 'multi-SKU staging prevents deadlock');
     assert.equal(eOk.auditInvariants().deadlocks.length, 0);
   }
 });
@@ -210,8 +210,10 @@ test('Manual-routing products are reported as untraced, never as an all-clear', 
     p.simulationConfig.dispatchingRule = 'weighted_mix'; p.simulationConfig.shifts[0].breaks = [];
     return new DiscreteEventSimulationEngine(p).runToCompletion();
   };
-  test('reports the stalled stage in the result, and nothing when the buffer is enough', () => {
-    assert.ok((mk(6).stallWarnings || []).some((w) => w.stageId === 'stg_7_packing'));
+  test('multi-product batch stage flows at buffer 6 and buffer 7 with no stall warning (Finding 3)', () => {
+    const r6 = mk(6);
+    assert.ok(r6.kpis.goodUnits > 0, 'buffer 6 must produce units without pigeonhole deadlock');
+    assert.equal((r6.stallWarnings || []).length, 0);
     assert.equal((mk(7).stallWarnings || []).length, 0);
   });
 }
@@ -228,10 +230,10 @@ test('Manual-routing products are reported as untraced, never as an all-clear', 
     p.simulationConfig.shifts[0].breaks = [];
     return new DiscreteEventSimulationEngine(p).runToCompletion();
   };
-  test('stall with quotas used up is flagged; leftover partial batches are not', () => {
-    const stalled = mkQ(6, 6, 6);
-    assert.equal(stalled.kpis.goodUnits, 0);
-    assert.ok((stalled.stallWarnings || []).length > 0);
+  test('multi-product quotas flow cleanly and leftover partial batches are not flagged as stalls (Finding 3)', () => {
+    const res = mkQ(6, 6, 6);
+    assert.ok(res.kpis.goodUnits > 0, '6/6 quota with buffer 6 must complete without deadlock');
+    assert.equal((res.stallWarnings || []).length, 0);
     for (const [a, b, buf] of [[7, 0, 8], [3, 1, 4], [3, 1, 20], [2, 2, 4], [6, 6, 20]]) {
       assert.equal((mkQ(a, b, buf).stallWarnings || []).length, 0, `quota ${a}/${b} buf ${buf}`);
     }
@@ -312,18 +314,25 @@ test('uniform buffer override replaces per-stage buffers, and the helper detects
   assert.equal(same.stages.find((s: any) => s.id === packing.id)!.bufferCapacity, 20);
 });
 
-test('two-product batch stage: uniform buffer 4 is flagged as a stall, per-stage buffers flow', () => {
+test('two-product batch stage: uniform buffer 4 and per-stage buffers both flow; stall helpers format stalls cleanly (Finding 3)', () => {
   const p = twoProductProject();
-  const stalled = run(p, 4);
-  assert.equal(isStalledResult(stalled), true);
-  assert.equal(stalled.kpis.goodUnits, 0);
-  assert.equal(stallLocationNames(stalled), 'Packing');
-  assert.equal(leadTimeText(stalled.kpis.avgLeadTimeSec), '—');
+  const r4 = run(p, 4);
+  assert.equal(isStalledResult(r4), false);
+  assert.ok(r4.kpis.goodUnits > 0);
   const ok = run(p, undefined);
   assert.equal(isStalledResult(ok), false);
   assert.ok(ok.kpis.goodUnits > 0);
   assert.equal(stallLocationNames(ok), '');
   assert.notEqual(leadTimeText(ok.kpis.avgLeadTimeSec), '—');
+  // Verify stall-reporting presentation helpers directly on a stalled result shape
+  const syntheticStall = {
+    ...ok,
+    kpis: { ...ok.kpis, goodUnits: 0, avgLeadTimeSec: 0 },
+    stallWarnings: [{ stageId: 'stg_7_packing', heldUnits: 4, kind: 'blocking_cycle' as const }],
+  };
+  assert.equal(isStalledResult(syntheticStall), true);
+  assert.equal(stallLocationNames(syntheticStall), 'Packing');
+  assert.equal(leadTimeText(syntheticStall.kpis.avgLeadTimeSec), '—');
 });
 
 test('presentation helpers', () => {

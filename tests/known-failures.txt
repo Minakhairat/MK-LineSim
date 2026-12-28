@@ -6,9 +6,7 @@
 # - npm test and npm run test:browser MUST FAIL if any listed test starts passing
 #   without being removed from this file.
 
-# --- Step 1: Engine execution (Findings 3, 14, 17) ---
-T-01 F-03,F-14 Two active products deadlock with 0 good units and changeover gate uses fixed 180s constant
-T-20 F-17 Rework loops silently capped at 2 passes without reporting cap hits
+# --- Step 1: Engine execution (Findings 3, 14, 17) — FIXED ---
 
 # --- Step 2: 3D View, AI build, Runtime Recovery (Findings 1, 2, 27) ---
 B-01 F-01 Reference Mega-Factory 3D View crashes with setHex TypeError on useLightLod MeshBasicMaterial

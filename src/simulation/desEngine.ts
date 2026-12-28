@@ -174,6 +174,7 @@ interface StageAcc {
   reworked: number;
   reworkCycles: number;
   reworkBatches: number;
+  reworkCapHits: number;
   cycleTimeSum: number;
   waitTimeSum: number;
   queueWaitTimeSum: number;
@@ -205,6 +206,7 @@ function distance2D(a: Vec3, b: Vec3): number {
 export class DiscreteEventSimulationEngine {
   private project: ProjectData;
   private rng: () => number;
+  private reworkCapRng: () => number;
   private variabilityRng: () => number;
   private queue = new MinPriorityQueue<InternalEvent>();
   private seqCounter = 0;
@@ -301,6 +303,7 @@ export class DiscreteEventSimulationEngine {
     this.project = this.ensureRoutingReady(structuredClone(project));
     const seed = this.project.simulationConfig.randomSeed || 4219;
     this.rng = mulberry32(seed);
+    this.reworkCapRng = mulberry32((seed ^ 0x5f3759df) >>> 0);
     this.variabilityRng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
     this.initialize();
   }
@@ -482,6 +485,7 @@ export class DiscreteEventSimulationEngine {
     this.lastWipUpdate = 0;
     const initSeed = cfg.randomSeed || 4219;
     this.rng = mulberry32(initSeed);
+    this.reworkCapRng = mulberry32((initSeed ^ 0x5f3759df) >>> 0);
     this.variabilityRng = mulberry32((initSeed ^ 0x9e3779b9) >>> 0);
 
     for (const obj of this.project.layoutObjects) {
@@ -612,6 +616,7 @@ export class DiscreteEventSimulationEngine {
         reworked: 0,
         reworkCycles: 0,
         reworkBatches: 0,
+        reworkCapHits: 0,
         cycleTimeSum: 0,
         waitTimeSum: 0,
         queueWaitTimeSum: 0,
@@ -1255,6 +1260,87 @@ export class DiscreteEventSimulationEngine {
       const quota = this.productTargetQuota.get(p.id) ?? Infinity;
       return released < quota;
     });
+  }
+
+  /**
+   * Computes the minimum staging allowance for a stage so multi-product collect_batch
+   * stages cannot pigeonhole-deadlock when K distinct SKUs interleave in the batch holder.
+   * For K = 1, K * (B - 1) + 1 === B (unchanged from single-SKU behaviour).
+   */
+  private getStageStagingAllowance(stageId: string): number {
+    const batchCfg = this.stageBatchConfigs.get(stageId);
+    if (!batchCfg || batchCfg.batchMode !== 'collect_batch' || batchCfg.batchSize <= 1) {
+      return 1;
+    }
+    const skuCount = Math.max(
+      1,
+      this.project.products.filter(
+        (p) => p.routeStageIds.length === 0 || p.routeStageIds.includes(stageId)
+      ).length
+    );
+    return skuCount * (batchCfg.batchSize - 1) + 1;
+  }
+
+  /**
+   * Flushes any SKU currently held in a collect_batch holder when that specific SKU
+   * has reached its release quota and has zero remaining units upstream or in transit.
+   */
+  private tryFlushExhaustedSkusInHolder(stageId: string, now: number): void {
+    const holder = this.stageBatchHolders.get(stageId);
+    const batchCfg = this.stageBatchConfigs.get(stageId);
+    if (!holder || holder.length === 0 || !batchCfg || batchCfg.batchMode !== 'collect_batch') {
+      return;
+    }
+    const upstreamSet = this.stageUpstreamClosures.get(stageId);
+    const heldProductIds = new Set(holder.map((h) => h.productId));
+    for (const prodId of heldProductIds) {
+      const released = this.productReleasedCount.get(prodId) || 0;
+      const quota = this.productTargetQuota.get(prodId) ?? Infinity;
+      if (released < quota && this.calendarEngine.isPlantShiftActiveAt(now)) {
+        continue;
+      }
+      let prodUpstream = false;
+      for (const ent of this.activeEntities.values()) {
+        if (
+          ent.productId === prodId &&
+          !ent.scrapped &&
+          ent.completedAt === undefined &&
+          !ent.absorbedIntoEntityId &&
+          ent.currentStageId &&
+          upstreamSet?.has(ent.currentStageId)
+        ) {
+          prodUpstream = true;
+          break;
+        }
+      }
+      if (!prodUpstream) {
+        for (const tr of this.conveyorTransits.values()) {
+          const tEnt = this.entities.get(tr.entityId);
+          if (
+            tEnt?.productId === prodId &&
+            (tr.toStageId === stageId ||
+              upstreamSet?.has(tr.toStageId) ||
+              upstreamSet?.has(tr.fromStageId))
+          ) {
+            prodUpstream = true;
+            break;
+          }
+        }
+      }
+      if (!prodUpstream) {
+        const group: HeldBatchItem[] = [];
+        for (let i = 0; i < holder.length; ) {
+          if (holder[i].productId === prodId) {
+            group.push(holder.splice(i, 1)[0]);
+          } else {
+            i++;
+          }
+        }
+        if (group.length > 0) {
+          this.assembleBatchCarrier(stageId, group, batchCfg, now);
+        }
+      }
+    }
   }
 
   private selectNextDispatchProduct(advanceCursor = false): ProductDefinition | undefined {
@@ -2509,8 +2595,7 @@ export class DiscreteEventSimulationEngine {
       (this.conveyorOccupancy.get(firstObj.id) || 0) >=
         this.getConveyorPhysicalCapacity(firstObj, product);
 
-    const firstStagingAllowance =
-      firstBatchCfg?.batchMode === 'collect_batch' ? firstBatchCfg.batchSize : 1;
+    const firstStagingAllowance = this.getStageStagingAllowance(firstStageId);
 
     if (
       !canAdmitToStageBuffer(
@@ -2862,6 +2947,7 @@ export class DiscreteEventSimulationEngine {
       }
 
       if (holder.length > 0) {
+        this.tryFlushExhaustedSkusInHolder(stageId, ev.timestamp);
         this.tryFlushPartialBatchesIfExhausted(ev.timestamp);
       }
       this.repositionStageQueue(stageId);
@@ -3917,6 +4003,15 @@ export class DiscreteEventSimulationEngine {
     acc.stageEnterTimes.delete(entId);
 
     // Defect sampling: explicit unit-level (binomial) vs batch-level (whole batch accept/reject)
+    // Finding 17: Rework pass limit is explicit, configurable (simulationConfig.maxReworkPasses,
+    // default 2; 0 = unlimited with safety loop guard 25), and cap hits are counted & reported.
+    const rawMaxRework = this.project.simulationConfig.maxReworkPasses;
+    const maxReworkPasses =
+      rawMaxRework === undefined || !Number.isFinite(rawMaxRework)
+        ? 2
+        : rawMaxRework <= 0
+        ? 25
+        : Math.max(1, Math.floor(rawMaxRework));
     const defectModel = stage.defectModel ?? 'unit';
     let scrappedInBatch = 0;
     let reworkInBatch = 0;
@@ -3925,8 +4020,19 @@ export class DiscreteEventSimulationEngine {
     if (defectModel === 'batch' || unitCount === 1) {
       if (stage.scrapRate > 0 && this.rng() < stage.scrapRate) {
         scrappedInBatch = unitCount;
-      } else if (stage.reworkProbability > 0 && ent.reworkCount < 2 && this.rng() < stage.reworkProbability) {
-        reworkInBatch = unitCount;
+      } else if (stage.reworkProbability > 0) {
+        if (ent.reworkCount < maxReworkPasses) {
+          if (this.rng() < stage.reworkProbability) {
+            reworkInBatch = unitCount;
+          } else {
+            goodInBatch = unitCount;
+          }
+        } else {
+          if (this.reworkCapRng() < stage.reworkProbability) {
+            acc.reworkCapHits += unitCount;
+          }
+          goodInBatch = unitCount;
+        }
       } else {
         goodInBatch = unitCount;
       }
@@ -3934,12 +4040,19 @@ export class DiscreteEventSimulationEngine {
       for (let i = 0; i < unitCount; i++) {
         if (stage.scrapRate > 0 && this.rng() < stage.scrapRate) {
           scrappedInBatch++;
-        } else if (
-          stage.reworkProbability > 0 &&
-          ent.reworkCount < 2 &&
-          this.rng() < stage.reworkProbability
-        ) {
-          reworkInBatch++;
+        } else if (stage.reworkProbability > 0) {
+          if (ent.reworkCount < maxReworkPasses) {
+            if (this.rng() < stage.reworkProbability) {
+              reworkInBatch++;
+            } else {
+              goodInBatch++;
+            }
+          } else {
+            if (this.reworkCapRng() < stage.reworkProbability) {
+              acc.reworkCapHits++;
+            }
+            goodInBatch++;
+          }
         } else {
           goodInBatch++;
         }
@@ -4268,8 +4381,7 @@ export class DiscreteEventSimulationEngine {
         (toConv.operations.speedMps || 0) > 0 &&
         !this.isConveyorAvailableForTransport(toConv, now));
 
-    const nextStagingAllowance =
-      nextBatchCfg?.batchMode === 'collect_batch' ? nextBatchCfg.batchSize : 1;
+    const nextStagingAllowance = this.getStageStagingAllowance(nextStageId);
 
     if (
       !canAdmitToStageBuffer(
@@ -4553,8 +4665,7 @@ export class DiscreteEventSimulationEngine {
         Boolean(freeSt) &&
         (stage.requiredWorkers <= 0 ||
           Boolean(freeSt && this.findAvailableWorkers(stage, freeSt, stage.requiredWorkers, now)));
-      const stagingAllowance =
-        batchCfg?.batchMode === 'collect_batch' ? batchCfg.batchSize : 1;
+      const stagingAllowance = this.getStageStagingAllowance(stageId);
       if (
         !canAdmitToStageBuffer(
           stage,
@@ -4797,7 +4908,9 @@ export class DiscreteEventSimulationEngine {
           const holder = this.stageBatchHolders.get(sid) || [];
           const batchCfg = this.stageBatchConfigs.get(sid);
           const isCollectBatch = batchCfg?.batchMode === 'collect_batch' && batchCfg.batchSize > 1;
-          const effectiveCap = isCollectBatch ? Math.max(rawCap, batchCfg!.batchSize) : rawCap;
+          const effectiveCap = isCollectBatch
+            ? Math.max(rawCap, this.getStageStagingAllowance(sid))
+            : rawCap;
           const totalBuffered = buf.length + holder.length;
 
           if (Number.isFinite(rawCap) && rawCap === 0 && !isCollectBatch && totalBuffered > 0) {
@@ -5718,7 +5831,7 @@ export class DiscreteEventSimulationEngine {
       const q = this.stageBuffers.get(sid) || [];
       if (!stg || !batchCfg || batchCfg.batchMode !== 'collect_batch' || !(batchCfg.batchSize > 1)) continue;
       if (holder.length === 0 || q.length > 0 || (this.stageInTransitCounts.get(sid) || 0) > 0) continue;
-      const effCap = Math.max(Number(stg.bufferCapacity ?? 0), batchCfg.batchSize);
+      const effCap = Math.max(Number(stg.bufferCapacity ?? 0), this.getStageStagingAllowance(sid));
       if (!Number.isFinite(effCap) || holder.length < effCap) continue;
       const perProd = new Map<string, number>();
       for (const h of holder) perProd.set(h.productId, (perProd.get(h.productId) || 0) + h.units);
@@ -5731,6 +5844,24 @@ export class DiscreteEventSimulationEngine {
         this.calendarEngine.isPlantShiftActiveAt(now)
       ) {
         deadlocks.push({ stageIds: [sid], objectIds: [], entityIds: holder.map((h) => h.entityId) });
+      }
+    }
+
+    // Detect non-cyclic blocked-outbox stalls at completed run end where WIP is frozen with 0 good output
+    if (
+      deadlocks.length === 0 &&
+      this.status === 'completed' &&
+      this.completedCount === 0 &&
+      activeWipUnits > 0
+    ) {
+      for (const [nextSid, items] of this.blockedOutbox.entries()) {
+        if (items.length > 0) {
+          deadlocks.push({
+            stageIds: [nextSid],
+            objectIds: items.map((it) => it.objectId),
+            entityIds: items.map((it) => it.entityId),
+          });
+        }
       }
     }
 
@@ -5814,6 +5945,7 @@ export class DiscreteEventSimulationEngine {
     let totalReworkUnits = 0;
     let totalReworkCycles = 0;
     let totalReworkBatches = 0;
+    let totalReworkCapHits = 0;
     let totalConveyorTransitTimeSec = 0;
     let stageBatchWaitWeightedSum = 0;
     let stageBatchWaitCountSum = 0;
@@ -6093,6 +6225,7 @@ export class DiscreteEventSimulationEngine {
       totalReworkUnits += acc.reworked;
       totalReworkCycles += acc.reworkCycles;
       totalReworkBatches += acc.reworkBatches;
+      totalReworkCapHits += acc.reworkCapHits;
       totalConveyorTransitTimeSec += acc.conveyorTransitTimeSum;
       stageBatchWaitWeightedSum += acc.batchWaitTimeSum;
       stageBatchWaitCountSum += acc.batchWaitCount;
@@ -6146,6 +6279,7 @@ export class DiscreteEventSimulationEngine {
         reworkCount: acc.reworked,
         reworkCycles: acc.reworkCycles,
         reworkBatches: acc.reworkBatches,
+        reworkCapHits: acc.reworkCapHits,
         avgCycleTimeSec: avgStageCycle,
         avgWaitTimeSec: avgUnitWait,
         avgUnitWaitTimeSec: avgUnitWait,
@@ -6564,6 +6698,14 @@ export class DiscreteEventSimulationEngine {
       reworkUnits: totalReworkUnits,
       reworkCycles: totalReworkCycles,
       reworkBatches: totalReworkBatches,
+      reworkCapHits: totalReworkCapHits,
+      maxReworkPasses:
+        this.project.simulationConfig.maxReworkPasses === undefined ||
+        !Number.isFinite(this.project.simulationConfig.maxReworkPasses)
+          ? 2
+          : this.project.simulationConfig.maxReworkPasses <= 0
+          ? 25
+          : Math.max(1, Math.floor(this.project.simulationConfig.maxReworkPasses)),
       totalBatchesCompleted: this.completedBatches,
       avgLeadTimeSec,
       avgWaitingTimeSec,

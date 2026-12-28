@@ -463,6 +463,8 @@ export interface SimulationConfig {
   dispatchingRule?: DispatchingRule;
   productSequence?: string[];
   interruptionPolicy?: ShiftEndPolicy; // global fallback for break/shift-end operations
+  /** Maximum rework passes allowed per unit across its lifetime (default 2; 0 = unlimited with safety loop guard). */
+  maxReworkPasses?: number;
 }
 
 // ============================================================================
@@ -592,6 +594,8 @@ export interface StageAnalytics {
   scrappedBatches?: number;
   reworkBatches?: number;
   reworkCycles?: number;
+  /** Number of units that rolled rework at this stage but were stopped by maxReworkPasses cap. */
+  reworkCapHits?: number;
   avgCycleTimeSec: number;
   avgWaitTimeSec: number;
   avgUnitWaitTimeSec?: number;
@@ -803,6 +807,10 @@ export interface SimulationKPIs {
   reworkUnits?: number;
   reworkCycles?: number;
   reworkBatches?: number;
+  /** Total units stopped at the configured maxReworkPasses cap across all stages. */
+  reworkCapHits?: number;
+  /** Configured per-unit rework pass cap used during the run. */
+  maxReworkPasses?: number;
   changeoverCount?: number;
   /** Horizon-bounded line changeover time (seconds, never exceeds calendar/scheduled horizon). */
   totalChangeoverTimeSec?: number;

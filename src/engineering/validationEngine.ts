@@ -592,11 +592,11 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
             expectedSwitches = Math.round(expectedUnits * Math.max(0, 1 - sameProb));
           }
 
-          // Estimate minimum single-stage changeover demand vs available time,
-          // and detect catastrophic alternation (where changeover time per switch > 2x arrival or total changeover > horizon)
+          // Finding 14: Test the real physical condition — single-stage changeover demand
+          // against available scheduled time on stages that actually share a route,
+          // with no arbitrary 180 s or 0.4 switch-rate threshold standing in for it.
           const singleStageChangeoverDemandSec = expectedSwitches * avgSingleStageCoSec;
           const totalRouteChangeoverDemandSec = singleStageChangeoverDemandSec * sharedStages.length;
-          // Compute achievable throughput accounting for changeover time per unit on bottleneck
           const avgSwitchRatePerUnit = expectedUnits > 0 ? expectedSwitches / expectedUnits : 0;
           const bottleneckCycle =
             Number.isFinite(minStageUnitsPerHr) && minStageUnitsPerHr > 0 ? 3600 / minStageUnitsPerHr : 0;
@@ -604,21 +604,16 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
             bottleneckCycle + avgSwitchRatePerUnit * avgSingleStageCoSec > 0
               ? Math.floor(schedSec / (bottleneckCycle + avgSwitchRatePerUnit * avgSingleStageCoSec))
               : 0;
+          const timeDeficitSec = Math.max(0, singleStageChangeoverDemandSec - schedSec);
 
-          // Flag as blocking when changeover demand exceeds available time AND per-unit changeover is severe (>= 180s/switch with high alternation or < 15% of horizon left for work)
-          const changeoverDominatesShift =
-            singleStageChangeoverDemandSec > schedSec &&
-            avgSwitchRatePerUnit >= 0.4 &&
-            avgSingleStageCoSec >= 180;
-
-          if (changeoverDominatesShift) {
+          if (singleStageChangeoverDemandSec > schedSec) {
             issues.push({
               id: 'val_changeover_exceeds_horizon',
               severity: 'error',
               blocking: true,
               code: 'CHANGEOVER_EXCEEDS_HORIZON',
-              message: `Changeover demand (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}s per stage, ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}s across ${sharedStages.length} shared stages) exceeds ${Math.round(schedSec).toLocaleString()}s available scheduled time (max ~${maxUnitsWithChangeover} units feasible). Switch to batched/priority dispatching or reduce changeover time.`,
-              messageAr: `زمن التغيير المطلوب (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}ث للمرحلة، و ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}ث عبر ${sharedStages.length} مراحل مشتركة) يتجاوز الزمن المجدول المتاح (${Math.round(schedSec).toLocaleString()}ث). استخدم نظام تشغيل بالدفعات (Priority/Batch) أو قلل زمن التغيير.`,
+              message: `Changeover demand (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}s per stage across ${expectedSwitches} expected switches, ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}s across ${sharedStages.length} shared stages) exceeds ${Math.round(schedSec).toLocaleString()}s available scheduled time by ${Math.round(timeDeficitSec).toLocaleString()}s (max ~${maxUnitsWithChangeover} units feasible). Switch to batched/priority dispatching or reduce changeover time.`,
+              messageAr: `زمن التغيير المطلوب (${Math.round(singleStageChangeoverDemandSec).toLocaleString()}ث للمرحلة عبر ${expectedSwitches} تبديل متوقع، و ${Math.round(totalRouteChangeoverDemandSec).toLocaleString()}ث عبر ${sharedStages.length} مراحل مشتركة) يتجاوز الزمن المجدول المتاح (${Math.round(schedSec).toLocaleString()}ث) بعجز قدره ${Math.round(timeDeficitSec).toLocaleString()}ث. استخدم نظام تشغيل بالدفعات (Priority/Batch) أو قلل زمن التغيير.`,
               recommendation: 'Use Product Priority dispatching or campaign batching instead of per-unit alternation when changeover times are large.',
               recommendationAr: 'استخدم أولوية المنتج أو التجميع بدفعات (Campaign Batching) بدلاً من التبديل مع كل وحدة عندما يكون زمن التغيير كبيراً.',
               targetType: 'product',
@@ -627,6 +622,27 @@ export function runEngineeringValidations(project: ProjectData): ValidationIssue
         }
       }
     }
+  }
+
+  // Finding 17: Surface explicit rework pass cap hits in the Validation Center
+  const lastKpis = project.lastSimulationResult?.kpis;
+  if (lastKpis && (lastKpis.reworkCapHits ?? 0) > 0) {
+    const capLimit = lastKpis.maxReworkPasses ?? project.simulationConfig.maxReworkPasses ?? 2;
+    const hitStages = (project.lastSimulationResult?.stageAnalytics || [])
+      .filter((s) => (s.reworkCapHits ?? 0) > 0)
+      .map((s) => `${s.stageName} (${s.reworkCapHits})`)
+      .join(', ');
+    issues.push({
+      id: 'val_rework_cap_hits',
+      severity: 'warning',
+      blocking: false,
+      code: 'REWORK_PASS_CAP_HIT',
+      message: `${lastKpis.reworkCapHits} unit(s) reached the configured rework pass limit (${capLimit} pass(es) per unit) and were released without further rework${hitStages ? `: ${hitStages}` : ''}. Adjust simulationConfig.maxReworkPasses if unlimited or deeper rework loops are required.`,
+      messageAr: `وصلت ${lastKpis.reworkCapHits} وحدة إلى الحد الأقصى المسموح به لدورات إعادة العمل (${capLimit} دورة/وحدة) وتم تمريرها دون إعادة عمل إضافية${hitStages ? `: ${hitStages}` : ''}. يمكنك تعديل maxReworkPasses من إعدادات المحاكاة.`,
+      recommendation: 'Review rework rates or raise maxReworkPasses in Simulation Settings if units can undergo more rework loops.',
+      recommendationAr: 'راجع نسب إعادة العمل أو ارفع الحد الأقصى maxReworkPasses من إعدادات المحاكاة إذا كان مسموحاً بدورات إعادة عمل أكثر.',
+      targetType: 'stage',
+    });
   }
 
   // Package 5 (Items 4, 5, 14): Enforce CAD import integrity before running simulation
