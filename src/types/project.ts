@@ -858,10 +858,22 @@ export interface SimulationKPIs {
 }
 
 export interface LittleLawAudit {
+  /** Single-clock basis used for all three terms (λ, W_lead, and avg WIP). */
+  windowBasis?: 'calendar';
+  /** Good units exited per calendar hour over the observation window (λ_cal). */
+  calendarGoodThroughputPerHour?: number;
   impliedWipFromGoodRate: number;
   reportedAvgWip: number;
   gapPct: number;
   closesWithin2Pct: boolean;
+  /** Exact count of unfinished units remaining inside the system at horizon end. */
+  unfinishedUnitsAtEnd?: number;
+  /** Time-averaged WIP contribution from unfinished units at horizon end (units). */
+  boundaryResidualWip?: number;
+  /** Time-averaged WIP contribution from scrapped units that exited before completion (units). */
+  scrapWipContribution?: number;
+  /** Residual (%) of full finite-horizon identity (L_good + L_scrap + L_unfinished vs avgWip). */
+  reconciliationResidualPct?: number;
   unfinishedWipSharePct: number;
   scrapWipSharePct: number;
   scheduledVsCalendarDiffPct: number;

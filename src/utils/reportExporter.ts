@@ -1271,8 +1271,12 @@ export async function buildKpiPdfDocument(
   }
   if (k.littleLawAudit) {
     const ll = k.littleLawAudit;
+    const unfinNote =
+      ll.unfinishedUnitsAtEnd !== undefined
+        ? `${ll.unfinishedUnitsAtEnd} units still in system at end (${ll.unfinishedWipSharePct.toFixed(1)}% of WIP time)`
+        : ll.reasonEn || 'Boundary transient';
     addWrapped(
-      `Little's Law Audit: Reported Avg WIP = ${ll.reportedAvgWip.toFixed(2)} units | Implied (TH x LT) = ${ll.impliedWipFromGoodRate.toFixed(2)} units | Gap = ${ll.gapPct.toFixed(1)}% (${ll.closesWithin2Pct ? 'Closed <= 2%' : ll.reasonEn || 'Open gap'})`
+      `Little's Law Audit (Calendar Window): Reported Avg WIP = ${ll.reportedAvgWip.toFixed(2)} units | Implied (lambda_cal x LT) = ${ll.impliedWipFromGoodRate.toFixed(2)} units | Boundary Residual: ${unfinNote} | Scrap WIP Share = ${ll.scrapWipSharePct.toFixed(1)}%`
     );
   }
   addWrapped(
@@ -1382,7 +1386,7 @@ export function buildKpiCsv(
     ['OEE', 'Quality (Q)', (k.qualityPct ?? 0).toFixed(1), '%', 'Good Units / Total Processed'],
     ['Efficiency', 'Line Balance (Static)', k.lineEfficiencyPct.toFixed(1), '%', 'Static route balance property, NOT a run result'],
     ['Flow', 'Average Lead Time', k.avgLeadTimeSec.toFixed(1), 'sec', `Proc ${k.avgProcessingTimeSec.toFixed(1)}s + Wait ${k.avgWaitingTimeSec.toFixed(1)}s`],
-    ['Flow', 'Average WIP', k.avgWip.toFixed(2), 'units', k.littleLawAudit ? `Little Law TH*LT=${k.littleLawAudit.impliedWipFromGoodRate.toFixed(2)} (gap ${k.littleLawAudit.gapPct.toFixed(1)}%)` : 'Time-averaged WIP'],
+    ['Flow', 'Average WIP', k.avgWip.toFixed(2), 'units', k.littleLawAudit ? `Calendar window: lambda_cal*LT=${k.littleLawAudit.impliedWipFromGoodRate.toFixed(2)}; ${k.littleLawAudit.unfinishedUnitsAtEnd ?? k.currentWip} units at end (${k.littleLawAudit.unfinishedWipSharePct.toFixed(1)}% of WIP time)` : 'Time-averaged WIP'],
     ['Flow', 'Bottleneck Stage', k.bottleneckStageName || 'None', '-', k.bottleneckStageName ? 'Most-loaded stage ranking' : (k.bottleneckReasonEn || 'No units produced')],
     ['Utilization', 'Worker Utilization', k.workerUtilizationPct.toFixed(1), '%', 'Scheduled window'],
     ['Utilization', 'Machine Utilization', k.machineUtilizationPct.toFixed(1), '%', 'Scheduled window'],
