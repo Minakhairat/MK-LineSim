@@ -158,15 +158,22 @@ export function computeShiftWindowAudit(
     0
   );
 
+  const fullCalSummary = calFull.getShiftCalendarSummary(fullDurationSec);
+  const baseShiftCount = Math.max(1, config.shifts?.length || 1);
+  const repeatPlanScale =
+    fullCalSummary.dailyPatternRepeated && fullCalSummary.simulatedShiftCount > baseShiftCount
+      ? fullCalSummary.simulatedShiftCount / baseShiftCount
+      : 1;
+
   let plannedUnitsCap = Infinity;
   let plannedUnits: number;
 
   if (Number.isFinite(userMaxPlanned) && userMaxPlanned > 0) {
-    plannedUnitsCap = userMaxPlanned;
-    plannedUnits = userMaxPlanned;
+    plannedUnitsCap = Math.round(userMaxPlanned * repeatPlanScale);
+    plannedUnits = plannedUnitsCap;
   } else if (totalProductTargets > 0) {
-    plannedUnitsCap = totalProductTargets;
-    plannedUnits = totalProductTargets;
+    plannedUnitsCap = Math.round(totalProductTargets * repeatPlanScale);
+    plannedUnits = plannedUnitsCap;
   } else {
     plannedUnits = Math.max(1, Math.floor(fullShiftNetSec / arrivalIntervalSec));
   }
@@ -688,17 +695,14 @@ export function auditProjectTiming(rawProject: ProjectData, simClockSec?: number
     ? minShiftCapacityUnits
     : 0;
 
+  // Finding 5 & Finding 30: Theoretical capacity is strictly a property of the physical line
+  // and arrival feed rate — never capped by the order book (plannedUnits / activeHours),
+  // and strictly 0 when no active processing stages exist.
   const feedRatePerHour = 3600 / shiftAudit.arrivalIntervalSec;
-  const activeHours = Math.max(1e-6, shiftAudit.activeSimTimeSec / 3600);
-  const demandRateCapPerHour = Number.isFinite(shiftAudit.plannedUnitsCap)
-    ? shiftAudit.plannedUnitsCap / activeHours
-    : Infinity;
-
-  const effectiveTheoreticalThroughputPerHour = Math.min(
-    theoreticalHourlyCapacity > 0 ? theoreticalHourlyCapacity : Infinity,
-    feedRatePerHour,
-    demandRateCapPerHour
-  );
+  const effectiveTheoreticalThroughputPerHour =
+    !hasActiveProcessingStages || theoreticalHourlyCapacity <= 0
+      ? 0
+      : Math.min(theoreticalHourlyCapacity, feedRatePerHour);
 
   return {
     netShiftSec: shiftAudit.fullShiftNetSec,
