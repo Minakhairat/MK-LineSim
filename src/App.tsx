@@ -444,7 +444,7 @@ export default function App() {
                 e.preventDefault();
                 setActiveModule('layout');
               }}
-              className="flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 group"
+              className="flex items-center gap-1.5 sm:gap-2 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 whitespace-nowrap shrink-0 group"
               title={`${t.brand} — ${t.appName}`}
             >
               <img
@@ -629,6 +629,9 @@ export default function App() {
             </button>
 
             <button
+              type="button"
+              data-testid="language-toggle-btn"
+              aria-label={language === 'en' ? 'Switch to Arabic (العربية)' : 'Switch to English'}
               onClick={() => setLanguage(language === 'en' ? 'ar' : 'en')}
               className="flex items-center justify-center rounded border border-neutral-200 dark:border-neutral-800 px-2 py-1 min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 text-xs font-medium hover:bg-neutral-100 dark:hover:bg-neutral-800 whitespace-nowrap shrink-0"
             >

@@ -576,10 +576,25 @@ export const ProjectsModule: React.FC = () => {
             return (
               <div
                 key={p.id}
+                role={isCurrent || isEditing ? undefined : 'button'}
+                tabIndex={isCurrent || isEditing ? undefined : 0}
+                aria-label={isCurrent ? undefined : `${t.actions.open}: ${p.name}`}
+                data-testid={`project-card-${p.id}`}
+                onClick={() => {
+                  if (!isCurrent && !isEditing) {
+                    void openProjectById(p.id);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (!isCurrent && !isEditing && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    void openProjectById(p.id);
+                  }
+                }}
                 className={`rounded border p-2.5 transition-colors min-w-0 ${
                   isCurrent
                     ? 'border-red-600 bg-red-50/40 dark:bg-red-950/20'
-                    : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50'
+                    : 'border-neutral-200 dark:border-neutral-800 hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2 min-w-0">
@@ -591,7 +606,10 @@ export const ProjectsModule: React.FC = () => {
                       {p.factory.lengthM}m × {p.factory.widthM}m · {p.stages.length} {t.projects.stagesLabel}
                     </div>
                   </div>
-                  <div className="flex items-center gap-0.5 shrink-0">
+                  <div
+                    className="flex items-center gap-0.5 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
+                  >
                     {!isCurrent && (
                       <button
                         type="button"
@@ -642,6 +660,7 @@ export const ProjectsModule: React.FC = () => {
                   <div
                     role="alertdialog"
                     data-testid={`confirm-delete-project-${p.id}`}
+                    onClick={(e) => e.stopPropagation()}
                     className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/50 px-2.5 py-1.5 text-[11px] text-red-900 dark:text-red-200"
                   >
                     <span className="font-medium">
@@ -672,7 +691,10 @@ export const ProjectsModule: React.FC = () => {
                   </div>
                 )}
                 {isEditing && (
-                  <div className="mt-2 flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 min-w-0">
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-2 flex flex-col gap-1.5 rounded border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 min-w-0"
+                  >
                     <input
                       type="text"
                       value={editProjName}
