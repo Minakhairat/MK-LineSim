@@ -1,24 +1,33 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { jsPDF } from 'jspdf';
 import { ratchetTest } from './helpers/ratchet';
 import { createDesertAirCoolerProject } from '../src/data/sampleProject';
 import { createMegaFactoryReferenceProject } from '../src/data/megaFactoryReferenceProject';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
-import { validateProject } from '../src/simulation/validator';
+import { mergeValidationIssues, validateProject } from '../src/simulation/validator';
 import { auditProjectTiming } from '../src/simulation/timeAuditService';
 import { runReplicatedStudy } from '../src/engineering/monteCarloEngine';
 import { buildKpiCsv, buildKpiPdfDocument, buildStageTableCsv } from '../src/utils/reportExporter';
 import { buildProjectFromCadGeometry, parseDxfToProject, parseSvgToProject } from '../src/engineering/cadLayoutImporter';
 import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
-import { extractGeometryFromDwgDatabase } from '../src/engineering/dwgRealParser';
+import { extractGeometryFromDwgDatabase, parseDwgBinaryToProject } from '../src/engineering/dwgRealParser';
 import { auditProjectAndSimulationIntegrity } from '../src/engineering/aiAuditEngine';
+import { finalizeSimulationResult } from '../src/simulation/resultFinalizer';
+import { runFullSimulationInWorker } from '../src/simulation/workerClient';
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
-import type { ProductDefinition, ProjectData } from '../src/types/project';
+import type { ProductDefinition, ProductEntityState, ProjectData, ValidationIssue } from '../src/types/project';
 
 const HATCHES_DXF_PATH = path.resolve(process.cwd(), 'tests/fixtures/hatches_2.dxf');
+const PLANT_12_DXF_PATH = path.resolve(process.cwd(), 'tests/fixtures/plant_12_machines.dxf');
 const CELL_SVG_PATH = path.resolve(process.cwd(), 'tests/fixtures/cell_mm.svg');
+const SAMPLE_2000_DWG_PATH = path.resolve(process.cwd(), 'tests/fixtures/sample_2000.dwg');
+const PLANT_FLOORPLAN_PDF_PATH = path.resolve(process.cwd(), 'tests/fixtures/plant_floorplan.pdf');
+
+function readFileArrayBuffer(filePath: string): ArrayBuffer {
+  const buf = fs.readFileSync(filePath);
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+}
 
 function makeTwoProductProject(opts: {
   changeoverSec?: number;
@@ -58,76 +67,36 @@ function makeTwoProductProject(opts: {
   return p;
 }
 
-function buildAuditMultiPagePdfBuffer(): ArrayBuffer {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-  // Page 1: Cover page (sparse)
-  doc.setFontSize(14);
-  doc.text('FACILITY LAYOUT DRAWING SET - COVER', 100, 100);
-  // Page 2: Dense plant floorplan with 30+ CAD labels (including title-block fragments) and no explicit SCALE note
-  doc.addPage();
-  doc.setFontSize(8);
-  doc.rect(30, 30, 780, 520);
-  const titleBlockFragments = [
-    'MAG Volvo - VW',
-    '// Design Intent',
-    'CM-16',
-    'DRAWING NO: 4001-REV2',
-    'APPROVED BY ENG',
-    'TITLE BLOCK',
-  ];
-  titleBlockFragments.forEach((txt, idx) => {
-    doc.rect(640, 440 + idx * 14, 150, 12);
-    doc.text(txt, 645, 449 + idx * 14);
-  });
-  // Place 16 machine labels + 8 zone/warehouse labels + >6200 vector segments to trigger dense AutoCAD PDF path
-  for (let i = 0; i < 16; i++) {
-    const col = i % 4;
-    const row = Math.floor(i / 4);
-    const x = 60 + col * 130;
-    const y = 60 + row * 80;
-    doc.rect(x, y, 50, 35);
-    doc.text(`Press Machine ${i + 1}`, x + 4, y + 20);
-  }
-  for (let z = 0; z < 8; z++) {
-    const x = 60 + (z % 4) * 130;
-    const y = 390 + Math.floor(z / 4) * 50;
-    doc.rect(x, y, 80, 30);
-    doc.text(`Storage Warehouse Zone ${z + 1}`, x + 4, y + 18);
-  }
-  // >6200 vector segments to trigger isDenseAutoCadPdf path
-  for (let k = 0; k < 6200; k++) {
-    const x = 40 + (k % 750);
-    const y = 40 + Math.floor(k / 750) * 50;
-    doc.line(x, y, x + 0.5, y + 2);
-  }
-  return doc.output('arraybuffer');
-}
-
 // ---------------------------------------------------------------------------
-// T-01 (Findings 3 & 14): Two active products keep producing
+// T-01 (Findings 3 & 14): Two active products keep producing across all buffer sizes
 // ---------------------------------------------------------------------------
 ratchetTest('T-01', 'two-active-products-keep-producing', () => {
-  const variants: Array<{ label: string; proj: ProjectData }> = [
-    { label: 'round_robin default buffers (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin' }) },
-    { label: 'weighted_mix (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'weighted_mix' }) },
-    { label: 'product_priority (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'product_priority' }) },
-    { label: 'fixed_sequence naming 1 product (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'fixed_sequence', sequenceOnlyFirst: true }) },
-    { label: 'round_robin buffer=6 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 6 }) },
-    { label: 'round_robin buffer=10 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 10 }) },
-    { label: 'round_robin buffer=12 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 12 }) },
-    { label: 'round_robin 150s CO (Finding 14)', proj: makeTwoProductProject({ changeoverSec: 150, dispatching: 'round_robin' }) },
+  const variants: Array<{ label: string; proj: ProjectData; minGood: number }> = [
+    { label: 'round_robin default buffers (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin' }), minGood: 250 },
+    { label: 'weighted_mix (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'weighted_mix' }), minGood: 250 },
+    { label: 'product_priority (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'product_priority' }), minGood: 250 },
+    { label: 'fixed_sequence naming 1 product (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'fixed_sequence', sequenceOnlyFirst: true }), minGood: 350 },
+    { label: 'round_robin buffer=6 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 6 }), minGood: 350 },
+    { label: 'round_robin buffer=10 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 10 }), minGood: 350 },
+    { label: 'round_robin buffer=12 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 12 }), minGood: 350 },
+    { label: 'round_robin 150s CO (Finding 14)', proj: makeTwoProductProject({ changeoverSec: 150, dispatching: 'round_robin' }), minGood: 100 },
   ];
 
   for (const v of variants) {
     const res = new DiscreteEventSimulationEngine(v.proj).runToCompletion();
     assert.ok(
-      res.kpis.goodUnits > 0,
-      `[${v.label}] expected goodUnits > 0, got ${res.kpis.goodUnits} (wip=${res.kpis.currentWip}, events=${res.totalEventsExecuted})`
+      res.kpis.goodUnits >= v.minGood,
+      `[${v.label}] expected goodUnits >= ${v.minGood}, got ${res.kpis.goodUnits} (wip=${res.kpis.currentWip}, events=${res.totalEventsExecuted})`
     );
     assert.equal(
       res.kpis.currentWip > 0 && res.kpis.goodUnits === 0,
       false,
       `[${v.label}] deadlocked with wip=${res.kpis.currentWip} and 0 good units`
+    );
+    assert.equal(
+      Boolean(res.stallWarnings?.some((s) => s.stageId === 'stg_8_packing' && s.kind === 'batch_starved')),
+      false,
+      `[${v.label}] must not misdiagnose a healthy two-product run as batch_starved at Packing`
     );
   }
 });
@@ -167,7 +136,7 @@ ratchetTest('T-02', 'midnight-crossing-shift-repeats', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-03 (Finding 5): Theoretical capacity is a property of the line, not order book
+// T-03 (Finding 5): Theoretical capacity, Performance, OEE & unitsPerShift stay consistent across horizons
 // ---------------------------------------------------------------------------
 ratchetTest('T-03', 'theoretical-capacity-is-a-property-of-the-line', () => {
   const runHorizon = (hours: number) => {
@@ -186,7 +155,13 @@ ratchetTest('T-03', 'theoretical-capacity-is-a-property-of-the-line', () => {
   assert.ok(Math.abs(th8 - 60) < 0.2, `Expected 8h theoretical ~60 u/h, got ${th8}`);
   assert.ok(Math.abs(th24 - th8) < 0.05, `24h theoretical (${th24}) must match 8h (${th8})`);
   assert.ok(Math.abs(th168 - th8) < 0.05, `168h theoretical (${th168}) must match 8h (${th8})`);
-  assert.ok((r168.kpis.oeePct ?? 0) > 60, `168h OEE must not collapse to 17.62%, got ${r168.kpis.oeePct}`);
+
+  // Performance, OEE, and unitsPerShift must remain line-consistent across 8h / 24h / 168h (no 17.62% OEE or 79.29 units/shift collapse)
+  assert.ok((r8.kpis.performancePct ?? 0) >= 95 && (r8.kpis.performancePct ?? 0) <= 100, `8h perf=${r8.kpis.performancePct}`);
+  assert.ok((r24.kpis.performancePct ?? 0) >= 95 && (r24.kpis.performancePct ?? 0) <= 100, `24h perf=${r24.kpis.performancePct}`);
+  assert.ok((r168.kpis.performancePct ?? 0) >= 95 && (r168.kpis.performancePct ?? 0) <= 100, `168h perf=${r168.kpis.performancePct}`);
+  assert.ok((r168.kpis.oeePct ?? 0) >= 90 && (r168.kpis.oeePct ?? 0) <= 98, `168h OEE must stay ~91–96% (got ${r168.kpis.oeePct})`);
+  assert.ok(r168.kpis.unitsPerShift >= 400 && r168.kpis.unitsPerShift <= 445, `168h unitsPerShift must stay ~412–430 (not 79.29), got ${r168.kpis.unitsPerShift}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -246,29 +221,40 @@ ratchetTest('T-05', 'warmup-boundary-does-not-exceed-100pc', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-06 (Finding 12): Performance measured at the constraint (upstream scrap excluded)
+// T-06 (Finding 12): Performance numerator equals units processed at the constraint (upstream scrap excluded)
 // ---------------------------------------------------------------------------
 ratchetTest('T-06', 'performance-is-measured-at-the-constraint', () => {
+  // Inject 15% scrap at upstream OP-10 (Base Assembly) so total line inputs + scrap exceed constraint capacity
+  // If Performance erroneously used (good + totalScrap), it would exceed 106% (>100%).
   const p = createDesertAirCoolerProject();
-  p.simulationConfig.durationSec = 168 * 3600;
-  p.simulationConfig.maxPlannedUnits = 50000;
-  p.products[0].targetQuantity = 50000;
-  p.workers.forEach((w) => { w.shiftId = ''; });
-  p.simulationConfig.shifts = [
-    { id: 'sh_1', name: 'S1', startSec: 0, durationSec: 28800, breaks: [] },
-    { id: 'sh_2', name: 'S2', startSec: 28800, durationSec: 28800, breaks: [] },
-    { id: 'sh_3', name: 'S3', startSec: 57600, durationSec: 28800, breaks: [] },
-  ];
+  p.stages[0].scrapRate = 0.15;
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
+  assert.ok(r.kpis.defectiveUnits >= 60, `Expected significant upstream scrap (>=60), got ${r.kpis.defectiveUnits}`);
+
+  const bnId = r.kpis.bottleneckStageId;
+  const bnResource = (r.resourceAnalytics ?? []).find((ro) => ro.stageId === bnId);
+  assert.ok(bnResource, `Expected bottleneck resource OEE entry for ${bnId}`);
+
+  const theoUph = r.kpis.theoreticalThroughputPerHour ?? 60;
+  const idealCycle = theoUph > 0 ? 3600 / theoUph : 60;
+  const opTimeSec = r.kpis.operatingTimeSec ?? 27000;
+  const wrongAllScrapPerf = ((r.kpis.goodUnits + r.kpis.defectiveUnits) * idealCycle / opTimeSec) * 100;
+  const constraintBasisPerf = (bnResource!.processedCount * idealCycle / opTimeSec) * 100;
+
+  assert.ok(wrongAllScrapPerf > 102, `Sanity: upstream-scrap-inflated formula would be ${wrongAllScrapPerf.toFixed(2)}% > 102%`);
   assert.ok(
     (r.kpis.performancePct ?? 0) <= 100.0,
-    `Line Performance with upstream scrap must be <= 100%, got ${r.kpis.performancePct}%`
+    `Constraint-basis Performance must be <= 100%, got ${r.kpis.performancePct}%`
+  );
+  assert.ok(
+    Math.abs((r.kpis.performancePct ?? 0) - constraintBasisPerf) <= 1.0,
+    `Performance (${r.kpis.performancePct?.toFixed(2)}%) must equal constraint processed count formula (${constraintBasisPerf.toFixed(2)}%), NOT upstream-inflated (${wrongAllScrapPerf.toFixed(2)}%)`
   );
   assert.equal(r.kpis.performanceAnomaly, false);
 });
 
 // ---------------------------------------------------------------------------
-// T-07 (Findings 13 & 14): Changeover time is a measured line time, never clamped to horizon
+// T-07 (Findings 13 & 14): Changeover time is a measured non-zero line time with explicit labels
 // ---------------------------------------------------------------------------
 ratchetTest('T-07', 'changeover-time-is-a-time', () => {
   // 300s alternating -> refused by changeover gate
@@ -279,17 +265,27 @@ ratchetTest('T-07', 'changeover-time-is-a-time', () => {
     '300s alternating on 27,000s shift must trigger CHANGEOVER_EXCEEDS_HORIZON'
   );
 
-  // 1,800s alternating -> line changeover time must not silently clamp to the entire shift (27,000s)
+  // 1,800s alternating -> line changeover time is strictly positive AND strictly below horizon
   const p1800 = makeTwoProductProject({ changeoverSec: 1800, dispatching: 'round_robin' });
   const r1800 = new DiscreteEventSimulationEngine(p1800).runToCompletion();
   const sched = r1800.kpis.scheduledProductionTimeSec ?? 27000;
+  const lineCoSec = r1800.kpis.totalChangeoverTimeSec ?? 0;
+  const perStageSum = r1800.kpis.perStageChangeoverSumSec ?? 0;
+  assert.ok(lineCoSec > 0, `totalChangeoverTimeSec must be > 0 when switching occurs, got ${lineCoSec}`);
   assert.ok(
-    (r1800.kpis.totalChangeoverTimeSec ?? 0) < sched,
-    `totalChangeoverTimeSec (${r1800.kpis.totalChangeoverTimeSec}) must be measured line switching time, not clamped to horizon (${sched})`
+    lineCoSec < sched,
+    `totalChangeoverTimeSec (${lineCoSec}) must be measured line switching time, not clamped to horizon (${sched})`
   );
   assert.ok(
-    (r1800.kpis.perStageChangeoverSumSec ?? 0) >= (r1800.kpis.totalChangeoverTimeSec ?? 0),
-    'perStageChangeoverSumSec must be preserved separately as machine-hours'
+    perStageSum >= lineCoSec,
+    `perStageChangeoverSumSec (${perStageSum}) must be >= line switching time (${lineCoSec})`
+  );
+
+  // Verify Analytics UI labels both line switching time and per-stage sum clearly
+  const analyticsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/modules/AnalyticsModule.tsx'), 'utf8');
+  assert.ok(
+    analyticsSrc.includes('totalChangeoverTimeSec') && analyticsSrc.includes('perStageChangeoverSumSec'),
+    'Analytics UI must display both line switching time and per-stage changeover sum separately'
   );
 });
 
@@ -311,12 +307,18 @@ ratchetTest('T-08', 'little-law-closes-on-one-window', () => {
   const ll2 = r2.kpis.littleLawAudit!;
   assert.ok(ll2, 'Expected littleLawAudit');
   assert.ok(
-    Math.abs(ll2.gapPct) < 15,
-    `Two-shift 168h Little's Law gap must equal boundary residual (~ -8% to 0%), not +46.49% (got ${ll2.gapPct.toFixed(2)}%)`
+    Math.abs(ll2.gapPct) < 12,
+    `Two-shift 168h Little's Law gap must equal boundary residual (~ -9% to 0%), not +46.49% (got ${ll2.gapPct.toFixed(2)}%)`
   );
   assert.ok(
     ll2.reasonEn && /\d+\s+units?/i.test(ll2.reasonEn),
     `Boundary residual must state unfinished inventory in units, got: ${ll2.reasonEn}`
+  );
+  // Check lambda * W consistency on the same window (168h calendar)
+  const expectedImplied = (r2.kpis.goodUnits / (168 * 3600)) * r2.kpis.avgLeadTimeSec;
+  assert.ok(
+    Math.abs(ll2.impliedWipFromGoodRate - expectedImplied) < 0.25,
+    `Little's Law implied WIP (${ll2.impliedWipFromGoodRate.toFixed(2)}) must be computed on the same 168h calendar window (${expectedImplied.toFixed(2)})`
   );
 
   // Reference mega-factory 168h
@@ -325,7 +327,7 @@ ratchetTest('T-08', 'little-law-closes-on-one-window', () => {
   const rRef = new DiscreteEventSimulationEngine(ref).runToCompletion();
   const llRef = rRef.kpis.littleLawAudit!;
   assert.ok(
-    Math.abs(llRef.gapPct) < 25,
+    Math.abs(llRef.gapPct) < 15,
     `Reference 168h Little's Law gap must not explode to +174.38% (got ${llRef.gapPct.toFixed(2)}%)`
   );
 });
@@ -379,27 +381,47 @@ ratchetTest('T-11', 'empty-plant-has-no-capacity', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-12 (Finding 7): DXF import places what it reports & records filter drops
+// T-12 (Finding 7): DXF import places exact detected count & records exact filter drops
 // ---------------------------------------------------------------------------
 ratchetTest('T-12', 'dxf-import-places-what-it-reports', () => {
   const dxfText = fs.readFileSync(HATCHES_DXF_PATH, 'utf8');
   const res = parseDxfToProject(dxfText, 'hatches_2.dxf');
   const placedCount = res.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
+  assert.equal(res.machineCount, 3, `Expected exact 3 placed machines in hatches_2.dxf, got ${res.machineCount}`);
   assert.equal(res.machineCount, placedCount, 'Reported machineCount must equal placed count');
   const meta = res.project.cadImportMeta;
   assert.ok(meta, 'Expected cadImportMeta on DXF import');
-  assert.ok(
-    (meta!.droppedItemCount ?? 0) >= 1,
-    `The 1 tiny (<0.4m) polyline drop must be recorded in cadImportMeta.droppedItemCount (got ${meta!.droppedItemCount})`
-  );
-  assert.ok((meta!.totalDetectedItems ?? 0) >= 4, `Expected totalDetectedItems >= 4, got ${meta!.totalDetectedItems}`);
+  assert.equal(meta!.droppedItemCount, 1, `Expected exact 1 tiny (<0.4m) drop, got ${meta!.droppedItemCount}`);
+  assert.equal(meta!.totalDetectedItems, 4, `Expected exact 4 detected items, got ${meta!.totalDetectedItems}`);
+
+  // Larger real 12-equipment DXF fixture ($INSUNITS=6 meters, HATCH excluded)
+  const plantDxf = fs.readFileSync(PLANT_12_DXF_PATH, 'utf8');
+  const plantRes = parseDxfToProject(plantDxf, 'plant_12_machines.dxf');
+  const plantPlacedMachines = plantRes.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
+  assert.equal(plantRes.project.layoutObjects.length, 12, `Expected exact 12 equipment objects from plant_12_machines.dxf, got ${plantRes.project.layoutObjects.length}`);
+  assert.equal(plantRes.machineCount, plantPlacedMachines);
+  assert.equal(plantRes.detectedUnit, 'm');
+  assert.equal(plantRes.project.cadImportMeta?.droppedItemCount ?? 0, 0);
 });
 
 // ---------------------------------------------------------------------------
-// T-13 (Finding 7): DWG import records filter drops and blocks run
+// T-13 (Finding 7): Real binary AutoCAD 2000 DWG parsed via LibreDWG WASM + partial drop blocking
 // ---------------------------------------------------------------------------
-ratchetTest('T-13', 'dwg-import-places-what-it-reports', () => {
-  // Real DWG database structure with 1 valid machine + 3 tiny/filtered geometries (simulating sample_2000.dwg 1-machine result)
+ratchetTest('T-13', 'dwg-import-places-what-it-reports', async () => {
+  // 1. Parse genuine AutoCAD 2000 binary .dwg file through real LibreDWG WASM
+  const realDwgAb = readFileArrayBuffer(SAMPLE_2000_DWG_PATH);
+  const realRes = await parseDwgBinaryToProject({
+    arrayBuffer: realDwgAb,
+    fileName: 'sample_2000.dwg',
+  });
+  const realPlaced = realRes.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
+  assert.equal(realRes.dwgVersion, 'AutoCAD 2000', `Expected AutoCAD 2000 binary header, got ${realRes.dwgVersion}`);
+  assert.equal(realRes.machineCount, realPlaced, 'Real DWG reported machineCount must equal placed count');
+  assert.ok(realPlaced >= 1, 'Real sample_2000.dwg must decode at least 1 geometry');
+  assert.equal(realRes.project.cadImportMeta?.sourceFileName, 'sample_2000.dwg');
+  assert.equal(realRes.project.cadImportMeta?.sourceFileHash?.length, 64);
+
+  // 2. Partial DWG database with exactly 1 valid machine + 2 tiny (<0.4m) filtered items -> exact drop count = 2 & blocking TRUNCATED_CAD_IMPORT
   const db = {
     header: { INSUNITS: 6 },
     tables: {
@@ -409,15 +431,14 @@ ratchetTest('T-13', 'dwg-import-places-what-it-reports', () => {
     entities: [
       { type: 'LWPOLYLINE', layer: 'WALLS', flag: 1, vertices: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 15 }, { x: 0, y: 15 }] },
       { type: 'LWPOLYLINE', layer: 'EQUIP', flag: 1, vertices: [{ x: 4, y: 5 }, { x: 7, y: 5 }, { x: 7, y: 7 }, { x: 4, y: 7 }] },
-      // Tiny items under 0.4m that importer filters out
       { type: 'LWPOLYLINE', layer: 'EQUIP', flag: 1, vertices: [{ x: 9, y: 5 }, { x: 9.2, y: 5 }, { x: 9.2, y: 5.2 }, { x: 9, y: 5.2 }] },
       { type: 'LWPOLYLINE', layer: 'EQUIP', flag: 1, vertices: [{ x: 11, y: 5 }, { x: 11.15, y: 5 }, { x: 11.15, y: 5.15 }, { x: 11, y: 5.15 }] },
     ],
   } as unknown as DwgDatabase;
   const geom = extractGeometryFromDwgDatabase(db);
   const res = buildProjectFromCadGeometry({
-    name: 'sample_2000',
-    sourceFileName: 'sample_2000.dwg',
+    name: 'sample_2000_partial',
+    sourceFileName: 'sample_2000_partial.dwg',
     rawBoxes: geom.rawBoxes,
     rawTexts: geom.rawTexts,
     unitScaleToMeters: geom.unitScaleToMeters,
@@ -425,8 +446,10 @@ ratchetTest('T-13', 'dwg-import-places-what-it-reports', () => {
     format: 'dwg',
   });
   const placed = res.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
+  assert.equal(res.machineCount, 1);
   assert.equal(res.machineCount, placed);
-  assert.ok((res.project.cadImportMeta?.droppedItemCount ?? 0) >= 2, 'Filtered tiny DWG items must be counted in droppedItemCount');
+  assert.equal(res.project.cadImportMeta?.droppedItemCount, 2, `Expected exact 2 dropped tiny items, got ${res.project.cadImportMeta?.droppedItemCount}`);
+  assert.equal(res.project.cadImportMeta?.totalDetectedItems, 3, `Expected exact 3 detected items, got ${res.project.cadImportMeta?.totalDetectedItems}`);
   const issues = validateProject(res.project);
   assert.ok(
     issues.some((i) => i.code === 'TRUNCATED_CAD_IMPORT' && (i.blocking || i.severity === 'error')),
@@ -435,69 +458,97 @@ ratchetTest('T-13', 'dwg-import-places-what-it-reports', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-14 (Finding 6): PDF import reports what it actually built, with mandatory importNotes
+// T-14 (Finding 6): Real PDF file fixture reports exact built count unconditionally + scale override updates note
 // ---------------------------------------------------------------------------
 ratchetTest('T-14', 'pdf-import-reports-what-it-built', async () => {
-  const buf = buildAuditMultiPagePdfBuffer();
+  const buf = readFileArrayBuffer(PLANT_FLOORPLAN_PDF_PATH);
   const res = await parsePdfLayoutToProject({
     arrayBuffer: buf,
-    fileName: 'Audit_MultiPage_Plan.pdf',
+    fileName: 'plant_floorplan.pdf',
   });
   const actualMachines = res.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
+  assert.ok(actualMachines >= 10, `Expected >=10 machines built from plant_floorplan.pdf, got ${actualMachines}`);
   assert.equal(res.machineCount, actualMachines);
-  // Check the English summary note does NOT claim a higher detected count than actualMachines
+
+  // UNCONDITIONAL claimed-vs-built check (audit §5.2: no `if (m)` guard!)
   const noteJoined = res.notesEn.join(' ');
-  const m = noteJoined.match(/(?:reconstructed[^()]*\(|reconstructed\s+)(\d+)\s+machines/i);
-  if (m) {
-    assert.equal(
-      Number(m[1]),
-      actualMachines,
-      `PDF summary claimed ${m[1]} machines when only ${actualMachines} were actually built`
-    );
-  }
+  const m = noteJoined.match(/(\d+)\s+machines/i);
+  assert.ok(m, `PDF summary note must explicitly state built machine count, got: "${noteJoined}"`);
+  assert.equal(
+    Number(m![1]),
+    actualMachines,
+    `PDF summary claimed ${m![1]} machines when ${actualMachines} were actually built`
+  );
+
   const importNotesJoined = (res.project.importNotes ?? []).join(' ');
   assert.ok(
     (res.project.importNotes?.length ?? 0) > 0 &&
       /page\s+\d+/i.test(importNotesJoined) &&
       /scale|unscaled/i.test(importNotesJoined),
-    `PDF import must populate project.importNotes with scale basis, page used, and drop count (got: "${importNotesJoined}")`
+    `PDF import must populate project.importNotes with scale basis & page used (got: "${importNotesJoined}")`
   );
-  assert.ok(res.project.cadImportMeta?.sourceFileName === 'Audit_MultiPage_Plan.pdf');
-  assert.ok(res.project.cadImportMeta?.sourceFileHash && res.project.cadImportMeta.sourceFileHash.length === 64);
+  assert.equal(res.project.cadImportMeta?.sourceFileName, 'plant_floorplan.pdf');
+  assert.equal(res.project.cadImportMeta?.sourceFileHash?.length, 64);
+
+  // Re-importing with explicit scale 1:250 must change the scale basis note
+  const resExplicit = await parsePdfLayoutToProject({
+    arrayBuffer: readFileArrayBuffer(PLANT_FLOORPLAN_PDF_PATH),
+    fileName: 'plant_floorplan.pdf',
+    scaleDenominator: 250,
+  });
+  const explicitNotes = [...resExplicit.notesEn, ...(resExplicit.project.importNotes ?? [])].join(' ');
+  assert.ok(/1:250/.test(explicitNotes), `Re-import with scale 1:250 must record 1:250 in notes: "${explicitNotes}"`);
 });
 
 // ---------------------------------------------------------------------------
-// T-15 (Finding 7): Partial import cannot produce a result
+// T-15 (Finding 7): Partial import cannot produce a result and names drop count
 // ---------------------------------------------------------------------------
 ratchetTest('T-15', 'partial-import-cannot-produce-a-result', () => {
   const dxfText = fs.readFileSync(HATCHES_DXF_PATH, 'utf8');
   const res = parseDxfToProject(dxfText, 'hatches_2.dxf');
   const issues = validateProject(res.project);
-  assert.ok(
-    issues.some((i) => i.code === 'TRUNCATED_CAD_IMPORT' && (i.blocking || i.severity === 'error')),
-    'Partial DXF import with importer-filter drop must raise blocking TRUNCATED_CAD_IMPORT'
-  );
+  const trunc = issues.find((i) => i.code === 'TRUNCATED_CAD_IMPORT' && (i.blocking || i.severity === 'error'));
+  assert.ok(trunc, 'Partial DXF import with importer-filter drop must raise blocking TRUNCATED_CAD_IMPORT');
+  assert.ok(/1\s+detected/i.test(trunc!.message), `Blocking finding must name the drop count: "${trunc!.message}"`);
 });
 
 // ---------------------------------------------------------------------------
-// T-16 (Finding 25): Imported project carries provenance in project, CSV, and PDF
+// T-16 (Finding 25): Imported project carries full provenance + two-result-paths parity
 // ---------------------------------------------------------------------------
 ratchetTest('T-16', 'imported-project-carries-provenance', async () => {
   const dxfText = fs.readFileSync(HATCHES_DXF_PATH, 'utf8');
   const res = parseDxfToProject(dxfText, 'hatches_2.dxf');
-  const proj = res.project as ProjectData & { provenanceRecord?: Record<string, unknown> };
-  assert.ok(proj.provenanceRecord, 'Imported project must carry project.provenanceRecord');
+  res.project.operatorName = 'Eng. Mina Khairat';
+  assert.ok(res.project.provenanceRecord, 'Imported project must carry project.provenanceRecord');
+  assert.equal(res.project.provenanceRecord!.sourceFileName, 'hatches_2.dxf');
+  assert.equal(res.project.provenanceRecord!.sourceFileHash?.length, 64);
+  assert.ok(res.project.provenanceRecord!.scaleBasis, 'provenanceRecord must state scaleBasis');
+  assert.ok(res.project.provenanceRecord!.format === 'dxf', 'provenanceRecord must state format');
 
-  const sim = new DiscreteEventSimulationEngine(res.project).runToCompletion();
-  const stageCsv = buildStageTableCsv(res.project, sim, false);
-  const kpiCsv = buildKpiCsv(res.project, sim, false);
+  // Accept drop in writing so we can run both execution paths and compare their artefacts
+  res.project.cadImportMeta!.acceptedDropCount = res.project.cadImportMeta!.droppedItemCount;
+  const workerOut = await runFullSimulationInWorker(structuredClone(res.project));
+  const directSim = finalizeSimulationResult(
+    structuredClone(res.project),
+    new DiscreteEventSimulationEngine(structuredClone(res.project)).runToCompletion()
+  );
+  assert.ok(workerOut.result.provenanceRecord, 'workerClient path must attach provenanceRecord');
+  assert.ok(workerOut.result.replicatedSummary, 'workerClient path must attach replicatedSummary');
+  assert.equal(workerOut.result.provenanceRecord!.sourceFileName, directSim.provenanceRecord!.sourceFileName);
+  assert.equal(workerOut.result.provenanceRecord!.sourceFileHash, directSim.provenanceRecord!.sourceFileHash);
+  assert.equal(workerOut.result.provenanceRecord!.seed, directSim.provenanceRecord!.seed);
+  assert.equal(workerOut.result.provenanceRecord!.operatorName, 'Eng. Mina Khairat');
+
+  const stageCsv = buildStageTableCsv(res.project, directSim, false);
+  const kpiCsv = buildKpiCsv(res.project, directSim, false);
   assert.equal(stageCsv.includes('Source=Manual (N/A)'), false, 'Imported project Stage CSV must not print Source=Manual (N/A)');
   assert.ok(stageCsv.includes('hatches_2.dxf'), 'Stage CSV must print source filename');
   assert.ok(kpiCsv.includes('hatches_2.dxf'), 'KPI CSV must print source filename');
 
-  const doc = await buildKpiPdfDocument(res.project, sim, { orientation: 'landscape', paperSize: 'a4', isAr: false });
+  const doc = await buildKpiPdfDocument(res.project, directSim, { orientation: 'landscape', paperSize: 'a4', isAr: false });
   const pdfTxt = doc.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')');
   assert.ok(pdfTxt.includes('hatches_2.dxf'), 'KPI PDF must print source filename');
+  assert.ok(pdfTxt.includes('Eng. Mina Khairat'), 'KPI PDF must print operator name');
 });
 
 // ---------------------------------------------------------------------------
@@ -512,8 +563,8 @@ ratchetTest('T-17', 'imported-stations-are-named-for-what-they-are', async () =>
   }
 
   const pdfRes = await parsePdfLayoutToProject({
-    arrayBuffer: buildAuditMultiPagePdfBuffer(),
-    fileName: 'Audit_MultiPage_Plan.pdf',
+    arrayBuffer: readFileArrayBuffer(PLANT_FLOORPLAN_PDF_PATH),
+    fileName: 'plant_floorplan.pdf',
   });
   for (const st of pdfRes.project.stages) {
     assert.equal(badNames.test(st.name), false, `PDF stage name must not be title-block fragment: "${st.name}"`);
@@ -550,17 +601,30 @@ ratchetTest('T-19', 'generated-openings-sit-inside-the-hall', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-20 (Finding 17): Rework passes are configurable and cap hits are reported
+// T-20 (Finding 17): Rework pass limit is explicit, configurable, and surfaced on KPIs, PDF & audit
 // ---------------------------------------------------------------------------
-ratchetTest('T-20', 'rework-passes-are-not-silently-capped', () => {
+ratchetTest('T-20', 'rework-passes-are-not-silently-capped', async () => {
   const p = createDesertAirCoolerProject();
   for (const st of p.stages) st.reworkProbability = 0.15;
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
-  const kpis = r.kpis as unknown as Record<string, unknown>;
+  assert.ok((r.kpis.reworkCapHits ?? 0) > 0, `Expected reworkCapHits > 0, got ${r.kpis.reworkCapHits}`);
+
+  // Verify configurable maxReworkPasses changes the cap behavior
+  const pHigherCap = createDesertAirCoolerProject();
+  for (const st of pHigherCap.stages) st.reworkProbability = 0.15;
+  pHigherCap.simulationConfig.maxReworkPasses = 6;
+  const rHigher = new DiscreteEventSimulationEngine(pHigherCap).runToCompletion();
   assert.ok(
-    typeof kpis.reworkCapHits === 'number' && (kpis.reworkCapHits as number) > 0,
-    `Expected reworkCapHits > 0 reported on KPIs when rework cap binds (got ${String(kpis.reworkCapHits)})`
+    (rHigher.kpis.reworkCapHits ?? 0) < (r.kpis.reworkCapHits ?? 0),
+    `Raising maxReworkPasses from 2 to 6 must reduce cap hits (${rHigher.kpis.reworkCapHits} < ${r.kpis.reworkCapHits})`
   );
+
+  // Verify KPI PDF and CSV surface reworkCapHits
+  const doc = await buildKpiPdfDocument(p, r, { orientation: 'landscape', paperSize: 'a4', isAr: false });
+  const pdfTxt = doc.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')');
+  assert.ok(/Rework Pass Limit Audit/i.test(pdfTxt), 'KPI PDF must report rework cap hits');
+  const kpiCsv = buildKpiCsv(p, r, false);
+  assert.ok(/Rework Pass Cap Hits/i.test(kpiCsv), 'KPI CSV must report rework pass cap hits');
 });
 
 // ---------------------------------------------------------------------------
@@ -583,42 +647,129 @@ ratchetTest('T-21', 'reference-project-output-is-pinned', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-22 (Finding 28): Conveyor merge entry delay uses absolute neededDelay rule
+// T-22 (Finding 28): Conveyor merge entry delay asserted directly for a known pitch conflict
 // ---------------------------------------------------------------------------
 ratchetTest('T-22', 'conveyor-merge-delay-is-pinned', () => {
-  // Two units contending for one 5m conveyor (speed 0.5 m/s, pitch 0.75 + 0.15 = 0.90m => minEntrySpacingSec = 1.8s)
   const p = createDesertAirCoolerProject();
-  p.simulationConfig.durationSec = 120;
-  p.simulationConfig.arrivalIntervalSec = 0.5; // faster than conveyor pitch -> contention!
   const conv = p.layoutObjects.find((o) => o.kind === 'conveyor')!;
   conv.operations.speedMps = 0.5;
+  conv.operations.productSpacingM = 0.15;
+  const prod = p.products[0]; // lengthM = 0.75m -> reqPitch = (0.75 + 0.75)/2 + 0.15 = 0.90m
+
   const eng = new DiscreteEventSimulationEngine(p);
-  const res = eng.runToCompletion();
-  assert.ok(res.totalEventsExecuted > 10);
-  // Check exported/documented rule exists on engine or helper
-  const src = fs.readFileSync(path.resolve(process.cwd(), 'src/simulation/desEngine.ts'), 'utf8');
+  const convStartX = conv.geometry.position.x - conv.geometry.dimensions.length / 2;
+  const convEndX = conv.geometry.position.x + conv.geometry.dimensions.length / 2;
+  const convZ = conv.geometry.position.z;
+
+  // Seed entity 1 currently traveling on the conveyor at sBelt = 0.20m from belt start at t = 10s
+  const ent1: ProductEntityState = {
+    id: 'ent_pitch_1',
+    productId: prod.id,
+    serialNumber: 1,
+    createdAt: 0,
+    scrapped: false,
+    reworkCount: 0,
+    locationKind: 'conveyor',
+    worldPosition: { x: convStartX + 0.2, y: 0, z: convZ },
+    rotationDeg: 0,
+    waitingTimeSec: 0,
+    processingTimeSec: 0,
+    transportTimeSec: 0,
+  };
+  const ent2: ProductEntityState = {
+    ...ent1,
+    id: 'ent_pitch_2',
+    serialNumber: 2,
+    worldPosition: { x: convStartX, y: 0, z: convZ },
+  };
+  const internal = eng as unknown as {
+    entities: Map<string, ProductEntityState>;
+    conveyorTransits: Map<string, {
+      entityId: string;
+      conveyorId: string;
+      startTime: number;
+      endTime: number;
+      waypoints: Array<{ x: number; y: number; z: number }>;
+      cumLengths: number[];
+      totalLength: number;
+      paused: boolean;
+    }>;
+  };
+  internal.entities.set(ent1.id, ent1);
+  internal.entities.set(ent2.id, ent2);
+  // Belt length 18m at 0.5 m/s -> 36s total travel; started at t=9.6s so at now=10.0s it is at s = 0.4 * 0.5 = 0.20m
+  const L = conv.geometry.dimensions.length;
+  internal.conveyorTransits.set(ent1.id, {
+    entityId: ent1.id,
+    conveyorId: conv.id,
+    startTime: 9.6,
+    endTime: 9.6 + L / 0.5,
+    waypoints: [
+      { x: convStartX, y: 0, z: convZ },
+      { x: convEndX, y: 0, z: convZ },
+    ],
+    cumLengths: [0, L],
+    totalLength: L,
+    paused: false,
+  });
+
+  // Entity 2 wants to enter at sEnter = 0 at now = 10.0s.
+  // Required clearance = (0.75 + 0.75)/2 + 0.15 = 0.90m; leader is at 0.20m -> must travel 0.70m more at 0.5 m/s => 1.40s!
+  const delaySec = eng.computeConveyorEntryDelay(conv, 0, 0, ent2, 10.0);
+  const expectedDelaySec = (0 + (prod.dimensions.length + 0.15) - 0.2) / 0.5;
   assert.ok(
-    /absolute\s+time\s+needed|neededDelay\s*=\s*\(candidateTime\s*-\s*now\)/i.test(src),
-    'computeConveyorEntryDelay absolute neededDelay rule must be explicitly documented and pinned'
+    Math.abs(delaySec - expectedDelaySec) < 0.02,
+    `Expected direct pitch-conflict merge delay ${expectedDelaySec.toFixed(3)}s, got ${delaySec.toFixed(3)}s`
   );
 });
 
 // ---------------------------------------------------------------------------
-// T-23 (Finding 29): Validation findings are not merged by code:targetId
+// T-23 (Finding 29): Two distinct findings with the same code on the same target both survive
 // ---------------------------------------------------------------------------
 ratchetTest('T-23', 'validation-findings-are-not-merged-by-code', () => {
-  // Confirm validator.ts does not deduplicate purely on `${issue.code}:${issue.targetId}`
-  const src = fs.readFileSync(path.resolve(process.cwd(), 'src/simulation/validator.ts'), 'utf8');
-  const mergesByCodeTargetOnly = /`\$\{[a-zA-Z0-9_.]+\.code\}:\$\{[a-zA-Z0-9_.]+\.targetId/i.test(src);
-  assert.equal(
-    mergesByCodeTargetOnly,
-    false,
-    'validator.ts must not deduplicate findings solely on code:targetId (drops distinct findings on same target)'
+  // 1. Direct behavioral check on mergeValidationIssues with identical code & targetId
+  const f1: ValidationIssue = {
+    id: 'val_overlap_a_b',
+    severity: 'warning',
+    code: 'EQUIPMENT_COLLISION',
+    message: 'Machine A overlaps Machine B by 0.4m',
+    messageAr: 'تداخل أ مع ب',
+    targetId: 'obj_a',
+    targetType: 'object',
+  };
+  const f2: ValidationIssue = {
+    id: 'val_overlap_a_c',
+    severity: 'warning',
+    code: 'EQUIPMENT_COLLISION',
+    message: 'Machine A overlaps Machine C by 0.6m',
+    messageAr: 'تداخل أ مع ج',
+    targetId: 'obj_a',
+    targetType: 'object',
+  };
+  const merged = mergeValidationIssues([f1], [f2]);
+  assert.equal(merged.length, 2, 'Two distinct findings with identical code and targetId must BOTH survive mergeValidationIssues');
+  assert.ok(merged.some((i) => i.id === f1.id) && merged.some((i) => i.id === f2.id));
+
+  // 2. End-to-end validateProject check: one machine overlapping TWO separate neighbors yields 2 EQUIPMENT_COLLISION findings on that target
+  const p = createDesertAirCoolerProject();
+  const m0 = p.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation')!;
+  const m1 = structuredClone(m0);
+  m1.id = 'obj_overlap_neighbor_1';
+  m1.name = 'Neighbor Overlap 1';
+  const m2 = structuredClone(m0);
+  m2.id = 'obj_overlap_neighbor_2';
+  m2.name = 'Neighbor Overlap 2';
+  p.layoutObjects.push(m1, m2);
+  const issues = validateProject(p);
+  const collisionsOnM0 = issues.filter((i) => i.code === 'EQUIPMENT_COLLISION' && i.targetId === m0.id);
+  assert.ok(
+    collisionsOnM0.length >= 2,
+    `Expected >= 2 distinct EQUIPMENT_COLLISION findings on target ${m0.id}, got ${collisionsOnM0.length}`
   );
 });
 
 // ---------------------------------------------------------------------------
-// T-24 (Finding 32): Stoppage metrics reflect blocking/starving or are transparently named
+// T-24 (Finding 32): Stoppage metrics separate flow blocking/starving from breakdown stoppages
 // ---------------------------------------------------------------------------
 ratchetTest('T-24', 'stoppage-metrics-mean-what-they-say', () => {
   const p = createDesertAirCoolerProject();
@@ -633,20 +784,29 @@ ratchetTest('T-24', 'stoppage-metrics-mean-what-they-say', () => {
   ];
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
   const baseStage = r.stageAnalytics.find((s) => s.stageId === 'stg_1_base')!;
-  assert.ok(baseStage.blockedPct > 25, `Expected Base Assembly heavily blocked, got ${baseStage.blockedPct}%`);
-  const trackerSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/simulation/resourceStateTracker.ts'), 'utf8');
-  const kpis = r.kpis as unknown as Record<string, unknown>;
-  const hasFlowStoppage =
-    ((kpis.linePropagatedDowntimeSec as number | undefined) ?? 0) > 0 ||
-    /breakdownOnly|BreakdownAndMaintenance/i.test(trackerSrc);
+  assert.ok(baseStage.blockedPct > 40, `Expected Base Assembly heavily blocked (>40%), got ${baseStage.blockedPct}%`);
+  // Flow-blocked stoppage MUST be tracked separately and strictly positive while breakdown stoppage is 0 (breakdowns off)
   assert.ok(
-    hasFlowStoppage && !trackerSrc.includes('completeStoppageTimeSec:'),
-    'Stoppage fields must account for blocked/starved time or be renamed to state breakdowns/maintenance only'
+    (baseStage.flowBlockedOrStarvedStoppageSec ?? 0) > 100000,
+    `Expected flowBlockedOrStarvedStoppageSec > 100,000s on heavily blocked Base Assembly, got ${baseStage.flowBlockedOrStarvedStoppageSec}`
+  );
+  assert.equal(
+    baseStage.breakdownAndMaintenanceStoppageSec,
+    0,
+    'With breakdowns disabled, breakdownAndMaintenanceStoppageSec must be 0'
+  );
+
+  // Guard the actual assignment site in desEngine.ts (audit §5.3: desEngine.ts:6290)
+  const desSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/simulation/desEngine.ts'), 'utf8');
+  assert.ok(
+    desSrc.includes('flowBlockedOrStarvedStoppageSec: stoppageStats.flowBlockedOrStarvedStoppageSec') &&
+      desSrc.includes('breakdownAndMaintenanceStoppageSec: stoppageStats.breakdownAndMaintenanceStoppageSec'),
+    'desEngine.ts must populate both breakdownAndMaintenanceStoppageSec and flowBlockedOrStarvedStoppageSec'
   );
 });
 
 // ---------------------------------------------------------------------------
-// T-25 (Findings 21 & 26): One KPI, one number across card/CSV/PDF + accurate demand message
+// T-25 (Findings 21 & 26): One KPI, one number across Analytics card / CSV / PDF + accurate demand message
 // ---------------------------------------------------------------------------
 ratchetTest('T-25', 'one-kpi-one-number', async () => {
   const p = createDesertAirCoolerProject();
@@ -656,14 +816,20 @@ ratchetTest('T-25', 'one-kpi-one-number', async () => {
   const pdfTxt = doc.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')');
 
   const meanStr = r.replicatedSummary!.goodUnitsMean.toFixed(1);
-  // Headline Good Units row in CSV must use the same headline number & basis as the card and PDF
   assert.ok(
     kpiCsv.includes(`Good Units,${meanStr},`),
     `KPI CSV headline Good Units must match replicated headline (${meanStr}), got:\n${kpiCsv.split('\n').slice(0, 6).join('\n')}`
   );
   assert.ok(pdfTxt.includes(meanStr), `KPI PDF must contain the same headline good units (${meanStr})`);
 
-  // Also check Finding 21 text assertion: demand warning never claims 600 exceeds a larger number (e.g. 1,760)
+  // Verify AnalyticsModule.tsx card uses the exact same replicatedSummary.goodUnitsMean headline source
+  const analyticsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/modules/AnalyticsModule.tsx'), 'utf8');
+  assert.ok(
+    analyticsSrc.includes('replicatedSummary.goodUnitsMean'),
+    'Analytics KPI card must read replicatedSummary.goodUnitsMean to match CSV & PDF'
+  );
+
+  // Finding 21: demand warning names binding limit and is not filed under layout geometry
   const issues = validateProject(p);
   const dem = issues.find((i) => i.code === 'DEMAND_EXCEEDS_CAPACITY');
   assert.ok(dem, 'Expected DEMAND_EXCEEDS_CAPACITY on sample project (600 vs 490 arrival limit)');
@@ -677,16 +843,28 @@ ratchetTest('T-25', 'one-kpi-one-number', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// T-26 (Finding 34): Collect-batch capacity is labelled per batch
+// T-26 (Finding 34): Collect-batch capacity is labelled per batch across PDF & Analytics UI
 // ---------------------------------------------------------------------------
 ratchetTest('T-26', 'batch-capacity-is-labelled-per-batch', async () => {
   const p = createDesertAirCoolerProject();
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
+  const packingStage = r.stageAnalytics.find((s) => /pack/i.test(s.stageName))!;
+  assert.ok(packingStage, 'Expected Packing stage in stageAnalytics');
+  assert.equal(packingStage.batchSize, 4);
+  assert.equal(packingStage.batchMode, 'collect_batch');
+
   const doc = await buildKpiPdfDocument(p, r, { orientation: 'landscape', paperSize: 'a4', isAr: false });
   const pdfTxt = doc.output().replace(/\\\(/g, '(').replace(/\\\)/g, ')');
   assert.ok(
-    /batch of 4/i.test(pdfTxt),
-    'KPI PDF must state batch capacity basis (e.g. "per batch of 4") for collect-batch Packing stage'
+    /per batch of 4/i.test(pdfTxt),
+    'KPI PDF must state batch capacity basis ("per batch of 4") for collect-batch Packing stage'
+  );
+
+  // Verify AnalyticsModule.tsx renders `(per batch of ${sa.batchSize})` on every collect-batch stage row
+  const analyticsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/modules/AnalyticsModule.tsx'), 'utf8');
+  assert.ok(
+    analyticsSrc.includes('(per batch of ${sa.batchSize})'),
+    'Analytics stage table must label every collect-batch stage row with "(per batch of N)"'
   );
 });
 

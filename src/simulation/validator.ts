@@ -633,23 +633,38 @@ export function validateProject(project: ProjectData): ValidationIssue[] {
   // 7. Shared engineering checks (shift/break overlaps, maintenance, conveyor fit, failure models, demand/capacity, changeover, budget)
   // Finding 29: Deduplicate by finding identity (id / message) so distinct findings with the same code on the same target both survive.
   const engIssues = runEngineeringValidations(project);
-  const existingFindingIds = new Set(issues.map((i) => (i.id ? i.id : `${i.code}|${i.message}`)));
-  for (const ei of engIssues) {
-    const key = ei.id ? ei.id : `${ei.code}|${ei.message}`;
-    if (!existingFindingIds.has(key)) {
-      issues.push(ei);
-      existingFindingIds.add(key);
-    }
-  }
+  const merged = mergeValidationIssues(issues, engIssues);
 
   // Item 26: Classify every validation finding explicitly as blocking or advisory
-  for (const issue of issues) {
+  for (const issue of merged) {
     if (issue.blocking === undefined) {
       issue.blocking = issue.severity === 'error';
     }
   }
 
-  return issues;
+  return merged;
+}
+
+/**
+ * Merges validation issues without collapsing distinct findings that share the same
+ * `code` and `targetId` (Finding 29). Deduplicates strictly by finding identity (`id` or `code|targetId|message`).
+ */
+export function mergeValidationIssues(
+  base: ValidationIssue[],
+  extra: ValidationIssue[]
+): ValidationIssue[] {
+  const result = [...base];
+  const seen = new Set(
+    result.map((i) => (i.id ? i.id : `${i.code}|${i.targetId ?? ''}|${i.message}`))
+  );
+  for (const item of extra) {
+    const key = item.id ? item.id : `${item.code}|${item.targetId ?? ''}|${item.message}`;
+    if (!seen.has(key)) {
+      result.push(item);
+      seen.add(key);
+    }
+  }
+  return result;
 }
 
 /**

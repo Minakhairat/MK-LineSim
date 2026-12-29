@@ -1,4 +1,4 @@
-import { generatedInputCodes, reliabilityConflictText, reliabilityUnknownText, ResultProvenance, resultProvenance, unionProvenance, unknownProvenanceText } from './importNotes';
+import { generatedInputCodes, reliabilityConflictText, reliabilityUnknownText, ResultProvenance, resultProvenance, unionProvenance } from './importNotes';
 import { betaLimitsText } from './betaLimits';
 import { mostLoadedUtilText } from './bottleneckLabel';
 import { formatBeltSpeed, leadTimeText, scenarioWorkerCountUnreliable, scenarioWorkerMismatchNotice } from './units';

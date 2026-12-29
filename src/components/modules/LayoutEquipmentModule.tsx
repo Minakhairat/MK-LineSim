@@ -152,9 +152,9 @@ export const LayoutModule: React.FC = () => {
   const [workerCount, setWorkerCount] = useState(8);
   const [capacity, setCapacity] = useState(450);
   const [convSpeed, setConvSpeed] = useState(0.06);
-  const [convWidth, setConvWidth] = useState(0.8);
+  const [convWidth] = useState(0.8);
   const [clearance, setClearance] = useState(0.6);
-  const [aisleMargin, setAisleMargin] = useState(2.2);
+  const [aisleMargin] = useState(2.2);
   const [procTime, setProcTime] = useState(35);
   const [eqCat, setEqCat] = useState<EquipmentCategory>('workstation');
   const [replaceExisting, setReplaceExisting] = useState(true);

@@ -174,7 +174,7 @@ export const Workspace3D: React.FC = () => {
   const [walkMenuOpen, setWalkMenuOpen] = useState(false);
   const [nativeFullscreen, setNativeFullscreen] = useState(false);
   const [freeMouseLook, setFreeMouseLook] = useState(true);
-  const [pointerLocked, setPointerLocked] = useState(false);
+  const [, setPointerLocked] = useState(false);
   const [grabbedLabel, setGrabbedLabel] = useState<string | null>(null);
   const [laserMeasure, setLaserMeasure] = useState<{
     pointA: { x: number; y: number; z: number } | null;
@@ -370,11 +370,14 @@ export const Workspace3D: React.FC = () => {
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Procedural Studio Environment
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
+    // Procedural Studio Environment (skip expensive PMREM cubemap on headless Software GL so small scenes keep high FPS)
+    let envTex: THREE.Texture | null = null;
+    if (!isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      pmrem.dispose();
+    }
 
     // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.72);
@@ -1246,7 +1249,7 @@ export const Workspace3D: React.FC = () => {
 
       disposeThreeObject(scene);
       timer.dispose();
-      envTex.dispose();
+      envTex?.dispose();
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {

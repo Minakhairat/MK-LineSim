@@ -44,10 +44,8 @@ import { computeFactoryPhysicsAnalysis } from '../../engineering/factoryPhysicsE
 import {
   computeYamazumiBalance,
   runTocOptimizationStudy,
-  TocOptimizationReport,
 } from '../../engineering/lineBalancingEngine';
 import {
-  MonteCarloReport,
   runMonteCarloReplicationsAsync,
 } from '../../engineering/monteCarloEngine';
 import {

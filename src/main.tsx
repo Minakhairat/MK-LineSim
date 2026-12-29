@@ -128,8 +128,19 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   }
 }
 
+function ForceCrashProbe() {
+  if (
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('__force_crash') === '1'
+  ) {
+    throw new Error('Forced diagnostic render error for B-10 Recovery Screen verification');
+  }
+  return null;
+}
+
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
+    <ForceCrashProbe />
     <App />
   </AppErrorBoundary>
 );

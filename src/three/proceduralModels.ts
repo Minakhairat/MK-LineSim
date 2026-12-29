@@ -1452,15 +1452,16 @@ export function buildFactoryEnvironmentGroup(
   const winBandY = isClean ? roofH * 0.58 : roofH - 1.1;
   envGroup.add(createBoxPart(L * 0.88, winBandH, 0.05, skylightMat, L / 2, winBandY, 0.05, false));
 
-  // Steel Roof Trusses + Columns + High-Bay LEDs
+  // Steel Roof Trusses + Columns + High-Bay LEDs (inset 0.04m from wall faces to prevent coplanar Z-fighting)
   const trussCount = isMega ? Math.max(8, Math.min(18, Math.round(L / 16))) : Math.max(3, Math.min(10, Math.round(L / 6)));
   for (let i = 0; i <= trussCount; i++) {
-    const tx = (i / trussCount) * L;
-    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, 0.16, false));
-    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, W - 0.16, false));
+    const rawTx = (i / trussCount) * L;
+    const tx = Math.max(0.22, Math.min(L - 0.22, rawTx));
+    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, 0.22, false));
+    envGroup.add(createBoxPart(0.32, roofH, 0.32, trussMat, tx, roofH / 2, W - 0.22, false));
 
     if (isWalkMode) {
-      envGroup.add(createBoxPart(0.22, 0.28, W, trussMat, tx, roofH - 0.14, W / 2, false));
+      envGroup.add(createBoxPart(0.22, 0.28, Math.max(0.5, W - 0.12), trussMat, tx, roofH - 0.14, W / 2, false));
       const halfSpan = W / 2;
       const rise = ridgeH - roofH;
       const rafterLen = Math.hypot(halfSpan, rise);
