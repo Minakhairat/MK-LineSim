@@ -13,7 +13,6 @@ import {
   ShiftEndPolicy,
   SimEvent,
   SimEventType,
-  SimulationKPIs,
   SimulationResult,
   SimulationSnapshot,
   StageAnalytics,
@@ -1078,7 +1077,7 @@ export class DiscreteEventSimulationEngine {
     }
   }
 
-  private computeConveyorEntryDelay(
+  public computeConveyorEntryDelay(
     conv: LayoutObject,
     sEnter: number,
     perpEnter: number,
@@ -2551,7 +2550,6 @@ export class DiscreteEventSimulationEngine {
 
     const firstBuffer = this.stageBuffers.get(firstStageId)!;
     const firstBatchHolder = this.stageBatchHolders.get(firstStageId) || [];
-    const firstBatchCfg = this.stageBatchConfigs.get(firstStageId);
     const inTransitToFirst = this.stageInTransitCounts.get(firstStageId) || 0;
     const firstObj = this.objectsMap.get(firstStage.assignedObjectIds[0]);
     const freeFirstStation = this.findAvailableStation(firstStage, product, ev.timestamp);
@@ -4247,7 +4245,6 @@ export class DiscreteEventSimulationEngine {
     const nextStage = this.stagesMap.get(nextStageId);
     const nextBuf = this.stageBuffers.get(nextStageId);
     const nextBatchHolder = this.stageBatchHolders.get(nextStageId) || [];
-    const nextBatchCfg = this.stageBatchConfigs.get(nextStageId);
     const fromState = this.objectStates.get(fromObjId);
     if (!nextStage || !nextBuf || !fromState) return false;
 
@@ -4636,7 +4633,6 @@ export class DiscreteEventSimulationEngine {
     const stage = this.stagesMap.get(stageId);
     const buf = this.stageBuffers.get(stageId);
     const holder = this.stageBatchHolders.get(stageId) || [];
-    const batchCfg = this.stageBatchConfigs.get(stageId);
     if (!stage || !buf) return;
 
     while (outbox.length > 0) {

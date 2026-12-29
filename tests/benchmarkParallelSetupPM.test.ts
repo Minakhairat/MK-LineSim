@@ -1,18 +1,7 @@
 import test from 'node:test';
 
 import assert from 'node:assert/strict';
-import { computeOeeMetrics } from '../src/engineering/oeeEngine';
-import {
-  computeEmpiricalStats,
-  computeInherentAvailability,
-  computeOperationalAvailability,
-  createSeededRng,
-  resolveObjectFailureParams,
-  sampleRepairDurationSec,
-  sampleTimeToFailureSec,
-} from '../src/simulation/failureModels';
 import { DiscreteEventSimulationEngine } from '../src/simulation/desEngine';
-import { createDesertAirCoolerProject } from '../src/data/sampleProject';
 import { LayoutObject, ProductionStage, ProjectData, SimulationConfig } from '../src/types/project';
 
 function makeMachine(
@@ -48,43 +37,6 @@ function makeMachine(
       ...opsOverrides,
     },
     rendering: { color: '#334155', visible: true, locked: false, layer: 'equipment' },
-  };
-}
-
-function makeConveyor(
-  id: string,
-  lengthM: number,
-  speedMps: number,
-  opsOverrides: Partial<LayoutObject['operations']> = {},
-  posX = 8,
-  posZ = 5
-): LayoutObject {
-  return {
-    id,
-    name: id,
-    kind: 'conveyor',
-    category: 'conveyor_belt',
-    templateId: 'tpl_conveyor',
-    connectedToIds: [],
-    geometry: {
-      position: { x: posX, y: 0, z: posZ },
-      dimensions: { length: lengthM, width: 0.8, height: 0.85 },
-      rotationDeg: 0,
-      clearanceM: 0.2,
-    },
-    operations: {
-      speedMps,
-      direction: 1,
-      processingTimeSec: 0,
-      setupTimeSec: 0,
-      loadingTimeSec: 0,
-      unloadingTimeSec: 0,
-      capacity: 10,
-      availability: 1,
-      requiredOperators: 0,
-      ...opsOverrides,
-    },
-    rendering: { color: '#475569', visible: true, locked: false, layer: 'conveyors' },
   };
 }
 

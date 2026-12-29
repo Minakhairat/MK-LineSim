@@ -12,6 +12,8 @@ import { extractGeometryFromDwgDatabase } from '../src/engineering/dwgRealParser
 import { buildProjectFromCadGeometry } from '../src/engineering/cadLayoutImporter';
 import { serializeLibraryArchive, parseLibraryArchive } from '../src/storage/indexedDb';
 import { APP_VERSION } from '../src/utils/appVersion';
+import { finalizeSimulationResult } from '../src/simulation/resultFinalizer';
+import { runFullSimulationInWorker } from '../src/simulation/workerClient';
 import type { DwgDatabase } from '@mlightcad/libredwg-web';
 
 const HATCHES_DXF_PATH = path.resolve(process.cwd(), 'tests/fixtures/hatches_2.dxf');
@@ -44,26 +46,57 @@ ratchetTest('G-02', 'determinism-with-failures', () => {
 
   assert.deepEqual(r1.kpis, r2.kpis, 'Same seed with failures must be byte-identical');
   assert.equal(r1.totalEventsExecuted, r2.totalEventsExecuted);
-  assert.ok(r1.kpis.goodUnits > 100 && r1.kpis.goodUnits < 412, `Expected breakdown impact, got ${r1.kpis.goodUnits}`);
-  assert.notEqual(r1.kpis.goodUnits, r999.kpis.goodUnits, 'Different seed must change stochastic outcome');
+  // Pinned deterministic figures for seed 4219 and seed 999
+  assert.equal(r1.kpis.goodUnits, 404, `Seed 4219 pinned goodUnits=404, got ${r1.kpis.goodUnits}`);
+  assert.ok(Math.abs((r1.kpis.oeePct ?? 0) - 89.78) < 0.05, `Seed 4219 pinned OEE=89.78%, got ${r1.kpis.oeePct}`);
+  assert.equal(r1.totalEventsExecuted, 25829, `Seed 4219 pinned events=25829, got ${r1.totalEventsExecuted}`);
+  assert.equal(r999.kpis.goodUnits, 399, `Seed 999 pinned goodUnits=399, got ${r999.kpis.goodUnits}`);
+  assert.ok(Math.abs((r999.kpis.oeePct ?? 0) - 88.67) < 0.05, `Seed 999 pinned OEE=88.67%, got ${r999.kpis.oeePct}`);
 });
 
 ratchetTest('G-03', 'mtbf-mttr-inherent-availability', () => {
+  // Real single-machine line running 10 simulated days with MTBF=7200s, MTTR=1200s
+  // Empirical engine availability must track analytical inherent availability 7200/(7200+1200) = 85.714%
   const p = createDesertAirCoolerProject();
+  const firstStage = p.stages[0];
+  const firstObj = p.layoutObjects.find((o) => o.id === firstStage.assignedObjectIds[0])!;
+  firstStage.assignedObjectIds = [firstObj.id];
+  firstStage.requiredWorkers = 0;
+  firstStage.scrapRate = 0;
+  firstStage.reworkProbability = 0;
+  firstStage.processingTimeSec = 60;
+  firstObj.operations.processingTimeSec = 60;
+  firstObj.operations.mtbfSec = 7200;
+  firstObj.operations.mttrSec = 1200;
+  firstObj.operations.availability = 7200 / (7200 + 1200);
+  firstObj.connectedToIds = [];
+  p.stages = [firstStage];
+  p.layoutObjects = [firstObj];
+  p.workers = [];
+  p.products = [{ ...p.products[0], targetQuantity: 500000, routeStageIds: [firstStage.id] }];
+  p.routes = [{ id: 'r_single', name: 'Single', productId: p.products[0].id, stageIds: [firstStage.id] }];
   p.simulationConfig.enableBreakdowns = true;
-  for (const o of p.layoutObjects) {
-    if (o.stageId) {
-      o.operations.mtbfSec = 7200;
-      o.operations.mttrSec = 1200;
-      o.operations.availability = 7200 / (7200 + 1200);
-    }
-  }
+  p.simulationConfig.durationSec = 10 * 24 * 3600;
+  p.simulationConfig.arrivalIntervalSec = 55;
+  p.simulationConfig.maxPlannedUnits = 500000;
+  p.simulationConfig.shifts = [
+    { id: 's1', name: 'S1', startSec: 0, durationSec: 28800, breaks: [] },
+    { id: 's2', name: 'S2', startSec: 28800, durationSec: 28800, breaks: [] },
+    { id: 's3', name: 'S3', startSec: 57600, durationSec: 28800, breaks: [] },
+  ];
+
   const expectedInherent = (7200 / (7200 + 1200)) * 100; // 85.714%
-  assert.ok(Math.abs(expectedInherent - 85.714) < 0.01);
-  // Long-horizon check so empirical availability tracks inherent MTBF/(MTBF+MTTR)
-  p.simulationConfig.durationSec = 28800;
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
-  assert.ok(Number.isFinite(r.kpis.availabilityPct) && (r.kpis.availabilityPct ?? 0) > 0 && (r.kpis.availabilityPct ?? 0) <= 100);
+  const actualAvail = r.kpis.availabilityPct ?? 0;
+  assert.ok(
+    Math.abs(actualAvail - expectedInherent) <= 2.5,
+    `Engine availability (${actualAvail.toFixed(2)}%) must match inherent MTBF/(MTBF+MTTR) = ${expectedInherent.toFixed(2)}% within ±2.5%`
+  );
+  const stageAvail = r.stageAnalytics[0]?.availabilityPct ?? 0;
+  assert.ok(
+    Math.abs(stageAvail - expectedInherent) <= 2.5,
+    `Stage availability (${stageAvail.toFixed(2)}%) must match inherent ${expectedInherent.toFixed(2)}% within ±2.5%`
+  );
 });
 
 ratchetTest('G-04', 'maintenance-queueing-is-exposed', () => {
@@ -83,9 +116,12 @@ ratchetTest('G-04', 'maintenance-queueing-is-exposed', () => {
   const r2 = runWithCrew(2);
   const rUnl = runWithCrew(undefined);
 
-  assert.ok(r1.kpis.goodUnits <= r2.kpis.goodUnits, `crew 1 (${r1.kpis.goodUnits}) <= crew 2 (${r2.kpis.goodUnits})`);
-  assert.ok(r2.kpis.goodUnits <= rUnl.kpis.goodUnits, `crew 2 (${r2.kpis.goodUnits}) <= unlimited (${rUnl.kpis.goodUnits})`);
-  assert.ok((r1.kpis.maxMaintenanceQueueLength ?? 0) >= 1, 'Maintenance queue length must be exposed');
+  // Strict monotonic increase + pinned work-order baseline counts (0, 8, 36)
+  assert.equal(r1.kpis.goodUnits, 0, `crew 1 pinned goodUnits=0, got ${r1.kpis.goodUnits}`);
+  assert.equal(r2.kpis.goodUnits, 8, `crew 2 pinned goodUnits=8, got ${r2.kpis.goodUnits}`);
+  assert.equal(rUnl.kpis.goodUnits, 36, `unlimited crew pinned goodUnits=36, got ${rUnl.kpis.goodUnits}`);
+  assert.ok(r1.kpis.goodUnits < r2.kpis.goodUnits && r2.kpis.goodUnits < rUnl.kpis.goodUnits);
+  assert.equal(r1.kpis.maxMaintenanceQueueLength, 7, `Expected maintenance queue peak 7, got ${r1.kpis.maxMaintenanceQueueLength}`);
 });
 
 ratchetTest('G-05', 'scrap-and-rework-reconcile', () => {
@@ -94,22 +130,43 @@ ratchetTest('G-05', 'scrap-and-rework-reconcile', () => {
   const stageScrapSum = r.stageAnalytics.reduce((acc, s) => acc + s.scrapCount, 0);
   assert.equal(stageScrapSum, r.kpis.defectiveUnits, 'Per-stage scrap must sum to total scrap');
   assert.equal(r.kpis.defectiveUnits, 30);
-
-  // Rework check on sample with rework rate
-  const pRw = createDesertAirCoolerProject();
-  pRw.stages[0].reworkProbability = 0.03;
-  const rRw = new DiscreteEventSimulationEngine(pRw).runToCompletion();
-  assert.ok((rRw.kpis.reworkUnits ?? 0) > 0 && (rRw.kpis.reworkCycles ?? 0) >= (rRw.kpis.reworkUnits ?? 0));
+  // Pinned sample rework counts (11 units / 11 cycles)
+  assert.equal(r.kpis.reworkUnits, 11, `Expected 11 rework units on sample, got ${r.kpis.reworkUnits}`);
+  assert.equal(r.kpis.reworkCycles, 11, `Expected 11 rework cycles on sample, got ${r.kpis.reworkCycles}`);
 });
 
-ratchetTest('G-06', 'confidence-intervals-are-t-based', () => {
+ratchetTest('G-06', 'confidence-intervals-are-t-based', async () => {
   const p = createDesertAirCoolerProject();
   const mc = runMonteCarloReplications(p, { replications: 10, baseSeed: 4219 });
   assert.equal(mc.replications, 10);
-  assert.ok(mc.goodUnits.mean > 400 && mc.goodUnits.mean < 435, `mean=${mc.goodUnits.mean}`);
-  assert.ok(mc.goodUnits.ci95HalfWidth > 0 && mc.goodUnits.ci95HalfWidth < 12, `ci=${mc.goodUnits.ci95HalfWidth}`);
-  assert.ok(mc.goodUnits.p10 <= mc.goodUnits.p50 && mc.goodUnits.p50 <= mc.goodUnits.p90);
+  assert.ok(Math.abs(mc.goodUnits.mean - 416.3) < 0.15, `Expected mean ~416.3, got ${mc.goodUnits.mean}`);
+  assert.ok(Math.abs(mc.goodUnits.ci95HalfWidth - 5.14) < 0.1, `Expected 95% CI half-width ~5.14, got ${mc.goodUnits.ci95HalfWidth}`);
+  assert.equal(mc.goodUnits.p10, 407, `Expected P10=407, got ${mc.goodUnits.p10}`);
+  assert.equal(mc.goodUnits.p50, 416.5, `Expected P50=416.5, got ${mc.goodUnits.p50}`);
+  assert.equal(mc.goodUnits.p90, 425.3, `Expected P90=425.3, got ${mc.goodUnits.p90}`);
   assert.equal(mc.precisionAdequate, true);
+
+  // Two-result-paths parity assertion (audit §3 & §5.4): workerClient fallback and shared finalizer
+  // must attach BOTH replicatedSummary and provenanceRecord identically
+  const workerFallback = await runFullSimulationInWorker(structuredClone(p));
+  const directEngine = new DiscreteEventSimulationEngine(structuredClone(p));
+  const directFinalized = finalizeSimulationResult(structuredClone(p), directEngine.runToCompletion());
+  assert.ok(workerFallback.result.replicatedSummary, 'workerClient fallback must attach replicatedSummary');
+  assert.ok(workerFallback.result.provenanceRecord, 'workerClient fallback must attach provenanceRecord');
+  assert.equal(
+    workerFallback.result.replicatedSummary!.goodUnitsMean,
+    directFinalized.replicatedSummary!.goodUnitsMean,
+    'Worker fallback and direct finalizer must report identical replicated mean'
+  );
+  assert.equal(
+    workerFallback.result.replicatedSummary!.goodUnitsCi95HalfWidth,
+    directFinalized.replicatedSummary!.goodUnitsCi95HalfWidth,
+    'Worker fallback and direct finalizer must report identical 95% CI half-width'
+  );
+  assert.equal(
+    workerFallback.result.provenanceRecord!.seed,
+    directFinalized.provenanceRecord!.seed
+  );
 });
 
 ratchetTest('G-07', 'parallel-capacity', () => {

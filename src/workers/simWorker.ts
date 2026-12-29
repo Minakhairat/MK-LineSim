@@ -1,7 +1,6 @@
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
-import { computeReplicatedStudySummary } from '../engineering/monteCarloEngine';
-import { buildRunProvenanceMetadata } from '../utils/appVersion';
+import { finalizeSimulationResult } from '../simulation/resultFinalizer';
 import { ProjectData, SimEvent, SimulationResult, SimulationSnapshot } from '../types/project';
 
 export interface SimWorkerRunMessage {
@@ -90,19 +89,9 @@ function runSlicedInWorker(requestId: string, project: ProjectData): void {
         setTimeout(stepSlice, 0);
       } else {
         cancelledRequests.delete(requestId);
-        const result = engine.buildResult();
-        // Package 7 (Item 11 & 17): Attach N-replication 95% CI summary and full provenance record
-        try {
-          const reps =
-            project.layoutObjects.length > 100 || totalSec > 86400 ? 5 : 20;
-          result.replicatedSummary = computeReplicatedStudySummary(project, {
-            replications: reps,
-            shouldCancel: () => cancelledRequests.has(requestId),
-          });
-        } catch {
-          // Keep single-seed result if replication fails on an edge model
-        }
-        result.provenanceRecord = buildRunProvenanceMetadata(project, result);
+        const result = finalizeSimulationResult(project, engine.buildResult(), {
+          shouldCancel: () => cancelledRequests.has(requestId),
+        });
         const snapshot = { ...engine.getSnapshot(false), status: 'completed' as const, result };
         const allEvents = engine.getAllEvents();
         const done: SimWorkerCompleteResponse = {

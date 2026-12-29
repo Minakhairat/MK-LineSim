@@ -28,7 +28,7 @@ import { createMegaFactoryReferenceProject } from '../data/megaFactoryReferenceP
 import { BUILTIN_EQUIPMENT_TEMPLATES } from '../data/equipmentCatalog';
 import { DiscreteEventSimulationEngine } from '../simulation/desEngine';
 import { validateProject } from '../simulation/validator';
-import { buildRunProvenanceMetadata } from '../utils/appVersion';
+import { finalizeSimulationResult } from '../simulation/resultFinalizer';
 import type { MonteCarloReport } from '../engineering/monteCarloEngine';
 import type { TocOptimizationReport } from '../engineering/lineBalancingEngine';
 
@@ -1634,8 +1634,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!simEngine) return;
     simEngine.status = 'completed';
     const curProject = get().project;
-    const result = stampGeneratedInputs(simEngine.buildResult(), curProject);
-    result.provenanceRecord = buildRunProvenanceMetadata(curProject, result);
+    const result = finalizeSimulationResult(
+      curProject,
+      stampGeneratedInputs(simEngine.buildResult(), curProject)
+    );
     const snap = simEngine.getSnapshot();
     writeSimCheckpoint(null);
     set((s) => ({
@@ -1726,8 +1728,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (snap.status === 'completed') {
       writeSimCheckpoint(null);
       const curProject = get().project;
-      const result = stampGeneratedInputs(snap.result ?? simEngine.buildResult(), curProject);
-      result.provenanceRecord = buildRunProvenanceMetadata(curProject, result);
+      const result = finalizeSimulationResult(
+        curProject,
+        stampGeneratedInputs(snap.result ?? simEngine.buildResult(), curProject)
+      );
       set((s) => ({
         simSnapshot: { ...snap, result },
         simAllEvents: simEngine.getAllEvents(),
