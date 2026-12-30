@@ -5,18 +5,18 @@ import { buildRunProvenanceMetadata } from '../utils/appVersion';
 export interface FinalizeResultOptions {
   shouldCancel?: () => boolean;
   skipReplications?: boolean;
+  skipReason?: string;
 }
 
 /**
  * Single authoritative post-run finalizer shared by ALL simulation execution paths:
  * - Web Worker (`src/workers/simWorker.ts`)
  * - Synchronous / no-worker fallback (`src/simulation/workerClient.ts`)
- * - Interactive live-clock completion (`useAppStore.ts:tickSimulation`)
- * - Manual stop completion (`useAppStore.ts:stopSimulation`)
+ * - Interactive live-clock completion (`useAppStore.ts:tickSimulation`, non-blocking single-seed + provenance)
+ * - Manual stop completion (`useAppStore.ts:stopSimulation`, non-blocking single-seed + provenance)
  *
- * Guarantees every completed result carries both `replicatedSummary` (N-replication 95% CI)
- * and `provenanceRecord` (seed, version, source file SHA-256, scale basis, operator, drops),
- * regardless of which UI button or runtime path executed the run.
+ * Guarantees every completed result carries `provenanceRecord`, plus either `replicatedSummary`
+ * (N-replication 95% CI) or an explicit `replicatedSummarySkippedReason` disclosure when single-seed.
  */
 export function finalizeSimulationResult(
   project: ProjectData,
@@ -25,21 +25,31 @@ export function finalizeSimulationResult(
 ): SimulationResult {
   const totalSec = Math.max(1e-6, project.simulationConfig.durationSec || 28800);
   const executedEvents = result.totalEventsExecuted ?? 0;
-  if (!options?.skipReplications && !result.replicatedSummary && executedEvents <= 150_000) {
-    try {
-      const reps =
-        project.stages.length > 25 ||
-        project.layoutObjects.length > 60 ||
-        totalSec > 43200 ||
-        executedEvents > 60_000
-          ? 5
-          : 20;
-      result.replicatedSummary = computeReplicatedStudySummary(project, {
-        replications: reps,
-        shouldCancel: options?.shouldCancel,
-      });
-    } catch {
-      // Preserve single-seed result if replication cannot execute on an edge configuration
+  if (!result.replicatedSummary) {
+    if (options?.skipReplications) {
+      result.replicatedSummarySkippedReason =
+        options.skipReason ||
+        'Single-seed interactive run — click Run Full Shift or Decision Lab Monte Carlo for N-replication 95% CI.';
+    } else if (executedEvents > 150_000) {
+      result.replicatedSummarySkippedReason = `Single-seed run (${executedEvents.toLocaleString()} events exceeded 150,000-event auto-replication budget — run Monte Carlo in Decision Lab for 95% CI).`;
+    } else {
+      try {
+        const reps =
+          project.stages.length > 25 ||
+          project.layoutObjects.length > 60 ||
+          totalSec > 43200 ||
+          executedEvents > 60_000
+            ? 5
+            : 20;
+        result.replicatedSummary = computeReplicatedStudySummary(project, {
+          replications: reps,
+          shouldCancel: options?.shouldCancel,
+        });
+        result.replicatedSummarySkippedReason = undefined;
+      } catch {
+        result.replicatedSummarySkippedReason =
+          'Single-seed run (replicated summary unavailable for this configuration).';
+      }
     }
   }
   result.provenanceRecord = buildRunProvenanceMetadata(project, result);

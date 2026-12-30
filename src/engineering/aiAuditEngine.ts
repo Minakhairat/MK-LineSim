@@ -309,13 +309,15 @@ export function auditProjectAndSimulationIntegrity(
       });
     }
 
-    // 3c. Mass Conservation Check (ActualProduction == Good + Defective, and First-Stage Entered >= Good + Defective)
+    // 3c. Mass Conservation Check (observed ActualProduction == Good + Defective, and whole-run First-Stage Entered == whole-run Good + Scrap + End WIP)
     const firstStageEntered = sim.stageAnalytics[0]?.enteredCount ?? 0;
-    const accounted = k.goodUnits + k.defectiveUnits + (k.currentWip ?? 0);
+    const wholeGood = k.wholeRunGoodUnits ?? k.goodUnits;
+    const wholeScrap = k.wholeRunDefectiveUnits ?? k.defectiveUnits;
+    const wholeAccounted = wholeGood + wholeScrap + (k.currentWip ?? 0);
     if (
       Math.abs(k.actualProduction - (k.goodUnits + k.defectiveUnits)) > 1 ||
       (firstStageEntered > 10 &&
-        Math.abs(firstStageEntered - accounted) > Math.max(4, firstStageEntered * 0.08))
+        Math.abs(firstStageEntered - wholeAccounted) > Math.max(4, firstStageEntered * 0.08))
     ) {
       findings.push({
         id: 'audit_mass_conservation',
@@ -323,8 +325,8 @@ export function auditProjectAndSimulationIntegrity(
         code: 'MASS_CONSERVATION_MISMATCH',
         titleAr: 'تنبيه: عدم تطابق في حفظ الوحدات (Mass Conservation)',
         titleEn: 'Warning: Material conservation mismatch detected',
-        detailAr: `الإنتاج الكلي (${k.actualProduction}) أو الوحدات الداخلة (${firstStageEntered}) لا تتطابق مع (السليم ${k.goodUnits} + الهالك ${k.defectiveUnits} + المتبقي تحت التشغيل ${k.currentWip} = ${accounted}).`,
-        detailEn: `Actual production (${k.actualProduction}) or released (${firstStageEntered}) mismatches Good (${k.goodUnits}) + Scrap (${k.defectiveUnits}) + End WIP (${k.currentWip}) = ${accounted}.`,
+        detailAr: `الإنتاج الكلي (${k.actualProduction}) أو الوحدات الداخلة (${firstStageEntered}) لا تتطابق مع (السليم ${wholeGood} + الهالك ${wholeScrap} + المتبقي تحت التشغيل ${k.currentWip} = ${wholeAccounted}).`,
+        detailEn: `Actual production (${k.actualProduction}) or released (${firstStageEntered}) mismatches Good (${wholeGood}) + Scrap (${wholeScrap}) + End WIP (${k.currentWip}) = ${wholeAccounted}.`,
       });
     }
 

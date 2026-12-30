@@ -6846,6 +6846,9 @@ export class DiscreteEventSimulationEngine {
       const workDaysWk = Math.max(1, Math.min(7, Math.round(this.project.simulationConfig.workingDaysPerWeek ?? 7)));
       const fullSchedPerShiftSec = fullSchedSec / fullSimShifts;
 
+      kpis.wholeRunGoodUnits = kpis.goodUnits;
+      kpis.wholeRunDefectiveUnits = kpis.defectiveUnits;
+      kpis.wholeRunActualProduction = kpis.actualProduction;
       kpis.goodUnits = ssGood;
       kpis.defectiveUnits = ssScrap;
       kpis.actualProduction = ssTotal;

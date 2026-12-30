@@ -67,7 +67,7 @@ export const SimulationInspectorModule: React.FC = () => {
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <Flame className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
-            <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+            <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 leading-snug">
               {t.simInspector.heatmapTitle}
             </h3>
           </div>
@@ -202,10 +202,70 @@ export const SimulationInspectorModule: React.FC = () => {
         </div>
       </section>
 
+      {/* Simulation Horizon Selector (Single Shift, Multi-Day, Full Week) */}
+      <section className="flex flex-col gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-3 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 leading-snug">
+            {isAr ? 'أفق المحاكاة (المدة الكلية)' : 'Simulation Horizon'}
+          </h3>
+          <span className="font-mono-tabular text-[10px] text-neutral-500 shrink-0">
+            {(() => {
+              const hrs = (project.simulationConfig.durationSec || 28800) / 3600;
+              return hrs >= 24 ? `${(hrs / 24).toFixed(1)}d (${hrs.toFixed(0)}h)` : `${hrs.toFixed(1)}h`;
+            })()}
+          </span>
+        </div>
+        <div className="grid grid-cols-4 gap-1">
+          {[
+            { sec: 28800, labelEn: '1 Shift (8h)', labelAr: 'وردية (8س)' },
+            { sec: 86400, labelEn: '1 Day (24h)', labelAr: 'يوم (24س)' },
+            { sec: 259200, labelEn: '3 Days', labelAr: '3 أيام' },
+            { sec: 604800, labelEn: '1 Week (7d)', labelAr: 'أسبوع (7أ)' },
+          ].map((preset) => {
+            const active = Math.abs((project.simulationConfig.durationSec || 28800) - preset.sec) < 60;
+            return (
+              <button
+                key={preset.sec}
+                type="button"
+                data-testid={`horizon-preset-${preset.sec}`}
+                onClick={() =>
+                  commitProjectEdit((draft) => {
+                    draft.simulationConfig.durationSec = preset.sec;
+                  })
+                }
+                className={`rounded border px-1.5 py-1.5 text-[10px] font-semibold transition-colors ${
+                  active
+                    ? 'border-red-600 bg-red-600 text-white'
+                    : 'border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                }`}
+              >
+                {isAr ? preset.labelAr : preset.labelEn}
+              </button>
+            );
+          })}
+        </div>
+        <label className="flex items-center justify-between gap-2 text-[10px] text-neutral-500">
+          <span>{isAr ? 'الأفق بالثواني (مخصص)' : 'Custom Horizon (s)'}</span>
+          <input
+            type="number"
+            data-testid="sim-horizon-sec-input"
+            min={600}
+            step={3600}
+            value={project.simulationConfig.durationSec}
+            onChange={(e) =>
+              commitProjectEdit((draft) => {
+                draft.simulationConfig.durationSec = Math.max(600, Math.round(Number(e.target.value) || 28800));
+              })
+            }
+            className="w-28 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-2 py-1 font-mono-tabular text-[11px] text-neutral-900 dark:text-neutral-100"
+          />
+        </label>
+      </section>
+
       {/* Multi-Shift & Breaks Calendar Config */}
       <section className="flex flex-col gap-2 border-b border-neutral-200 dark:border-neutral-800 pb-3 min-w-0">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+          <h3 className="font-semibold text-neutral-900 dark:text-neutral-100 leading-snug">
             {t.simInspector.shiftBreaks} ({project.simulationConfig.shifts.length})
           </h3>
           <button
@@ -343,12 +403,26 @@ export const SimulationInspectorModule: React.FC = () => {
                       onChange={(e) =>
                         commitProjectEdit((draft) => {
                           const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
-                          if (target) target.startSec = Math.max(0, Math.round(Number(e.target.value) || 0));
+                          if (target) {
+                            const prevStart = target.startSec;
+                            const nextStart = Math.max(0, Math.round(Number(e.target.value) || 0));
+                            const delta = nextStart - prevStart;
+                            target.startSec = nextStart;
+                            for (const brk of target.breaks) {
+                              brk.startSec = Math.max(
+                                target.startSec,
+                                Math.min(
+                                  target.startSec + Math.max(0, target.durationSec - brk.durationSec),
+                                  brk.startSec + delta
+                                )
+                              );
+                            }
+                          }
                           const maxEnd = Math.max(
                             3600,
                             ...draft.simulationConfig.shifts.map((s) => s.startSec + s.durationSec)
                           );
-                          draft.simulationConfig.durationSec = maxEnd;
+                          draft.simulationConfig.durationSec = Math.max(draft.simulationConfig.durationSec, maxEnd);
                         })
                       }
                       className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-0.5 font-mono-tabular text-[11px]"
@@ -365,12 +439,21 @@ export const SimulationInspectorModule: React.FC = () => {
                         commitProjectEdit((draft) => {
                           const v = Math.max(600, Math.round(Number(e.target.value) || 600));
                           const target = draft.simulationConfig.shifts.find((s) => s.id === sh.id);
-                          if (target) target.durationSec = v;
+                          if (target) {
+                            target.durationSec = v;
+                            for (const brk of target.breaks) {
+                              if (brk.durationSec > target.durationSec) brk.durationSec = Math.max(60, Math.floor(target.durationSec * 0.25));
+                              brk.startSec = Math.max(
+                                target.startSec,
+                                Math.min(target.startSec + target.durationSec - brk.durationSec, brk.startSec)
+                              );
+                            }
+                          }
                           const maxEnd = Math.max(
                             3600,
                             ...draft.simulationConfig.shifts.map((s) => s.startSec + s.durationSec)
                           );
-                          draft.simulationConfig.durationSec = maxEnd;
+                          draft.simulationConfig.durationSec = Math.max(draft.simulationConfig.durationSec, maxEnd);
                         })
                       }
                       className="w-full min-w-0 rounded border border-neutral-300 dark:border-neutral-700 bg-transparent px-1.5 py-0.5 font-mono-tabular text-[11px]"

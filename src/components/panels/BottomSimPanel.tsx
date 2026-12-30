@@ -136,6 +136,34 @@ export const BottomSimPanel: React.FC = () => {
                   {isAr ? 'فتح صفحة المنتجات لتعيين المسار' : 'Open Products & Assign Route'}
                 </button>
               )}
+              {(simBlockedError.targetType === 'stage' || simBlockedError.targetType === 'equipment') &&
+                (project.layoutObjects.some(
+                  (o) => o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'conveyor'
+                ) ? (
+                  <button
+                    type="button"
+                    data-testid="blocked-dialog-autowire"
+                    onClick={() => {
+                      useAppStore.getState().autoFixIssues();
+                      clearSimBlockedError();
+                    }}
+                    className="rounded bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    {isAr ? 'ربط تلقائي للخط (Auto-Wire Line)' : 'Auto-Wire Line'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="blocked-dialog-open-layout"
+                    onClick={() => {
+                      setActiveModule('layout');
+                      clearSimBlockedError();
+                    }}
+                    className="rounded bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    {isAr ? 'فتح التخطيط والمعدات' : 'Open Layout & Equipment'}
+                  </button>
+                ))}
               <button
                 type="button"
                 onClick={() => {

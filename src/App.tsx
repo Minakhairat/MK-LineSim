@@ -782,7 +782,7 @@ export default function App() {
       <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* Desktop Module Rail (docked md+) */}
         {!isFullscreen && (
-          <nav className="hidden md:flex w-16 shrink-0 flex-col items-center gap-1 border-e border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 py-2 overflow-y-auto z-30">
+          <nav className="hidden md:flex w-20 shrink-0 flex-col items-center gap-1 border-e border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 py-2 px-1 overflow-y-auto z-30">
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
               const active = activeModule === item.id;
@@ -798,14 +798,15 @@ export default function App() {
                       setSidebarDrawerOpen(true);
                     }
                   }}
-                  className={`flex w-14 flex-col items-center gap-0.5 rounded py-1.5 px-1 text-[10px] font-medium transition-colors ${
+                  title={item.label}
+                  className={`flex w-full flex-col items-center gap-0.5 rounded py-1.5 px-1 text-[10px] leading-tight font-medium transition-colors ${
                     active
                       ? 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400'
                       : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate w-full text-center">{item.label}</span>
+                  <span className="w-full text-center break-words">{item.label}</span>
                 </button>
               );
             })}

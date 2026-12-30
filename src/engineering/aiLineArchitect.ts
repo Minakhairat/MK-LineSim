@@ -425,8 +425,8 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     );
   const sharedBeltLenM = !hasInterMachineConveyorCue
     ? extractNumberBeforeOrAfter(scopedText, [
-        /(?:سير|خط|conveyor|belt)[^.,،\n]{0,45}?(?:طول[هة]?\s*)?(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)/i,
-        /(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)\s*(?:سير|خط|conveyor|belt)/i,
+        /(?:سير|خط|conveyor|belt|(?:straight\s+)?(?:assembly|production)?\s*line)[^.,،\n]{0,45}?(?:طول[هة]?\s*)?(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)(?:\s*long\b)?/i,
+        /(\d{2,3}(?:\.\d+)?)\s*(?:متر|م(?=\s|$|[,.،)])|m\b|meters?)\s*(?:long\b|سير|خط|conveyor|belt|(?:straight\s+)?(?:assembly|production)?\s*line)/i,
       ])
     : undefined;
 
@@ -614,9 +614,14 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
   const asmCount =
     extractNumberBeforeOrAfter(scopedText, [
       /(\d{1,2})\s*(?:محط[ةه]|محطات|مرحل[ةه]|مراحل)?\s*(?:تجميع|assembly|workstations?)/i,
-    ]) ?? (/تجميع|assembly/i.test(scopedText) && stations.length === 0 ? 4 : 0);
+    ]) ??
+    (/تجميع|assembly/i.test(scopedText) && stations.length === 0
+      ? genericStageCount !== undefined
+        ? Math.max(2, Math.min(40, genericStageCount))
+        : 4
+      : 0);
 
-  for (let a = 1; a <= Math.min(20, asmCount); a++) {
+  for (let a = 1; a <= Math.min(40, asmCount); a++) {
     stations.push({
       name: `Assembly Station #${a} (محطة تجميع ${a})`,
       role: 'assembly',
@@ -1489,10 +1494,15 @@ export function tryParseLargeMultiDeptPromptOffline(
   const lower = norm.toLowerCase();
   const normNoCommas = norm.replace(/(\d),(\d{3})/g, '$1$2');
 
-  // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "247m x 151m"
-  const hallDimMatch = norm.match(
-    /(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|m)?\s*[x×*في]\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|m)?/i
-  );
+  // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "247m x 151m", or "200 m long and 80 m wide"
+  const hallDimMatch =
+    norm.match(/(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?\s*[x×*في]\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?/i) ||
+    norm.match(
+      /(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)\s*(?:long|length|طول(?:ه|ها)?)\s*(?:and|by|و|,)?\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)\s*(?:wide|width|عرض(?:ه|ها)?)/i
+    ) ||
+    norm.match(
+      /(?:length|طول(?:ه|ها)?)\s*(?::|=|of)?\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?\s*(?:and|by|و|,)?\s*(?:width|عرض(?:ه|ها)?)\s*(?::|=|of)?\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?/i
+    );
   const rawHallL = hallDimMatch ? Math.max(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
   const rawHallW = hallDimMatch ? Math.min(Number(hallDimMatch[1]), Number(hallDimMatch[2])) : 0;
   let hallL = rawHallL;
@@ -1512,13 +1522,14 @@ export function tryParseLargeMultiDeptPromptOffline(
   );
   const hasAdmin = /مبن[ىي]\s*[إا]دار|مكاتب|إدارة|ادارة|معمل\s*جود|admin|office|lab(?:oratory)?/i.test(lower);
   const hasMaint = /ورش[ةه]|صيان[ةه]|مرافق|workshop|maintenance|chiller|compressor/i.test(lower);
-  const multiLineMatch = norm.match(
-    /(\d{1,2})\s*(?:خطوط|خط|lines?)\s*(?:تجميع|إنتاج|انتاج|assembly|production)?/i
-  );
+  const multiLineMatch =
+    norm.match(
+      /(\d{1,2})\s*(?:parallel\s+|متوازي[ةه]?\s+)?(?:assembly|production|manufacturing|تجميع|إنتاج|انتاج)?\s*(?:خطوط|خط|lines?)\s*(?:تجميع|إنتاج|انتاج|assembly|production)?/i
+    );
   const rawNumLines = multiLineMatch ? Number(multiLineMatch[1]) : undefined;
   const numAssemblyLines = multiLineMatch
     ? Math.max(1, Math.min(8, Number(multiLineMatch[1])))
-    : /خطوط\s*(?:إنتاج|انتاج|تجميع)|خطين|multiple\s*lines/i.test(lower)
+    : /خطوط\s*(?:إنتاج|انتاج|تجميع)|خطين|multiple\s*lines|parallel\s*lines/i.test(lower)
     ? /خطين/.test(lower)
       ? 2
       : 3
@@ -1526,17 +1537,44 @@ export function tryParseLargeMultiDeptPromptOffline(
     ? 1
     : 0;
 
-  // Detect explicit stages/stations per line ("25 مرحلة في كل خط", "25 stages per line", "كل خط 25 مرحلة")
+  // Detect explicit stages/stations per line ("25 stages per line") OR total stations ("45 stations total")
   const stagesPerLineMatch =
     norm.match(/(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)\s*(?:في\s*كل\s*خط|لكل\s*خط|على\s*كل\s*خط|علي\s*كل\s*خط|per\s*line|each\s*line|\/\s*line)/i) ||
     norm.match(/(?:كل\s*خط|each\s*line)\s*(?:فيه|به|يحتوي|contains?|has|with)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|ماكين[ةه]|ماكينات|stages?|stations?|machines?)/i);
-  const rawStagesPerLine = stagesPerLineMatch ? Number(stagesPerLineMatch[1]) : undefined;
+  const totalStationsMatch = !stagesPerLineMatch
+    ? norm.match(/(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)(?:\s*(?:total|إجمالي|في\s*المجموع))?/i)
+    : null;
+  const rawTotalStations = totalStationsMatch ? Number(totalStationsMatch[1]) : undefined;
+  const rawStagesPerLine = stagesPerLineMatch
+    ? Number(stagesPerLineMatch[1])
+    : rawTotalStations !== undefined && numAssemblyLines >= 1
+    ? Math.max(1, Math.round(rawTotalStations / numAssemblyLines))
+    : undefined;
   const stagesPerLine = rawStagesPerLine !== undefined ? Math.max(1, Math.min(60, rawStagesPerLine)) : 0;
 
-  // Detect explicit worker count ("120 عامل", "120 workers")
-  const workersMatch = norm.match(/(\d{1,4})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
-  const rawWorkers = workersMatch ? Number(workersMatch[1]) : undefined;
+  // Detect explicit total machine count ("60 machines", "60 ماكينة") when stated separately from stations
+  const totalMachinesMatch = norm.match(/(\d{1,3})\s*(?:machines?|ماكين[ةه]|ماكينات|مكن[ةه]|مكنات)(?!\s*(?:per\s*line|لكل\s*خط|في\s*كل\s*خط))/i);
+  const rawTotalMachines = totalMachinesMatch ? Number(totalMachinesMatch[1]) : undefined;
+
+  // Detect explicit worker count ("120 workers" OR "8 operators per line")
+  const workersPerLineMatch = norm.match(
+    /(\d{1,3})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)\s*(?:في\s*كل\s*خط|لكل\s*خط|per\s*line|each\s*line|\/\s*line)/i
+  );
+  const workersMatch = workersPerLineMatch
+    ? null
+    : norm.match(/(\d{1,4})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
+  const rawWorkers = workersPerLineMatch
+    ? Number(workersPerLineMatch[1]) * Math.max(1, numAssemblyLines || 1)
+    : workersMatch
+    ? Number(workersMatch[1])
+    : undefined;
   const requestedWorkers = rawWorkers !== undefined ? Math.max(1, Math.min(500, rawWorkers)) : undefined;
+
+  // Detect explicit cycle time ("25 s cycle time", "cycle time 25s")
+  const cycleMatch =
+    norm.match(/(\d{1,4}(?:\.\d+)?)\s*(?:ثاني[ةه]|ثوان|seconds?|sec\b|s\b)\s*(?:cycle(?:\s*time)?)/i) ||
+    norm.match(/(?:cycle\s*time|زمن\s*الدور[ةه])\s*(?::|=|of|is)?\s*(\d{1,4}(?:\.\d+)?)\s*(?:ثاني[ةه]|ثوان|seconds?|sec\b|s\b)?/i);
+  const requestedCycleTimeSec = cycleMatch ? Math.max(1, Math.min(600, Number(cycleMatch[1]))) : undefined;
 
   // Detect explicit shift count ("3 ورديات", "3 shifts", "ورديتين")
   const shiftsMatch = norm.match(/(\d{1,2})\s*(?:وردي[ةه]|ورديات|shifts?)/i);
@@ -1582,14 +1620,15 @@ export function tryParseLargeMultiDeptPromptOffline(
     (numAssemblyLines > 0 ? 1 : 0);
 
   const isMegaPrompt =
-    (hallL >= 55 && (deptCount >= 1 || stagesPerLine >= 6)) ||
+    (hallL >= 55 && hallW >= 25 && (deptCount >= 1 || stagesPerLine >= 6)) ||
     deptCount >= 3 ||
     numAssemblyLines >= 2 ||
-    /مصنع\s*(?:كبير|متكامل|ضخم|رئيسي)|مخطط\s*مصنع|master\s*plan|mega\s*factory|whole\s*plant|multi[\s-]*department/i.test(
+    (rawTotalStations !== undefined && rawTotalStations > 40) ||
+    /مصنع\s*(?:كبير|متكامل|ضخم|رئيسي)|مخطط\s*مصنع|master\s*plan|mega\s*factory|whole\s*plant|large\s*plant|multi[\s-]*department/i.test(
       lower
     );
 
-  if (!isMegaPrompt || (deptCount < 1 && stagesPerLine < 4)) return null;
+  if (!isMegaPrompt || (deptCount < 1 && stagesPerLine < 4 && (rawTotalMachines ?? 0) < 10)) return null;
 
   // Size hall proportionally if dimensions weren't explicitly stated
   if (hallL < 50 || hallW < 30) {
@@ -1828,6 +1867,31 @@ export function tryParseLargeMultiDeptPromptOffline(
     }
   }
 
+  // If the user explicitly requested more total machines than line stations (e.g., "45 stations total, 60 machines"),
+  // place the remaining dedicated process machines in a north feeder machining bay so the requested machine count is honoured.
+  const preAuxZoneCount = items.filter((it) => it.layer.startsWith('zone_')).length;
+  const preAuxConvCount = items.filter((it) => it.layer === 'conveyor' || it.layer === 'roller_conveyor').length;
+  const preAuxRackCount = items.filter((it) => it.layer === 'rack').length;
+  const preAuxMachineCount = Math.max(0, items.length - preAuxZoneCount - preAuxConvCount - preAuxRackCount);
+  if (rawTotalMachines !== undefined && rawTotalMachines > preAuxMachineCount) {
+    const extraNeeded = Math.min(200, rawTotalMachines - preAuxMachineCount);
+    const cols = Math.max(4, Math.min(20, Math.floor((coreSpanX - 4) / 4.2)));
+    const stepX = Math.max(3.2, (coreSpanX - 4) / cols);
+    const auxStartY = Math.max(4.0, coreY0 - 2.0);
+    for (let m = 0; m < extraNeeded; m++) {
+      const col = m % cols;
+      const row = Math.floor(m / cols);
+      items.push({
+        label: isAr ? `ماكينة تغذية مساعدة ${m + 1}` : `Feeder Process Machine ${m + 1}`,
+        layer: 'cnc',
+        cx: Number((coreX0 + 2 + col * stepX).toFixed(1)),
+        cy: Number(Math.min(hallW - 4, auxStartY + row * 3.6).toFixed(1)),
+        w: 2.2,
+        h: 1.8,
+      });
+    }
+  }
+
   // Exact counts for headline replyText so it NEVER contradicts the build card below!
   const zoneCount = items.filter((it) => it.layer.startsWith('zone_')).length;
   const convCount = items.filter((it) => it.layer === 'conveyor' || it.layer === 'roller_conveyor').length;
@@ -1871,6 +1935,23 @@ export function tryParseLargeMultiDeptPromptOffline(
         : {}),
     });
   }
+  if (rawTotalStations !== undefined) {
+    const builtLineStations = linesCount * appliedStationsPerLine;
+    parameterAudit.push({
+      param: isAr ? 'إجمالي المحطات' : 'Total Stations',
+      requested: `${rawTotalStations}`,
+      applied: `${builtLineStations}`,
+      status: builtLineStations === rawTotalStations ? 'honoured' : 'clamped',
+    });
+  }
+  if (rawTotalMachines !== undefined) {
+    parameterAudit.push({
+      param: isAr ? 'إجمالي الماكينات' : 'Total Machines',
+      requested: `${rawTotalMachines}`,
+      applied: `${machineCount}`,
+      status: machineCount >= rawTotalMachines ? 'honoured' : 'clamped',
+    });
+  }
   if (rawWorkers !== undefined && requestedWorkers !== undefined) {
     parameterAudit.push({
       param: isAr ? 'العمال' : 'Workers',
@@ -1878,6 +1959,14 @@ export function tryParseLargeMultiDeptPromptOffline(
       applied: `${requestedWorkers}`,
       status: rawWorkers !== requestedWorkers ? 'clamped' : 'honoured',
       ...(rawWorkers !== requestedWorkers ? { reason: isAr ? 'الحد الأقصى 500 عامل' : 'Clamped to 500 workers max' } : {}),
+    });
+  }
+  if (requestedCycleTimeSec !== undefined) {
+    parameterAudit.push({
+      param: isAr ? 'زمن الدورة' : 'Cycle Time',
+      requested: `${requestedCycleTimeSec}s`,
+      applied: `${requestedCycleTimeSec}s`,
+      status: 'honoured',
     });
   }
   if (rawShifts !== undefined && requestedShifts !== undefined) {
@@ -1965,6 +2054,7 @@ export function tryParseLargeMultiDeptPromptOffline(
         workerCount: requestedWorkers,
         shiftCount: requestedShifts,
         targetUnitsPerShift: targetPerShiftForAction,
+        cycleTimeSec: requestedCycleTimeSec,
         items,
       },
       { type: 'run_simulation' },
@@ -1973,15 +2063,15 @@ export function tryParseLargeMultiDeptPromptOffline(
 }
 
 /**
- * Item 16: Detects vague/underspecified factory creation prompts (e.g. "عايز مصنع", "build a factory")
+ * Item 16: Detects vague/underspecified factory creation prompts (e.g. "عايز مصنع", "build me a line for my factory")
  * that carry no buildable numbers or equipment specs, so the assistant asks for missing parameters
- * instead of dumping the open project's report!
+ * instead of silently replacing the open project or dumping another project's report!
  */
 export function isAmbiguousFactoryBuildRequest(prompt: string): boolean {
   const norm = normalizePromptText(prompt).trim();
   if (!norm) return true;
   const hasWantFactory =
-    /(?:عايز|عاوز|أريد|اريد|محتاج|ابني|ابنِ|اعمل|صمم|انشئ|أنشئ|ممكن\s*تعمل|build|create|design|make|want|need|new)\s*(?:لي|لى|a|an|me\s+a)?\s*(?:مصنع|خط\s*(?:إنتاج|انتاج|تجميع)?|factory|plant|production\s*line|assembly\s*line)(?=$|[\s.,!؟?؛:()\-])/i.test(
+    /(?:عايز|عاوز|أريد|اريد|محتاج|ابني|ابنِ|اعمل|صمم|انشئ|أنشئ|ممكن\s*تعمل|build|create|design|make|want|need|new)\s*(?:لي|لى|a|an|me\s+a)?\s*(?:مصنع|خط(?:\s*(?:إنتاج|انتاج|تجميع))?|factory|plant|(?:(?:production|assembly|manufacturing)\s+)?line)(?=$|[\s.,!؟?؛:()\-])/i.test(
       norm
     );
   if (!hasWantFactory) return false;
@@ -1999,12 +2089,12 @@ function buildOfflineConsultantReply(
   validationIssues: ValidationIssue[],
   isAr: boolean
 ): ConsultantTurnOutcome {
-  // 0. Item 16: Ambiguous build request with no parameters -> ask for missing specs instead of printing another project's report!
+  // 0. Item 16: Ambiguous build request with no parameters -> ask for missing specs instead of replacing open project!
   if (isAmbiguousFactoryBuildRequest(userMessage)) {
     return {
       replyText: isAr
-        ? `أكيد! عشان أصمملك مصنع أو خط إنتاج دقيق فعلاً بدون افتراضات عشوائية، قولّي المواصفات دي:\n• **أبعاد الصالة** (الطول × العرض بالمتر، مثلاً 120×60م)\n• **عدد الخطوط وعدد المراحل في كل خط** (مثلاً 2 خط × 15 مرحلة)\n• **عدد العمال** و **عدد الورديات** (مثلاً 40 عامل، ورديتين)\n• **المستهدف الإنتاجي وفترته** (مثلاً 1,000 وحدة/وردية) ونوع المنتج أو الماكينات.`
-        : `I can build that for you — please share the missing parameters so I do not invent numbers or report on the currently open project:\n• **Hall dimensions** (L × W in meters, e.g. 120m × 60m)\n• **Number of lines & stages per line** (e.g. 2 lines × 15 stages)\n• **Workers & shifts** (e.g. 40 workers, 2 shifts)\n• **Target output & period** (e.g. 1,000 units/shift) and main equipment/product type.`,
+        ? `أكيد! عشان أصمملك مصنع أو خط إنتاج دقيق فعلاً بدون افتراضات عشوائية أو استبدال المشروع المفتوح، قولّي المواصفات دي:\n• **أبعاد الصالة** (الطول × العرض بالمتر، مثلاً 120×60م)\n• **عدد الخطوط وعدد المراحل في كل خط** (مثلاً 2 خط × 15 مرحلة)\n• **عدد العمال** و **عدد الورديات** (مثلاً 40 عامل، ورديتين)\n• **المستهدف الإنتاجي وفترته** (مثلاً 1,000 وحدة/وردية) ونوع المنتج أو الماكينات.`
+        : `I can build that for you — please share the missing parameters so I do not invent numbers or overwrite your currently open project:\n• **Hall dimensions** (L × W in meters, e.g. 120m × 60m)\n• **Number of lines & stages per line** (e.g. 2 lines × 15 stages)\n• **Workers & shifts** (e.g. 40 workers, 2 shifts)\n• **Target output & period** (e.g. 1,000 units/shift) and main equipment/product type.`,
       engineUsed: 'offline_smart',
     };
   }
@@ -2038,25 +2128,69 @@ function buildOfflineConsultantReply(
     const compiled = compileBlueprintToProject(bp);
     const hl = summarizeHighlights(bp, compiled);
 
-    // Item 6: Audit requested vs built parameters on single-line builds too (e.g. "100 stages" clamped to 40)
+    // Item 6 + User Retest #1: Audit EVERY explicitly requested parameter against the ACTUAL compiled project
     const parameterAudit: ParameterReconciliationEntry[] = [];
+    const reqLenMatch =
+      normPrompt.match(/(?:line|conveyor|belt|سير|خط)[^.,،\n]{0,35}?(\d{2,3}(?:\.\d+)?)\s*(?:m\b|meters?|متر)(?:\s*long\b)?/i) ||
+      normPrompt.match(/(\d{2,3}(?:\.\d+)?)\s*(?:m\b|meters?|متر)\s*(?:long\b|سير|خط|conveyor|belt)/i);
+    if (reqLenMatch) {
+      const reqLen = Number(reqLenMatch[1]);
+      const builtLineLen = compiled.productionLines[0]?.totalLengthM ?? compiled.factory.lengthM;
+      const lenOk = Math.abs(builtLineLen - reqLen) <= 2 || compiled.factory.lengthM >= reqLen;
+      parameterAudit.push({
+        param: isAr ? 'طول الخط / الصالة' : 'Line / Hall Length',
+        requested: `${reqLen}m`,
+        applied: `${builtLineLen}m (Hall ${compiled.factory.lengthM}×${compiled.factory.widthM}m)`,
+        status: lenOk ? 'honoured' : 'clamped',
+        ...(!lenOk
+          ? {
+              reason: isAr
+                ? `الطول المبني (${builtLineLen}م) يختلف عن المطلوب (${reqLen}م)`
+                : `Built line length (${builtLineLen}m) differs from requested (${reqLen}m)`,
+            }
+          : {}),
+      });
+    }
     const reqStageMatch = normPrompt.match(
       /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i
     );
     if (reqStageMatch) {
       const reqSt = Number(reqStageMatch[1]);
       const builtSt = compiled.stages.length;
-      const clamped = reqSt !== builtSt && reqSt > 40;
+      const mismatch = reqSt !== builtSt;
       parameterAudit.push({
         param: isAr ? 'المراحل' : 'Stages',
         requested: `${reqSt}`,
         applied: `${builtSt}`,
-        status: clamped ? 'clamped' : 'honoured',
-        ...(clamped
+        status: mismatch ? 'clamped' : 'honoured',
+        ...(mismatch
+          ? {
+              reason:
+                reqSt > 40
+                  ? isAr
+                    ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${builtSt} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
+                    : `Single-line builder max is 40 stages — clamped to ${builtSt} stages`
+                  : isAr
+                  ? `تم بناء ${builtSt} مرحلة بدلاً من ${reqSt}`
+                  : `Built ${builtSt} stages instead of requested ${reqSt}`,
+            }
+          : {}),
+      });
+    }
+    const reqWorkerMatch = normPrompt.match(/(\d{1,3})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
+    if (reqWorkerMatch) {
+      const reqW = Number(reqWorkerMatch[1]);
+      const builtW = compiled.workers.length;
+      parameterAudit.push({
+        param: isAr ? 'العمال' : 'Workers',
+        requested: `${reqW}`,
+        applied: `${builtW}`,
+        status: reqW === builtW ? 'honoured' : 'clamped',
+        ...(reqW !== builtW
           ? {
               reason: isAr
-                ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${builtSt} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
-                : `Single-line builder max is 40 stages — clamped to ${builtSt} stages`,
+                ? `تم تخصيص ${builtW} عامل بدلاً من ${reqW}`
+                : `Assigned ${builtW} workers instead of requested ${reqW}`,
             }
           : {}),
       });

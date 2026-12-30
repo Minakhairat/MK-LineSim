@@ -698,10 +698,10 @@ export function autoWireProjectForSimulation(project: ProjectData, forceSequenti
 export function autoFixProjectIssues(project: ProjectData): ProjectData {
   const { updated } = autoWireProjectForSimulation(project);
 
-  // 0. Ensure valid factory dimensions & shifts first
-  if (!Number.isFinite(updated.factory.lengthM) || updated.factory.lengthM < 10) updated.factory.lengthM = 30;
-  if (!Number.isFinite(updated.factory.widthM) || updated.factory.widthM < 8) updated.factory.widthM = 20;
-  if (!Number.isFinite(updated.factory.heightM) || updated.factory.heightM < 3) updated.factory.heightM = 6;
+  // 0. Ensure valid factory dimensions & shifts first (respect valid small cells >= 4m × 4m)
+  if (!Number.isFinite(updated.factory.lengthM) || updated.factory.lengthM < 4) updated.factory.lengthM = 12;
+  if (!Number.isFinite(updated.factory.widthM) || updated.factory.widthM < 4) updated.factory.widthM = 8;
+  if (!Number.isFinite(updated.factory.heightM) || updated.factory.heightM < 2.5) updated.factory.heightM = 6;
 
   if (!Number.isFinite(updated.simulationConfig.durationSec) || updated.simulationConfig.durationSec < 60) {
     updated.simulationConfig.durationSec = 28800;
@@ -947,11 +947,11 @@ export function autoFixProjectIssues(project: ProjectData): ProjectData {
     maxX += shiftX;
     maxZ += shiftZ;
   }
-  if (Number.isFinite(maxX) && maxX + 1.2 > updated.factory.lengthM) {
-    updated.factory.lengthM = Math.ceil(maxX + 2.0);
+  if (Number.isFinite(maxX) && maxX + 0.1 > updated.factory.lengthM) {
+    updated.factory.lengthM = Math.ceil(maxX + 0.5);
   }
-  if (Number.isFinite(maxZ) && maxZ + 1.2 > updated.factory.widthM) {
-    updated.factory.widthM = Math.ceil(maxZ + 2.0);
+  if (Number.isFinite(maxZ) && maxZ + 0.1 > updated.factory.widthM) {
+    updated.factory.widthM = Math.ceil(maxZ + 0.5);
   }
 
   const fL = updated.factory.lengthM;

@@ -254,12 +254,19 @@ export function validateProject(project: ProjectData): ValidationIssue[] {
 
   // 4. Stages & Routing checks
   if (stages.length === 0) {
+    const hasEquip = layoutObjects.some(
+      (o) => o.kind === 'machine' || o.kind === 'workstation' || o.kind === 'conveyor'
+    );
     issues.push({
       id: 'val_no_stages',
       severity: 'error',
       code: 'NO_PRODUCTION_STAGES',
-      message: 'No production stages linked yet. Click "Auto-Wire Line" to connect conveyors/stations.',
-      messageAr: 'لا توجد مراحل إنتاج مربوطة بعد. اضغط "ربط تلقائي للمحاكاة" لتوصيل السير والمحطات.',
+      message: hasEquip
+        ? 'No production stages linked yet. Click "Auto-Wire Line" to connect conveyors/stations.'
+        : 'No production stages or machines placed yet. Click "Open Layout & Equipment" to add machines or conveyors.',
+      messageAr: hasEquip
+        ? 'لا توجد مراحل إنتاج مربوطة بعد. اضغط "ربط تلقائي للخط" لتوصيل السيور والمحطات.'
+        : 'لا توجد مراحل إنتاج أو معدات بعد. اضغط "فتح التخطيط والمعدات" لإضافة الماكينات أو السيور.',
       targetType: 'stage',
     });
   }

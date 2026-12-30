@@ -130,6 +130,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 
 function ForceCrashProbe() {
   if (
+    import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('__force_crash') === '1'
   ) {
@@ -140,7 +141,7 @@ function ForceCrashProbe() {
 
 createRoot(document.getElementById('root')!).render(
   <AppErrorBoundary>
-    <ForceCrashProbe />
+    {import.meta.env.DEV ? <ForceCrashProbe /> : null}
     <App />
   </AppErrorBoundary>
 );
