@@ -377,7 +377,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   theme: 'light',
-  language: 'en',
+  language: (() => {
+    try {
+      const saved = typeof window !== 'undefined' ? window.localStorage.getItem('mk_linesim_language') : null;
+      const lang: AppLanguage = saved === 'ar' ? 'ar' : 'en';
+      if (typeof document !== 'undefined') {
+        document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+        document.documentElement.lang = lang;
+      }
+      return lang;
+    } catch {
+      return 'en' as AppLanguage;
+    }
+  })(),
   saveStatus: 'saved',
   lastSavedAt: null,
   toastMessage: null,
@@ -438,6 +450,17 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       } catch {
         // Ignore storage quota or private-mode localStorage errors
+      }
+
+      const bootLang = get().language;
+      if (typeof document !== 'undefined') {
+        document.documentElement.dir = bootLang === 'ar' ? 'rtl' : 'ltr';
+        document.documentElement.lang = bootLang;
+      }
+      syncManifestLanguage(bootLang);
+      if (bootLang === 'ar') {
+        activeProj = localizeSampleProject(activeProj, bootLang);
+        list = list.map((p) => (p.id === activeProj.id ? activeProj : localizeSampleProject(p, bootLang)));
       }
 
       const engine = new DiscreteEventSimulationEngine(activeProj);
@@ -501,6 +524,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   setLanguage: (language) => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('mk_linesim_language', language);
+      }
+    } catch {
+      // ignore private-mode storage errors
+    }
     if (typeof document !== 'undefined') {
       document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
       document.documentElement.lang = language;
@@ -1636,7 +1666,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const curProject = get().project;
     const result = finalizeSimulationResult(
       curProject,
-      stampGeneratedInputs(simEngine.buildResult(), curProject)
+      stampGeneratedInputs(simEngine.buildResult(), curProject),
+      {
+        skipReplications: true,
+        skipReason:
+          'Live playback stopped early on the UI thread; single-seed result reported without multi-replication 95% CI. Use Run Full Shift for replicated confidence intervals.',
+      }
     );
     const snap = simEngine.getSnapshot();
     writeSimCheckpoint(null);
@@ -1730,7 +1765,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       const curProject = get().project;
       const result = finalizeSimulationResult(
         curProject,
-        stampGeneratedInputs(snap.result ?? simEngine.buildResult(), curProject)
+        stampGeneratedInputs(snap.result ?? simEngine.buildResult(), curProject),
+        {
+          skipReplications: true,
+          skipReason:
+            'Live playback completed on the UI thread; single-seed result reported without multi-replication 95% CI. Use Run Full Shift for replicated confidence intervals.',
+        }
       );
       set((s) => ({
         simSnapshot: { ...snap, result },

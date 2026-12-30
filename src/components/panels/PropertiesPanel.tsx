@@ -1324,14 +1324,36 @@ export const PropertiesPanel: React.FC = () => {
       {!selectedObj && !selectedWorker && !selectedZone && (
         <div className="flex flex-col gap-4 p-4">
           <div>
-            <div className="text-[11px] font-semibold text-neutral-500 mb-2">{t.labels.simulationParams}</div>
+            <div className="flex items-center justify-between gap-1 mb-2">
+              <div className="text-[11px] font-semibold text-neutral-500">{t.labels.simulationParams}</div>
+              <div className="flex items-center gap-1">
+                {[
+                  { sec: 28800, lbl: '8h' },
+                  { sec: 86400, lbl: '24h' },
+                  { sec: 604800, lbl: '7d' },
+                ].map((hp) => (
+                  <button
+                    key={hp.sec}
+                    type="button"
+                    onClick={() => updateSimConfig({ durationSec: hp.sec })}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border ${
+                      Math.abs(project.simulationConfig.durationSec - hp.sec) < 60
+                        ? 'border-red-600 bg-red-600 text-white'
+                        : 'border-neutral-300 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                    }`}
+                  >
+                    {hp.lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               {numInput(
-                t.labels.shiftDurationSec,
+                language === 'ar' ? 'أفق المحاكاة (ث)' : 'Simulation Horizon (s)',
                 project.simulationConfig.durationSec,
                 false,
                 (v) => updateSimConfig({ durationSec: Math.max(60, Math.round(v)) }),
-                600,
+                3600,
                 60
               )}
               {numInput(

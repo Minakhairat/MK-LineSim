@@ -12,6 +12,7 @@ import type { MonteCarloReport } from '../engineering/monteCarloEngine';
 import type { FleetLogisticsReport } from '../engineering/fleetLogisticsEngine';
 import type { PlantCalibrationReport } from '../engineering/calibrationEngine';
 import { buildRunProvenanceMetadata, MODELLING_LIMITS_EN, VALIDATION_STATUS_EN } from './appVersion';
+import { containsArabicText, shapeTextForPdf } from './pdfArabicShaper';
 
 async function loadJsPdf() {
   const mod = await import('jspdf');
@@ -1130,6 +1131,23 @@ export async function buildKpiPdfDocument(
   const maxW = pw - margin * 2;
   let y = 14;
 
+  // Detect any Arabic text across project, factory, bottleneck, or stages -> load embedded Unicode TTF (no Latin-1 garbage!)
+  const hasArabicInDoc =
+    containsArabicText(project.name) ||
+    containsArabicText(project.factoryName) ||
+    containsArabicText(k.bottleneckStageName || '') ||
+    result.stageAnalytics.some((sa) => containsArabicText(sa.stageName));
+
+  let pdfFont = 'helvetica';
+  if (hasArabicInDoc) {
+    const { DEJAVU_ARABIC_TTF_BASE64 } = await import('./pdfArabicFontBase64');
+    doc.addFileToVFS('DejaVuSansArabic.ttf', DEJAVU_ARABIC_TTF_BASE64);
+    doc.addFont('DejaVuSansArabic.ttf', 'DejaVuArabic', 'normal');
+    doc.addFont('DejaVuSansArabic.ttf', 'DejaVuArabic', 'bold');
+    pdfFont = 'DejaVuArabic';
+  }
+  const prep = (s: string) => (hasArabicInDoc ? shapeTextForPdf(s) : s);
+
   const ensureSpace = (needMm: number) => {
     if (y + needMm > ph - 14) {
       doc.addPage();
@@ -1139,22 +1157,27 @@ export async function buildKpiPdfDocument(
 
   const addHeading = (text: string) => {
     ensureSpace(10);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
+    doc.setFont(pdfFont, 'bold');
+    doc.setFontSize(10.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(text, margin, y);
-    y += 1.5;
+    const lines = doc.splitTextToSize(prep(text), maxW) as string[];
+    for (const ln of lines) {
+      doc.text(ln, margin, y);
+      y += 4.2;
+    }
+    y -= 2.5;
     doc.setDrawColor(203, 213, 225);
     doc.line(margin, y, pw - margin, y);
     y += 4.5;
   };
 
-  const addWrapped = (text: string, fontSize = 8.5, bold = false, rgb: [number, number, number] = [30, 41, 59]) => {
-    doc.setFont('helvetica', bold ? 'bold' : 'normal');
+  const addWrapped = (text: string, fontSize = 8.4, bold = false, rgb: [number, number, number] = [30, 41, 59]) => {
+    doc.setFont(pdfFont, bold ? 'bold' : 'normal');
     doc.setFontSize(fontSize);
     doc.setTextColor(rgb[0], rgb[1], rgb[2]);
-    const lines = doc.splitTextToSize(text, maxW) as string[];
-    const step = fontSize * 0.42;
+    // Wrap on safe width (-2mm safety cushion so glyph advance rounding never clips at right margin)
+    const lines = doc.splitTextToSize(prep(text), Math.max(40, maxW - 2)) as string[];
+    const step = fontSize * 0.44;
     for (const ln of lines) {
       ensureSpace(step + 1);
       doc.text(ln, margin, y);
@@ -1163,20 +1186,20 @@ export async function buildKpiPdfDocument(
     y += 1.2;
   };
 
-  // Title Banner
+  // Title Banner (strictly bounded within margins on both Portrait A4 and Landscape A4)
   doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, pw, 18, 'F');
+  doc.rect(0, 0, pw, 20, 'F');
   doc.setFillColor(220, 38, 38);
-  doc.rect(0, 18, pw, 1.2, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(13);
+  doc.rect(0, 20, pw, 1.2, 'F');
+  doc.setFont(pdfFont, 'bold');
+  doc.setFontSize(11.5);
   doc.setTextColor(255, 255, 255);
-  doc.text('MK LineSim — Consultancy KPI, OEE & Provenance Report (Selectable Text)', margin, 11);
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.text('MK LineSim — Consultancy KPI, OEE & Provenance Report', margin, 9.5);
+  doc.setFont(pdfFont, 'normal');
+  doc.setFontSize(7.8);
   doc.setTextColor(203, 213, 225);
-  doc.text(`App v${prov.appVersion}  |  Generated: ${prov.generatedAt}`, pw - margin, 11, { align: 'right' });
-  y = 24;
+  doc.text(`App v${prov.appVersion}  |  Generated: ${prov.generatedAt}`, margin, 15.8);
+  y = 26;
 
   // Beta limits disclosure
   addWrapped(`NOTICE: ${betaLimitsText(false)}`, 8, true, [146, 64, 14]);
@@ -1185,7 +1208,7 @@ export async function buildKpiPdfDocument(
   addHeading('1. Provenance & Audit Trail');
   addWrapped(
     `Project: ${project.name}  |  Factory: ${project.factoryName} (${project.factory.lengthM}m x ${project.factory.widthM}m x ${project.factory.heightM}m)`,
-    8.5,
+    8.4,
     true
   );
   addWrapped(
@@ -1201,7 +1224,7 @@ export async function buildKpiPdfDocument(
   if ((prov.droppedItemCount ?? 0) > 0) {
     addWrapped(
       `Partial CAD Import Record: ${prov.droppedItemCount} object(s) dropped; accepted in writing: ${prov.acceptedDropCount ?? 0}.`,
-      8.5,
+      8.4,
       true,
       [153, 27, 27]
     );
@@ -1212,11 +1235,18 @@ export async function buildKpiPdfDocument(
   if (rep && rep.replications > 1) {
     addWrapped(
       `Replicated Good Units (N=${rep.replications}, Base Seed ${rep.baseSeed}): ${rep.goodUnitsMean.toFixed(1)} +/- ${rep.goodUnitsCi95HalfWidth.toFixed(2)} units (95% CI) | Range: ${rep.goodUnitsMin.toFixed(0)}-${rep.goodUnitsMax.toFixed(0)} | P10=${rep.goodUnitsP10.toFixed(1)}, P50=${rep.goodUnitsP50.toFixed(1)}, P90=${rep.goodUnitsP90.toFixed(1)}`,
-      9,
+      8.6,
       true
     );
     addWrapped(
       `Replicated OEE: ${rep.oeeMean.toFixed(1)}% +/- ${rep.oeeCi95HalfWidth.toFixed(2)}% (95% CI)  |  Replicated Good Throughput: ${rep.throughputMean.toFixed(1)} +/- ${rep.throughputCi95HalfWidth.toFixed(2)} u/hr  |  Replicated Lead Time: ${rep.leadTimeMeanSec.toFixed(1)}s +/- ${rep.leadTimeCi95HalfWidth.toFixed(1)}s`
+    );
+  } else if (result.replicatedSummarySkippedReason) {
+    addWrapped(
+      `Single-Seed Basis Disclosure: ${result.replicatedSummarySkippedReason}`,
+      8.2,
+      true,
+      [146, 64, 14]
     );
   }
   addWrapped(
@@ -1230,7 +1260,7 @@ export async function buildKpiPdfDocument(
     `Line Balance (Static Route Property, NOT run efficiency) = ${k.lineEfficiencyPct.toFixed(1)}% | Worker Util = ${k.workerUtilizationPct.toFixed(1)}% | Machine Util = ${k.machineUtilizationPct.toFixed(1)}% | Bottleneck = ${k.bottleneckStageName || `None (${k.bottleneckReasonEn || 'no units produced'})`}`
   );
   if (k.capacityGapReasonEn) {
-    addWrapped(`Capacity & Constraint Audit: ${k.capacityGapReasonEn}`, 8.5, false, [146, 64, 14]);
+    addWrapped(`Capacity & Constraint Audit: ${k.capacityGapReasonEn}`, 8.4, false, [146, 64, 14]);
   }
   if ((k.reworkCapHits ?? 0) > 0) {
     const capStages = result.stageAnalytics
@@ -1239,7 +1269,7 @@ export async function buildKpiPdfDocument(
       .join(', ');
     addWrapped(
       `Rework Pass Limit Audit: ${k.reworkCapHits} unit(s) stopped at configured maxReworkPasses=${k.maxReworkPasses ?? 2}${capStages ? ` — ${capStages}` : ''}.`,
-      8.5,
+      8.4,
       false,
       [146, 64, 14]
     );
@@ -1253,12 +1283,12 @@ export async function buildKpiPdfDocument(
   const qual = k.qualityPct ?? 0;
   addWrapped(
     `OEE = ${oee.toFixed(1)}%  |  Availability (A) = ${avail.toFixed(1)}% (OEE availability, time-based: Operating / Scheduled Time)`,
-    9,
+    8.6,
     true
   );
   addWrapped(
     `Performance (P) = ${perf.toFixed(1)}% (Bottleneck Ideal Work / Operating Time${k.performanceAnomaly ? ' [ANOMALY >100.05%]' : ''})  |  Quality (Q) = ${qual.toFixed(1)}% (Good / Total Processed)`,
-    9,
+    8.6,
     true
   );
   if (k.singleProductOeeNoteEn) {
@@ -1279,29 +1309,50 @@ export async function buildKpiPdfDocument(
       `Little's Law Audit (Calendar Window): Reported Avg WIP = ${ll.reportedAvgWip.toFixed(2)} units | Implied (lambda_cal x LT) = ${ll.impliedWipFromGoodRate.toFixed(2)} units | Boundary Residual: ${unfinNote} | Scrap WIP Share = ${ll.scrapWipSharePct.toFixed(1)}%`
     );
   }
-  addWrapped(
-    `Economics Basis: Annual Net Profit = ${formatCurrency(econ.annualNetProfit, econ.config.currency)} | Unit Cost = ${formatCurrency(econ.unitProductionCost, econ.config.currency)} | ${econ.isDefaultEconomics ? 'DEFAULT ECONOMICS (no project economics configured)' : 'Project-configured economics'}`
-  );
+  if (econ.isDefaultEconomics) {
+    addWrapped(
+      'Economics Basis: Not Configured (no project economics entered — configure selling price, labor & overhead in Decision Lab to compute annual net profit and unit cost).',
+      8.3,
+      false,
+      [146, 64, 14]
+    );
+  } else {
+    addWrapped(
+      `Economics Basis: Annual Net Profit = ${formatCurrency(econ.annualNetProfit, econ.config.currency)} | Unit Cost = ${formatCurrency(econ.unitProductionCost, econ.config.currency)} | Project-configured economics`
+    );
+  }
 
-  // Stage Performance Table (Selectable Text)
+  // Stage Performance Table (Selectable Text — responsive column widths strictly bounded inside maxW)
   addHeading('4. Stage Performance Breakdown');
-  const colX = [margin, margin + 52, margin + 68, margin + 84, margin + 98, margin + 116, margin + 134, margin + 150, margin + 168, margin + 186, margin + 204];
+  const colWeights = [0.29, 0.06, 0.06, 0.06, 0.075, 0.075, 0.06, 0.075, 0.075, 0.075, 0.095];
+  const colWidths = colWeights.map((w) => w * maxW);
+  const colX: number[] = [];
+  let runX = margin;
+  for (const cw of colWidths) {
+    colX.push(runX);
+    runX += cw;
+  }
   const headers = ['Stage', 'In', 'Done', 'Scrap', 'Cyc(s)', 'Wait(s)', 'MaxQ', 'Util%', 'Blk%', 'OEE%', 'Role'];
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFont(pdfFont, 'bold');
+  doc.setFontSize(7.4);
   doc.setTextColor(15, 23, 42);
   ensureSpace(7);
   headers.forEach((h, idx) => {
-    if (colX[idx] < pw - margin) doc.text(h, colX[idx], y);
+    doc.text(h, colX[idx], y);
   });
   y += 4;
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.6);
+  doc.setFont(pdfFont, 'normal');
+  doc.setFontSize(7.2);
+  const stageColMaxW = Math.max(20, colWidths[0] - 2);
   for (const sa of result.stageAnalytics) {
-    ensureSpace(5);
+    const stageLines = (doc.splitTextToSize(prep(sa.stageName), stageColMaxW) as string[]).slice(0, 2);
+    const rowH = Math.max(4.4, stageLines.length * 3.6 + 1.0);
+    ensureSpace(rowH + 1);
     doc.setTextColor(sa.isBottleneck ? 185 : 30, sa.isBottleneck ? 28 : 41, sa.isBottleneck ? 28 : 59);
-    const vals = [
-      sa.stageName.slice(0, 28),
+    stageLines.forEach((ln, li) => {
+      doc.text(ln, colX[0], y + li * 3.5);
+    });
+    const numVals = [
       String(sa.enteredCount),
       String(sa.completedCount),
       String(sa.scrapCount),
@@ -1311,12 +1362,12 @@ export async function buildKpiPdfDocument(
       `${sa.utilizationPct.toFixed(1)}%`,
       `${sa.blockedPct.toFixed(1)}%`,
       `${(sa.oeePct ?? 0).toFixed(1)}%`,
-      sa.isBottleneck ? 'BOTTLENECK' : '-',
+      sa.isBottleneck ? 'BN' : '-',
     ];
-    vals.forEach((v, idx) => {
-      if (colX[idx] < pw - margin) doc.text(v, colX[idx], y);
+    numVals.forEach((v, idx) => {
+      doc.text(v, colX[idx + 1], y);
     });
-    y += 4.3;
+    y += rowH;
   }
 
   // Finding 34: Explicitly state per-batch capacity basis for collect-batch stages
@@ -1340,10 +1391,10 @@ export async function buildKpiPdfDocument(
   // Validation Status, Independent Review & Structural Modelling Limits Disclosure (Step 10)
   addHeading('5. Validation Status, Independent Review & Structural Modelling Limits');
   for (const vs of VALIDATION_STATUS_EN) {
-    addWrapped(`- ${vs}`, 7.6, false, [120, 53, 15]);
+    addWrapped(`- ${vs}`, 7.5, false, [120, 53, 15]);
   }
   for (const lim of MODELLING_LIMITS_EN) {
-    addWrapped(`- ${lim}`, 7.6, false, [71, 85, 105]);
+    addWrapped(`- ${lim}`, 7.5, false, [71, 85, 105]);
   }
 
   return doc;
@@ -1372,6 +1423,8 @@ export function buildKpiCsv(
   const headlineGoodVal: string | number = hasRep ? rep!.goodUnitsMean.toFixed(1) : k.goodUnits;
   const headlineGoodBasis = hasRep
     ? `Mean of N=${rep!.replications} replications (+/- ${rep!.goodUnitsCi95HalfWidth.toFixed(2)} 95% CI; primary seed ${prov.seed}: ${k.goodUnits})`
+    : result.replicatedSummarySkippedReason
+    ? `Primary seed ${prov.seed} (${result.replicatedSummarySkippedReason})`
     : `Primary seed ${prov.seed}`;
 
   const rows: Array<[string, string, string | number, string, string]> = [
@@ -1393,7 +1446,9 @@ export function buildKpiCsv(
     ['Flow', 'Bottleneck Stage', k.bottleneckStageName || 'None', '-', k.bottleneckStageName ? 'Most-loaded stage ranking' : (k.bottleneckReasonEn || 'No units produced')],
     ['Utilization', 'Worker Utilization', k.workerUtilizationPct.toFixed(1), '%', 'Scheduled window'],
     ['Utilization', 'Machine Utilization', k.machineUtilizationPct.toFixed(1), '%', 'Scheduled window'],
-    ['Economics', 'Annual Net Profit', econ.annualNetProfit.toFixed(2), econ.config.currency, econ.isDefaultEconomics ? 'DEFAULT ECONOMICS' : 'Project economics'],
+    econ.isDefaultEconomics
+      ? ['Economics', 'Annual Net Profit', 'Not Configured', '-', 'No project economics configured — enter cost/price parameters in Decision Lab']
+      : ['Economics', 'Annual Net Profit', econ.annualNetProfit.toFixed(2), econ.config.currency, 'Project-configured economics'],
   ];
 
   if ((k.reworkCapHits ?? 0) > 0) {
@@ -1422,6 +1477,14 @@ export function buildKpiCsv(
       ['Replicated', 'Good Units 95% CI Half-Width', rep.goodUnitsCi95HalfWidth.toFixed(2), 'units', `P10=${rep.goodUnitsP10.toFixed(1)} P50=${rep.goodUnitsP50.toFixed(1)} P90=${rep.goodUnitsP90.toFixed(1)}`],
       ['Replicated', 'OEE Mean', rep.oeeMean.toFixed(1), '%', `95% CI +/- ${rep.oeeCi95HalfWidth.toFixed(2)}%`]
     );
+  } else if (result.replicatedSummarySkippedReason) {
+    rows.push([
+      'Replicated',
+      'Replications (N)',
+      1,
+      'run',
+      result.replicatedSummarySkippedReason,
+    ]);
   }
 
   rows.push(

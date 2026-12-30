@@ -219,6 +219,17 @@ export function isLikelyTitleBlockText(text: string): boolean {
   if (/^\/\//.test(t)) return true;
   // Pure single CJK character or punctuation noise
   if (/^[\u4e00-\u9fff\s]{1,12}$/.test(t)) return true;
+  // Prose sentences / question notes / commentary annotations (e.g. "Jen teksto simpla, cxu ne?")
+  if (/[?!؟]/.test(t)) return true;
+  if (
+    /[,;]/.test(t) &&
+    t.split(/\s+/).length >= 3 &&
+    !/(?:press|weld|cnc|mill|lathe|oven|paint|epoxy|pack|test|qc|assembly|station|line|conveyor|belt|rack|warehouse|office|zone|bay|dock|ماكين|مكبس|لحام|خط|سير|مخزن|محط)/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
   if (TITLE_BLOCK_RE.test(t)) return true;
   if (CAD_ENTITY_OR_CALLOUT_RE.test(t)) return true;
   return false;
@@ -1077,11 +1088,11 @@ export function buildProjectFromCadGeometry(params: {
 
   const rawBoxes = dedup.kept;
 
-  const marginM = 2.0;
   const rawSpanXM = (maxX - minX) * scale;
   const rawSpanYM = (maxY - minY) * scale;
 
-  // Identify outer building boundary wall / paper frame / hall outline
+  // Identify outer building boundary wall / paper frame / hall outline FIRST so we know whether
+  // the drawing already defines its true perimeter walls (0m extra margin) vs floating equipment (+2m clearance).
   const boundaryIndices = new Set<number>();
   if (rawBoxes.length >= 2) {
     rawBoxes.forEach((b, i) => {
@@ -1099,12 +1110,16 @@ export function buildProjectFromCadGeometry(params: {
     });
   }
 
+  const hasExplicitBoundary = boundaryIndices.size > 0;
+  const marginM = params.explicitHallDims || hasExplicitBoundary ? 0 : 2.0;
+  const snapSpan = (v: number) => (Math.abs(v - Math.round(v)) <= 0.15 ? Math.round(v) : Math.ceil(v));
+
   const hallLengthM = params.explicitHallDims
-    ? Math.max(4, Math.min(600, Math.ceil(params.explicitHallDims.lengthM)))
-    : Math.max(4, Math.min(600, Math.ceil(rawSpanXM + marginM * 2)));
+    ? Math.max(4, Math.min(600, snapSpan(params.explicitHallDims.lengthM)))
+    : Math.max(4, Math.min(600, snapSpan(rawSpanXM + marginM * 2)));
   const hallWidthM = params.explicitHallDims
-    ? Math.max(4, Math.min(400, Math.ceil(params.explicitHallDims.widthM)))
-    : Math.max(4, Math.min(400, Math.ceil(rawSpanYM + marginM * 2)));
+    ? Math.max(4, Math.min(400, snapSpan(params.explicitHallDims.widthM)))
+    : Math.max(4, Math.min(400, snapSpan(rawSpanYM + marginM * 2)));
 
   // Uniform fit-scale so oversized CAD drawings scale proportionally instead of clamping onto walls
   const useDirectHallCoords =
@@ -1458,7 +1473,7 @@ export function buildProjectFromCadGeometry(params: {
   product.name = `${name} Unit`;
   product.code = 'CAD-01';
   product.dimensions = { length: 0.45, width: 0.4, height: 0.35 };
-  product.targetQuantity = 500;
+  product.targetQuantity = 450;
   product.routingMode = isLargeMultiDept ? 'manual' : 'auto';
   product.routeStageIds = stages.map((s) => s.id);
   product.entryStageIds = stages.length > 0 ? [stages[0].id] : [];
@@ -1499,15 +1514,6 @@ export function buildProjectFromCadGeometry(params: {
     );
     warningsEn.push(
       `Scale/size alert: computed drawing span (${Math.round(rawHallSpanL)}m × ${Math.round(rawHallSpanW)}m) exceeded the 600m × 400m hall limit and was scaled down to ${hallLengthM}m × ${hallWidthM}m (${Math.round(fitScale * 100)}%). Verify drawing units or PDF scale before relying on this layout.`
-    );
-  }
-
-  if (unitWasGuessed) {
-    warningsAr.push(
-      `تنبيه المقياس: الملف لا يحتوي على وحدة رسم صريحة — تم تقدير الوحدة كـ "${unit}" (أبعاد ${hallLengthM}م × ${hallWidthM}م). لو المخطط بوحدة أخرى (متر/سم/مم/قدم)، اختر الوحدة واضغط "إعادة الاستيراد".`
-    );
-    warningsEn.push(
-      `Scale notice: drawing had no explicit unit header — inferred "${unit}" (${hallLengthM}m × ${hallWidthM}m). If the drawing uses another unit (m/cm/mm/ft), select the unit and click Re-import.`
     );
   }
 
@@ -1664,6 +1670,7 @@ export function buildProjectFromCadGeometry(params: {
     ...base,
     id: uid('proj'),
     name,
+    factoryName: name,
     description:
       format === 'ai_master_plan'
         ? `Built by AI Master-Plan Architect (${machineItems.length} machines, ${conveyors.length} conveyors, ${zones.length} zones).`
@@ -1681,6 +1688,11 @@ export function buildProjectFromCadGeometry(params: {
       columns,
       openings: hallOpenings,
       blueprintUnderlay: params.blueprintUnderlay,
+    },
+    simulationConfig: {
+      ...base.simulationConfig,
+      arrivalIntervalSec: 55,
+      maxPlannedUnits: 450,
     },
     layoutObjects,
     stages,
@@ -1703,6 +1715,22 @@ export function buildProjectFromCadGeometry(params: {
 
   // Run 1-pass auto-fix on normal lines; for large multi-department master plans keep parallel lines decoupled
   const project = isLargeMultiDept ? rawProject : autoFixProjectIssues(rawProject);
+
+  // Build scale & perimeter notices AFTER autoFixProjectIssues using the final hall size so header and notes NEVER contradict each other
+  if (unitWasGuessed) {
+    const noticeAr = `تنبيه المقياس: الملف لا يحتوي على وحدة رسم صريحة — تم تقدير الوحدة كـ "${unit}" (أبعاد ${project.factory.lengthM}م × ${project.factory.widthM}م). لو المخطط بوحدة أخرى (متر/سم/مم/قدم)، اختر الوحدة واضغط "إعادة الاستيراد".`;
+    const noticeEn = `Scale notice: drawing had no explicit unit header — inferred "${unit}" (${project.factory.lengthM}m × ${project.factory.widthM}m). If the drawing uses another unit (m/cm/mm/ft), select the unit and click Re-import.`;
+    warningsAr.unshift(noticeAr);
+    warningsEn.unshift(noticeEn);
+    project.importNotes = [`CAD_UNIT_INFERRED: ${noticeEn}`, ...(project.importNotes || [])];
+  }
+  if (!hasExplicitBoundary && !params.explicitHallDims && marginM > 0) {
+    const perimAr = `ملاحظة الهوامش: لا يوجد حائط خارجي مرسوم؛ تم إضافة ${marginM}م خلوص من كل جانب حول نطاق المعدات (${Math.round(rawSpanXM)}م × ${Math.round(rawSpanYM)}م ← ${project.factory.lengthM}م × ${project.factory.widthM}م).`;
+    const perimEn = `Perimeter note: no outer wall outline detected; added ${marginM}m clearance per side around equipment span (${Math.round(rawSpanXM)}m × ${Math.round(rawSpanYM)}m -> ${project.factory.lengthM}m × ${project.factory.widthM}m).`;
+    warningsAr.push(perimAr);
+    warningsEn.push(perimEn);
+    project.importNotes = [...(project.importNotes || []), `CAD_PERIMETER_CLEARANCE: ${perimEn}`];
+  }
 
   const headerNoteAr =
     format === 'ai_master_plan'

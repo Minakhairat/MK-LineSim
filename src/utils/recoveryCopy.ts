@@ -43,7 +43,11 @@ export function detectRecoveryLanguage(): 'en' | 'ar' {
     return 'ar';
   }
   try {
-    if (typeof window !== 'undefined' && window.localStorage.getItem('mk_linesim_lang') === 'ar') {
+    if (
+      typeof window !== 'undefined' &&
+      (window.localStorage.getItem('mk_linesim_language') === 'ar' ||
+        window.localStorage.getItem('mk_linesim_lang') === 'ar')
+    ) {
       return 'ar';
     }
   } catch {

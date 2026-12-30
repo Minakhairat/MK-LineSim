@@ -802,6 +802,60 @@ export function compileBlueprintToProject(raw: AiLineBlueprint): ProjectData {
     }
   }
 
+  // Honor explicit totalWorkers when fewer operators than stations (e.g., "10 stations, 2 operators"):
+  // partition all stages across the exact requested worker count so every stage is staffed without inflating headcount.
+  if (
+    raw.totalWorkers !== undefined &&
+    Number.isFinite(raw.totalWorkers) &&
+    raw.totalWorkers >= 1 &&
+    Math.round(raw.totalWorkers) < stageList.length &&
+    workers.length > Math.round(raw.totalWorkers)
+  ) {
+    const exactCount = Math.max(1, Math.round(raw.totalWorkers));
+    const roamingWorkers: WorkerDefinition[] = [];
+    for (let wi = 0; wi < exactCount; wi++) {
+      const assignedIds: string[] = [];
+      for (let si = 0; si < stageList.length; si++) {
+        if (Math.floor((si * exactCount) / stageList.length) === wi) {
+          assignedIds.push(stageList[si].id);
+        }
+      }
+      if (assignedIds.length === 0) assignedIds.push(stageList[wi % stageList.length].id);
+      const anchorStage = stageList.find((s) => s.id === assignedIds[0]) || stageList[0];
+      const anchorObj = objects.find((o) => anchorStage.assignedObjectIds.includes(o.id)) || objects[0];
+      const placement = anchorObj
+        ? computeStationSidePlacement(anchorObj, wi % 2 === 0 ? 'south' : 'north', {
+            lengthM: factoryL,
+            widthM: factoryW,
+          })
+        : { position: { x: 6 + wi * 3, z: lineZ + 1.8 }, rotationDeg: 180 };
+      roamingWorkers.push({
+        id: `wrk_${wi + 1}`,
+        label: `W-${String(wi + 1).padStart(2, '0')}`,
+        name: `Multi-Stage Operator #${wi + 1} (${assignedIds.length} stages)`,
+        position: {
+          x: Number(Math.max(1, Math.min(factoryL - 1, placement.position.x)).toFixed(2)),
+          y: 0,
+          z: Number(Math.max(1, Math.min(factoryW - 1, placement.position.z)).toFixed(2)),
+        },
+        rotation: placement.rotationDeg,
+        rotationDeg: placement.rotationDeg,
+        placementSide: wi % 2 === 0 ? 'south' : 'north',
+        assignedStageIds: assignedIds,
+        assignedStationId: anchorObj?.id,
+        assignedTo: anchorObj?.id,
+        skillCategory: 'Multi-Skilled Operator',
+        skillLevel: 4,
+        efficiencyFactor: 1.0,
+        walkingSpeedMps: 1.25,
+        shiftId: 'shift_main',
+        color: '#1D4ED8',
+      });
+    }
+    workers.length = 0;
+    workers.push(...roamingWorkers);
+  }
+
   const routeStageIds = stageList.map((s) => s.id);
   const targetUnits = Math.max(10, Math.round(Number(raw.targetDailyUnits) || 500));
   const releaseTargetWithScrap = Math.ceil(targetUnits * (1 + totalLineScrap + 0.03));
@@ -993,7 +1047,9 @@ export function compileBlueprintToProject(raw: AiLineBlueprint): ProjectData {
         id: 'line_ai_main',
         name: raw.projectName || 'AI Main Line',
         type: 'straight',
-        totalLengthM: Math.max(8, Math.round(lastObj.geometry.position.x - firstObj.geometry.position.x + 2)),
+        totalLengthM: isSharedBelt
+          ? Math.max(8, Math.round(Number(raw.sharedConveyorLengthM) || lastObj.geometry.position.x - firstObj.geometry.position.x + 2))
+          : Math.max(8, Math.round(lastObj.geometry.position.x - firstObj.geometry.position.x + 2)),
         totalWidthM: 4,
         conveyorHeightM: 0.85,
         conveyorSpeedMps: isSharedBelt ? raw.sharedConveyorSpeedMps || 0.18 : 0.25,

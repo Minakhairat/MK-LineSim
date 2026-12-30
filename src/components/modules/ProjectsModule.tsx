@@ -605,6 +605,9 @@ export const ProjectsModule: React.FC = () => {
                     <div className="text-[11px] text-neutral-500 font-mono-tabular truncate">
                       {p.factory.lengthM}m × {p.factory.widthM}m · {p.stages.length} {t.projects.stagesLabel}
                     </div>
+                    <div className="text-[10px] text-neutral-400 font-mono-tabular truncate">
+                      {p.updatedAt ? new Date(p.updatedAt).toLocaleString(isAr ? 'ar-EG' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''} · #{p.id.slice(-6)}
+                    </div>
                   </div>
                   <div
                     className="flex items-center gap-0.5 shrink-0"

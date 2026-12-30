@@ -257,6 +257,7 @@ export type AiAppCommand =
       workerCount?: number;
       shiftCount?: number;
       targetUnitsPerShift?: number;
+      cycleTimeSec?: number;
       items: AiMasterPlanItem[];
     }
   | {
@@ -570,14 +571,85 @@ export async function executeAiCommands(
           }
         }
 
-        // Honor requested workerCount (distributing operators cleanly across active stages/machines)
+        // Honor explicit requested cycleTimeSec (e.g. "25 s cycle time")
+        if (cmd.cycleTimeSec && Number.isFinite(Number(cmd.cycleTimeSec)) && Number(cmd.cycleTimeSec) >= 1) {
+          const reqCt = Math.max(1, Math.min(600, Number(cmd.cycleTimeSec)));
+          const loadSec = Number(Math.min(2, reqCt * 0.1).toFixed(2));
+          const unloadSec = Number(Math.min(2, reqCt * 0.1).toFixed(2));
+          const procSec = Number(Math.max(0.5, reqCt - loadSec - unloadSec).toFixed(2));
+          for (const st of compiled.stages) {
+            st.processingTimeSec = procSec;
+            st.loadingTimeSec = loadSec;
+            st.unloadingTimeSec = unloadSec;
+          }
+          for (const obj of compiled.layoutObjects) {
+            if (obj.kind === 'machine' || obj.kind === 'workstation') {
+              obj.operations.processingTimeSec = procSec;
+              obj.operations.loadingTimeSec = loadSec;
+              obj.operations.unloadingTimeSec = unloadSec;
+            }
+          }
+          if (!cmd.targetUnitsPerShift) {
+            compiled.simulationConfig.arrivalIntervalSec = Number(Math.max(2, reqCt).toFixed(2));
+            const schedSec = Math.max(3600, compiled.simulationConfig.durationSec * 0.9375);
+            const achievable = Math.max(10, Math.floor((schedSec / reqCt) * 0.9));
+            compiled.simulationConfig.maxPlannedUnits = achievable;
+            if (compiled.products[0]) compiled.products[0].targetQuantity = achievable;
+          }
+        }
+
+        // Preserve exact requested hall dimensions (never pad +4m over user-specified master plan)
+        compiled.factory.lengthM = hallL;
+        compiled.factory.widthM = hallW;
+
+        // Honor requested workerCount (both upscaling and downscaling cleanly across active stages/machines)
         if (cmd.workerCount && Number.isFinite(Number(cmd.workerCount)) && Number(cmd.workerCount) >= 1) {
           const reqWorkers = Math.max(1, Math.min(500, Math.round(Number(cmd.workerCount))));
           const shiftCnt = compiled.simulationConfig.shifts.length;
           const workerShiftId = shiftCnt > 1 ? '' : compiled.simulationConfig.shifts[0]?.id || 'shift_1';
           const stagePool = compiled.stages;
           const machineObjs = compiled.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation');
-          if (stagePool.length > 0 && reqWorkers > compiled.workers.length) {
+          if (stagePool.length > 0 && reqWorkers < compiled.workers.length) {
+            const trimmed = [];
+            for (let wi = 0; wi < reqWorkers; wi++) {
+              const assignedIds: string[] = [];
+              for (let si = 0; si < stagePool.length; si++) {
+                if (Math.floor((si * reqWorkers) / stagePool.length) === wi) {
+                  assignedIds.push(stagePool[si].id);
+                }
+              }
+              if (assignedIds.length === 0) assignedIds.push(stagePool[wi % stagePool.length].id);
+              const anchorStage = stagePool.find((s) => s.id === assignedIds[0]) || stagePool[0];
+              const hostObj =
+                compiled.layoutObjects.find((o) => anchorStage.assignedObjectIds.includes(o.id)) ||
+                machineObjs[wi % Math.max(1, machineObjs.length)];
+              const wx = hostObj
+                ? Math.max(1, Math.min(hallL - 1, hostObj.geometry.position.x))
+                : Math.max(1, Math.min(hallL - 1, 4 + (wi % 20) * 2));
+              const wz = hostObj
+                ? Math.max(1, Math.min(hallW - 1, hostObj.geometry.position.z + (wi % 2 === 0 ? 1.35 : -1.35)))
+                : Math.max(1, Math.min(hallW - 1, 4 + Math.floor(wi / 20) * 3));
+              trimmed.push({
+                id: `wrk_mp_${wi + 1}`,
+                name: `Operator ${wi + 1}`,
+                label: `W${wi + 1}`,
+                color: '#2563EB',
+                assignedStageIds: assignedIds,
+                assignedStationId: hostObj?.id,
+                assignedTo: hostObj?.id,
+                placementSide: (wi % 2 === 0 ? 'south' : 'north') as 'south' | 'north',
+                position: { x: Number(wx.toFixed(2)), y: 0, z: Number(wz.toFixed(2)) },
+                rotation: wi % 2 === 0 ? 180 : 0,
+                rotationDeg: wi % 2 === 0 ? 180 : 0,
+                shiftId: workerShiftId,
+                skillCategory: 'General Operator',
+                skillLevel: 3,
+                efficiencyFactor: 1,
+                walkingSpeedMps: 1.2,
+              });
+            }
+            compiled.workers = trimmed;
+          } else if (stagePool.length > 0 && reqWorkers > compiled.workers.length) {
             for (let wi = compiled.workers.length; wi < reqWorkers; wi++) {
               const st = stagePool[wi % stagePool.length];
               const hostObj =

@@ -61,15 +61,15 @@ test('Package 5 (Item 3): SVG import honours declared units & viewBox and explic
   const m0 = resUnitless.project.layoutObjects.find((o) => o.kind === 'machine' || o.kind === 'workstation')!;
   assert.ok(Math.abs(m0.geometry.dimensions.length - 1.2) < 0.1, `Expected 1.2m machine, got ${m0.geometry.dimensions.length}`);
 
-  // 50,000 x 30,000 mm SVG still imports at ~54 x 34 m
+  // 50,000 x 30,000 mm SVG with explicit wall boundary imports at true 50 x 30 m (no +2m/side inflation)
   const svg50k = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50000 30000">
     <rect id="wall" x="0" y="0" width="50000" height="30000" />
     <rect id="m1" x="5000" y="5000" width="4000" height="2500" />
     <rect id="m2" x="15000" y="5000" width="4000" height="2500" />
   </svg>`;
   const res50k = parseSvgToProject(svg50k, 'Plant_50k.svg');
-  assert.equal(res50k.project.factory.lengthM, 54);
-  assert.equal(res50k.project.factory.widthM, 34);
+  assert.equal(res50k.project.factory.lengthM, 50);
+  assert.equal(res50k.project.factory.widthM, 30);
 });
 
 test('Package 5 (Item 4): PDF scale resolution distinguishes explicit SCALE 1:500, user override, and UNSCALED fallback', () => {

@@ -663,9 +663,14 @@ export interface StageAnalytics {
   breakdownAndMaintenancePartialLossSec?: number;
   /** Time (sec) all stage servers were stopped by flow constraints (blocked or starved). */
   flowBlockedOrStarvedStoppageSec?: number;
-  /** Legacy alias for breakdownAndMaintenanceStoppageSec (breakdowns & maintenance only). */
+  /**
+   * @deprecated Back-compat alias for `breakdownAndMaintenanceStoppageSec` (breakdowns & maintenance only; excludes blocking/starving).
+   * Retained for schema compatibility with earlier saved projects and benchmark tests.
+   */
   completeStoppageTimeSec?: number;
-  /** Legacy alias for breakdownAndMaintenancePartialLossSec (breakdowns & maintenance only). */
+  /**
+   * @deprecated Back-compat alias for `breakdownAndMaintenancePartialLossSec` (breakdowns & maintenance only).
+   */
   partialCapacityLossTimeSec?: number;
   propagatedDownTimeSec?: number;
   batchesCompleted?: number;
@@ -785,6 +790,10 @@ export interface SimulationKPIs {
   actualProduction: number;
   goodUnits: number;
   defectiveUnits: number;
+  /** Whole-run [0, T] counts preserved before warm-up window slicing so mass conservation audits compare matching horizons. */
+  wholeRunActualProduction?: number;
+  wholeRunGoodUnits?: number;
+  wholeRunDefectiveUnits?: number;
   productionAttainmentPct: number;
   hourlyOutput: number;
   unitsPerShift: number;
@@ -983,6 +992,8 @@ export interface SimulationResult {
   steadyStateSummary?: SteadyStateWarmupSummary;
   /** Replicated multi-seed study summary (N replications, mean ± 95% CI, P10/P50/P90) so client headlines never expose an uncontextualized single realisation. */
   replicatedSummary?: ReplicatedStudySummary;
+  /** Set whenever automatic post-run replication was skipped (e.g. >150,000 events or interactive main-thread completion) so UI/PDF/CSV disclose single-seed basis explicitly. */
+  replicatedSummarySkippedReason?: string;
   /** Full provenance & audit trail stamped on every run and exported to every PDF and CSV. */
   provenanceRecord?: RunProvenanceRecord;
   stageAnalytics: StageAnalytics[];

@@ -274,18 +274,35 @@ try {
       if (keyInput) {
         await keyInput.type('AIzaSyTestKeyNeverPersistToLocalStorage');
         await sleep(300);
+        // Clear the input and verify neither localStorage nor sessionStorage retains the key
+        await pg.evaluate(() => {
+          const inp = document.querySelector('[data-testid="ai-gemini-key-input"]');
+          if (inp) {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            setter?.call(inp, '');
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        });
+        await sleep(250);
       }
     }
-    const localAfterType = await pg.evaluate(() => window.localStorage.getItem('mk_linesim_gemini_api_key'));
+    const storageAfterUse = await pg.evaluate(() => ({
+      localKey: window.localStorage.getItem('mk_linesim_gemini_api_key'),
+      sessionKey: window.sessionStorage.getItem('mk_linesim_gemini_api_key'),
+      sessionLen: window.sessionStorage.length,
+    }));
     await pg.close();
-    if (localAfterType !== null) {
-      throw new Error(`API key leaked into localStorage after typing: ${localAfterType}`);
+    if (storageAfterUse.localKey !== null) {
+      throw new Error(`API key leaked into localStorage after typing: ${storageAfterUse.localKey}`);
     }
-    return 'localStorage key=null (before & after key entry), sessionStorage empty when unused';
+    if (storageAfterUse.sessionKey) {
+      throw new Error(`API key remained in sessionStorage after clearing input: ${storageAfterUse.sessionKey}`);
+    }
+    return `localStorage key=null, sessionStorage clean after use (len=${storageAfterUse.sessionLen})`;
   });
 
   // -------------------------------------------------------------------------
-  // G-16: Run-in-progress beforeunload guard (LIVE browser event test, not regex)
+  // G-16: Run-in-progress beforeunload guard + non-blocking Stop (no 3s UI freeze)
   // -------------------------------------------------------------------------
   await runCheck('G-16', 'run-in-progress-guard', async () => {
     const { pg } = await newCleanPage();
@@ -313,15 +330,19 @@ try {
       throw new Error('beforeunload guard did NOT prevent navigation while simulation was running');
     }
 
-    // Stop simulation and verify guard disarms
+    // Stop simulation and verify guard disarms promptly without a multi-second main-thread freeze
+    const tStop = Date.now();
     await pg.click('button[title="Stop"], button[aria-label="Stop"]');
-    await sleep(300);
     const preventedAfterStop = await checkBeforeUnload();
+    const stopMs = Date.now() - tStop;
     await pg.close();
     if (preventedAfterStop) {
       throw new Error('beforeunload guard stayed armed after simulation stopped');
     }
-    return 'beforeunload live-verified: idle=false, running=true, stopped=false';
+    if (stopMs > 1500) {
+      throw new Error(`Stop button froze main thread for ${stopMs}ms (expected < 1500ms)`);
+    }
+    return `beforeunload live-verified: idle=false, running=true, stopped=false (Stop responded in ${stopMs}ms)`;
   });
 
   // -------------------------------------------------------------------------
@@ -634,7 +655,7 @@ try {
   });
 
   // -------------------------------------------------------------------------
-  // B-06: Arabic toggle renders Arabic text in header & nav at 1600x813 and 390x844
+  // B-06: Arabic toggle renders Arabic text AND survives full page reload
   // -------------------------------------------------------------------------
   await runCheck('B-06', 'arabic-toggle-switches-the-interface', async () => {
     for (const [w, h] of [[1600, 813], [390, 844]]) {
@@ -642,29 +663,43 @@ try {
       await openFreshApp(pg);
       await clickButtonByText(pg, 'العربية');
       await sleep(600);
-      const state = await pg.evaluate(() => ({
-        lang: document.documentElement.lang,
-        dir: document.documentElement.dir,
-        headerText: document.querySelector('header')?.innerText || '',
-        headerAria: [...document.querySelectorAll('header [aria-label], header [title]')]
-          .map((el) => `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`)
-          .join(' '),
-        navText: [...document.querySelectorAll('nav, aside')].map((el) => el.innerText).join(' '),
-        mainText: document.querySelector('main')?.innerText || '',
-      }));
-      await pg.close();
-      const hasArHeaderText = /[\u0600-\u06FF]/.test(state.headerText);
-      const hasArHeaderAria = /[\u0600-\u06FF]/.test(state.headerAria);
-      const hasArNav = /[\u0600-\u06FF]/.test(state.navText);
-      const hasArMain = /[\u0600-\u06FF]/.test(state.mainText);
-      const headerOk = w >= 768 ? hasArHeaderText : hasArHeaderAria || hasArHeaderText;
-      if (state.lang !== 'ar' || state.dir !== 'rtl' || !headerOk || !hasArNav || !hasArMain) {
-        throw new Error(
-          `At ${w}x${h}: lang="${state.lang}", dir="${state.dir}", headerText=${hasArHeaderText}, headerAria=${hasArHeaderAria}, nav=${hasArNav}, main=${hasArMain}`
-        );
+      const readUiState = () =>
+        pg.evaluate(() => ({
+          lang: document.documentElement.lang,
+          dir: document.documentElement.dir,
+          headerText: document.querySelector('header')?.innerText || '',
+          headerAria: [...document.querySelectorAll('header [aria-label], header [title]')]
+            .map((el) => `${el.getAttribute('aria-label') || ''} ${el.getAttribute('title') || ''}`)
+            .join(' '),
+          navText: [...document.querySelectorAll('nav, aside')].map((el) => el.innerText).join(' '),
+          mainText: document.querySelector('main')?.innerText || '',
+        }));
+      const assertArabicState = (state, label) => {
+        const hasArHeaderText = /[\u0600-\u06FF]/.test(state.headerText);
+        const hasArHeaderAria = /[\u0600-\u06FF]/.test(state.headerAria);
+        const hasArNav = /[\u0600-\u06FF]/.test(state.navText);
+        const hasArMain = /[\u0600-\u06FF]/.test(state.mainText);
+        const headerOk = w >= 768 ? hasArHeaderText : hasArHeaderAria || hasArHeaderText;
+        if (state.lang !== 'ar' || state.dir !== 'rtl' || !headerOk || !hasArNav || !hasArMain) {
+          throw new Error(
+            `${label} at ${w}x${h}: lang="${state.lang}", dir="${state.dir}", headerText=${hasArHeaderText}, headerAria=${hasArHeaderAria}, nav=${hasArNav}, main=${hasArMain}`
+          );
+        }
+      };
+
+      const beforeReload = await readUiState();
+      assertArabicState(beforeReload, 'Before reload');
+
+      if (w === 1600) {
+        await pg.reload({ waitUntil: 'networkidle0', timeout: 30000 });
+        await pg.waitForSelector('header', { timeout: 15000 });
+        await sleep(700);
+        const afterReload = await readUiState();
+        assertArabicState(afterReload, 'After reload');
       }
+      await pg.close();
     }
-    return 'lang=ar, dir=rtl, Arabic text verified in header, nav & main at 1600x813 and 390x844';
+    return 'lang=ar, dir=rtl, Arabic text verified at 1600x813 (including reload persistence) and 390x844';
   });
 
   // -------------------------------------------------------------------------
@@ -748,23 +783,38 @@ try {
 
     // 1. Real AutoCAD 2000 binary DWG
     const dwgRes = await uploadAndReadReply(SAMPLE_DWG);
-    if (!dwgRes.grew || !/\d+\s*(?:machines|stages)/i.test(dwgRes.cardText + dwgRes.tailText)) {
+    const dwgAll = dwgRes.cardText + '\n' + dwgRes.tailText;
+    if (!dwgRes.grew || !/\d+\s*(?:machines|stages)/i.test(dwgAll)) {
       await pg.close();
       throw new Error(`DWG upload did not produce build card (grew=${dwgRes.grew}): "${dwgRes.tailText.slice(0, 220)}"`);
+    }
+    if (!/(?:unit:|scale|inferred|explicit|m\s*[×x])/i.test(dwgAll)) {
+      await pg.close();
+      throw new Error(`DWG upload reply did not state scale/unit basis: "${dwgAll.slice(0, 220)}"`);
     }
 
     // 2. Real vector PDF floorplan
     const pdfRes = await uploadAndReadReply(PLANT_PDF);
-    if (!pdfRes.grew || !/\d+\s*(?:machines|stages)/i.test(pdfRes.cardText + pdfRes.tailText)) {
+    const pdfAll = pdfRes.cardText + '\n' + pdfRes.tailText;
+    if (!pdfRes.grew || !/\d+\s*(?:machines|stages)/i.test(pdfAll)) {
       await pg.close();
       throw new Error(`PDF upload did not produce build card (grew=${pdfRes.grew}): "${pdfRes.tailText.slice(0, 220)}"`);
+    }
+    if (!/(?:unit:|scale|inferred|explicit|m\s*[×x])/i.test(pdfAll)) {
+      await pg.close();
+      throw new Error(`PDF upload reply did not state scale/unit basis: "${pdfAll.slice(0, 220)}"`);
     }
 
     // 3. Partial DXF (hatches_2.dxf) -> must block Run Full Shift until accepted in writing
     const dxfRes = await uploadAndReadReply(HATCHES_DXF);
-    if (!dxfRes.grew || !/\d+\s*(?:machines|stages)/i.test(dxfRes.cardText + dxfRes.tailText)) {
+    const dxfAll = dxfRes.cardText + '\n' + dxfRes.tailText;
+    if (!dxfRes.grew || !/\d+\s*(?:machines|stages)/i.test(dxfAll)) {
       await pg.close();
       throw new Error(`DXF upload did not produce build card (grew=${dxfRes.grew}): "${dxfRes.tailText.slice(0, 220)}"`);
+    }
+    if (!/(?:unit:|scale|inferred|explicit|m\s*[×x])/i.test(dxfAll)) {
+      await pg.close();
+      throw new Error(`DXF upload reply did not state scale/unit basis: "${dxfAll.slice(0, 220)}"`);
     }
 
     await pg.evaluate(() => {
@@ -803,7 +853,7 @@ try {
     if (!/Demonstration on flagged geometry|Accepted partial import drops/i.test(analyticsText)) {
       throw new Error('Analytics did NOT label post-acceptance run as "Demonstration on flagged geometry"');
     }
-    return `DWG+PDF+DXF uploaded; blocked (${dialogText.slice(0, 45).replace(/\s+/g, ' ')}) -> accepted in writing -> flagged label verified`;
+    return `DWG+PDF+DXF uploaded with scale basis; blocked (${dialogText.slice(0, 45).replace(/\s+/g, ' ')}) -> accepted in writing -> flagged label verified`;
   });
 
   // -------------------------------------------------------------------------
@@ -849,54 +899,207 @@ try {
   });
 
   // -------------------------------------------------------------------------
-  // B-10: Recovery screen rendered LIVE in Chromium via ?__force_crash=1
+  // B-10: Production strips ?__force_crash=1; DEV server renders EN & AR Recovery Screen
   // -------------------------------------------------------------------------
   await runCheck('B-10', 'recovery-screen-is-actionable', async () => {
-    const { pg } = await newCleanPage();
-    await pg.goto(`${BASE_URL}?__force_crash=1`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await pg.waitForSelector('[data-testid="runtime-recovery-screen"]', { timeout: 15000 });
-    await sleep(400);
+    // 1. Production build MUST ignore ?__force_crash=1 (no crash probe shipped in dist/)
+    const { pg: prodPg } = await newCleanPage();
+    await prodPg.goto(`${BASE_URL}?__force_crash=1`, { waitUntil: 'networkidle0', timeout: 30000 });
+    await prodPg.waitForSelector('header', { timeout: 15000 });
+    const prodCrashed = await prodPg.$('[data-testid="runtime-recovery-screen"]');
+    await prodPg.close();
+    if (prodCrashed) {
+      throw new Error('Production build rendered runtime-recovery-screen for ?__force_crash=1 (crash probe must be DEV-only)');
+    }
 
-    const initial = await pg.evaluate(() => {
-      const root = document.querySelector('[data-testid="runtime-recovery-screen"]');
-      const text = root?.innerText || '';
-      const buttons = [...(root?.querySelectorAll('button') || [])].map((b) => b.innerText.trim());
-      return { text, buttons };
+    // 2. Spin up a short-lived Vite DEV server on an ephemeral free port to verify live Recovery Screen in EN & AR
+    const net = await import('node:net');
+    const devPort = await new Promise((resolve, reject) => {
+      const s = net.createServer();
+      s.once('error', reject);
+      s.listen(0, '127.0.0.1', () => {
+        const addr = s.address();
+        const p = typeof addr === 'object' && addr ? addr.port : PORT + 17;
+        s.close(() => resolve(p));
+      });
     });
+    const devUrl = `http://127.0.0.1:${devPort}${BASE_PATH}`;
+    const viteBin = path.resolve(ROOT, 'node_modules/.bin/vite');
+    const devSrv = spawn(viteBin, ['--port', String(devPort), '--strictPort', '--host', '127.0.0.1'], {
+      cwd: ROOT,
+      env: { ...process.env, VITE_BASE_PATH: BASE_PATH },
+      stdio: 'ignore',
+    });
+    try {
+      await waitForServer(devUrl, 25000);
 
-    // Must be single-language (English default -> zero Arabic characters mixed into sentences/buttons)
-    if (/[\u0600-\u06FF]/.test(initial.text)) {
-      await pg.close();
-      throw new Error(`Mixed Arabic/English text found on live English Recovery Screen: "${initial.text.slice(0, 160)}"`);
-    }
-    if (!/survive|preserved/i.test(initial.text)) {
-      await pg.close();
-      throw new Error(`Live Recovery Screen missing Reload safety reassurance: "${initial.text.slice(0, 160)}"`);
-    }
-    if (/deletes?.*local project library/i.test(initial.text)) {
-      await pg.close();
-      throw new Error('Clear Cache confirmation warning should appear AFTER clicking Clear Cache, not before');
-    }
+      // 2a. English live Recovery Screen
+      const { pg } = await newCleanPage();
+      await pg.goto(`${devUrl}?__force_crash=1`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await pg.waitForSelector('[data-testid="runtime-recovery-screen"]', { timeout: 45000 });
+      await sleep(400);
 
-    // Click Clear Cache -> warning + confirm button MUST appear before wiping anything
-    await clickButtonByText(pg, 'Clear Cache');
+      const initial = await pg.evaluate(() => {
+        const root = document.querySelector('[data-testid="runtime-recovery-screen"]');
+        const text = root?.innerText || '';
+        const buttons = [...(root?.querySelectorAll('button') || [])].map((b) => b.innerText.trim());
+        return { text, buttons };
+      });
+      if (/[\u0600-\u06FF]/.test(initial.text)) {
+        await pg.close();
+        throw new Error(`Mixed Arabic/English text found on live English Recovery Screen: "${initial.text.slice(0, 160)}"`);
+      }
+      if (!/survive|preserved/i.test(initial.text)) {
+        await pg.close();
+        throw new Error(`Live Recovery Screen missing Reload safety reassurance: "${initial.text.slice(0, 160)}"`);
+      }
+      if (/deletes?.*local project library/i.test(initial.text)) {
+        await pg.close();
+        throw new Error('Clear Cache confirmation warning should appear AFTER clicking Clear Cache, not before');
+      }
+
+      await clickButtonByText(pg, 'Clear Cache');
+      await sleep(300);
+      const afterClearClick = await pg.evaluate(() => {
+        const root = document.querySelector('[data-testid="runtime-recovery-screen"]');
+        return {
+          text: root?.innerText || '',
+          buttons: [...(root?.querySelectorAll('button') || [])].map((b) => b.innerText.trim()),
+        };
+      });
+      if (!/deletes?.*local project library|delete.*library/i.test(afterClearClick.text)) {
+        await pg.close();
+        throw new Error(`Live Recovery Screen did not show Clear Cache library deletion warning: "${afterClearClick.text.slice(0, 200)}"`);
+      }
+      if (!afterClearClick.buttons.some((b) => /cancel/i.test(b))) {
+        await pg.close();
+        throw new Error(`Live Recovery Screen missing Cancel button after Clear Cache click: ${JSON.stringify(afterClearClick.buttons)}`);
+      }
+
+      // 2b. Arabic live Recovery Screen (verify dir=rtl, real Arabic text, 2-step Clear Cache)
+      await pg.evaluate(() => {
+        window.localStorage.setItem('mk_linesim_language', 'ar');
+        document.documentElement.lang = 'ar';
+        document.documentElement.dir = 'rtl';
+      });
+      await pg.goto(`${devUrl}?__force_crash=1`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await pg.waitForSelector('[data-testid="runtime-recovery-screen"]', { timeout: 30000 });
+      await sleep(400);
+      const arInitial = await pg.evaluate(() => {
+        const root = document.querySelector('[data-testid="runtime-recovery-screen"]');
+        return {
+          dir: root?.getAttribute('dir') || '',
+          text: root?.innerText || '',
+          buttons: [...(root?.querySelectorAll('button') || [])].map((b) => b.innerText.trim()),
+        };
+      });
+      await pg.close();
+
+      if (arInitial.dir !== 'rtl' || !/[\u0600-\u06FF]/.test(arInitial.text)) {
+        throw new Error(`Arabic Recovery Screen failed RTL/Arabic check: dir="${arInitial.dir}", text="${arInitial.text.slice(0, 120)}"`);
+      }
+      return `Prod ignores ?__force_crash=1; DEV live DOM verified in EN & AR (2-step Clear Cache: ${afterClearClick.buttons.join(' | ')})`;
+    } finally {
+      devSrv.kill('SIGTERM');
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // B-11: Simulation Horizon presets (1 Week) & Blank Factory blocked modal actions
+  // -------------------------------------------------------------------------
+  await runCheck('B-11', 'horizon-ui-and-blocked-modal-action', async () => {
+    const { pg } = await newCleanPage();
+    await openFreshApp(pg);
+
+    // 1. Open Simulation Inspector -> click VISIBLE 1 Week (7d) horizon preset -> verify 604800s
+    await clickButtonByText(pg, 'Simulation');
+    await sleep(600);
+    const clickedWeek = await pg.evaluate(() => {
+      const btns = [...document.querySelectorAll('[data-testid="horizon-preset-604800"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (!btns.length) return false;
+      btns[0].scrollIntoView({ block: 'center', inline: 'nearest' });
+      btns[0].click();
+      return true;
+    });
+    if (!clickedWeek) {
+      await pg.close();
+      throw new Error('Simulation Inspector missing visible 1 Week (7d) horizon preset button');
+    }
     await sleep(300);
-    const afterClearClick = await pg.evaluate(() => {
-      const root = document.querySelector('[data-testid="runtime-recovery-screen"]');
+    const horizonVal = await pg.evaluate(() => {
+      const inps = [...document.querySelectorAll('[data-testid="sim-horizon-sec-input"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      return inps.length ? Number(inps[0].value) : 0;
+    });
+    if (horizonVal !== 604800) {
+      await pg.close();
+      throw new Error(`Expected horizon input 604800 after clicking 1 Week preset, got ${horizonVal}`);
+    }
+
+    // 2. Switch to Projects (visible nav button) -> Create Blank -> Run Full Shift -> verify blocked dialog
+    const clickedProjects = await pg.evaluate(() => {
+      const btns = [...document.querySelectorAll('nav button, button')].filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !b.disabled && b.innerText.trim() === 'Projects';
+      });
+      if (!btns.length) return false;
+      btns[0].click();
+      return true;
+    });
+    if (!clickedProjects) {
+      await pg.close();
+      throw new Error('Visible Projects nav button not found');
+    }
+    await pg.waitForFunction(
+      () =>
+        [...document.querySelectorAll('button')].some((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && !b.disabled && /Create Blank/i.test(b.innerText || '');
+        }),
+      { timeout: 8000 }
+    );
+    await pg.evaluate(() => {
+      const btn = [...document.querySelectorAll('button')].find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !b.disabled && /Create Blank/i.test(b.innerText || '');
+      });
+      btn?.scrollIntoView({ block: 'center', inline: 'nearest' });
+      btn?.click();
+    });
+    try {
+      await pg.waitForFunction(
+        () => !/Desert Air Cooler/i.test(document.querySelector('header')?.innerText || ''),
+        { timeout: 10000 }
+      );
+    } catch (err) {
+      const diag = await pg.evaluate(() => ({
+        header: document.querySelector('header')?.innerText || '',
+        cards: [...document.querySelectorAll('[data-testid^="project-card-"]')].map((c) => c.innerText.slice(0, 60)),
+      }));
+      await pg.close();
+      throw new Error(`Header stayed on Desert Air Cooler after Create Blank: ${JSON.stringify(diag)} (${err.message})`);
+    }
+    await sleep(300);
+    await pg.click('button[title="Run Full Shift"], button[aria-label="Run Full Shift"]');
+    await pg.waitForSelector('[data-testid="sim-blocked-dialog"]', { timeout: 10000 });
+    const modalCheck = await pg.evaluate(() => {
+      const dlg = document.querySelector('[data-testid="sim-blocked-dialog"]');
+      if (!dlg) return null;
       return {
-        text: root?.innerText || '',
-        buttons: [...(root?.querySelectorAll('button') || [])].map((b) => b.innerText.trim()),
+        text: dlg.innerText,
+        hasOpenLayout: Boolean(dlg.querySelector('[data-testid="blocked-dialog-open-layout"]')),
       };
     });
     await pg.close();
-
-    if (!/deletes?.*local project library|delete.*library/i.test(afterClearClick.text)) {
-      throw new Error(`Live Recovery Screen did not show Clear Cache library deletion warning: "${afterClearClick.text.slice(0, 200)}"`);
+    if (!modalCheck || !modalCheck.hasOpenLayout) {
+      throw new Error(`Blank factory blocked modal missing actionable Open Layout button: ${JSON.stringify(modalCheck)}`);
     }
-    if (!afterClearClick.buttons.some((b) => /cancel/i.test(b))) {
-      throw new Error(`Live Recovery Screen missing Cancel button after Clear Cache click: ${JSON.stringify(afterClearClick.buttons)}`);
-    }
-    return `Live DOM recovery screen verified: single-language, Reload reassurance, 2-step Clear Cache warning (${afterClearClick.buttons.join(' | ')})`;
+    return '1 Week (604800s) horizon preset & blank-project blocked modal action verified';
   });
 } finally {
   if (browser) await browser.close().catch(() => {});

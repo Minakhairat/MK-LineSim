@@ -323,7 +323,7 @@ export const AnalyticsModule: React.FC = () => {
               data-testid="replicated-ci-provenance-banner"
               className="rounded-lg border border-indigo-200 dark:border-indigo-900 bg-indigo-50/70 dark:bg-indigo-950/30 p-3 flex flex-col gap-2 text-xs"
             >
-              {rep && rep.replications > 1 && (
+              {rep && rep.replications > 1 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-semibold text-indigo-950 dark:text-indigo-100">
                     {isAr
@@ -343,7 +343,16 @@ export const AnalyticsModule: React.FC = () => {
                     ({isAr ? `البذرة الأساسية ${rep.baseSeed}: ${k.goodUnits}` : `Seed #${rep.baseSeed}: ${k.goodUnits}`})
                   </div>
                 </div>
-              )}
+              ) : result.replicatedSummarySkippedReason ? (
+                <div
+                  data-testid="single-seed-disclosure"
+                  className="text-[11px] font-medium text-amber-800 dark:text-amber-200"
+                >
+                  {isAr
+                    ? `نتيجة بذرة واحدة (N=1): ${result.replicatedSummarySkippedReason}`
+                    : `Single-seed headline (N=1): ${result.replicatedSummarySkippedReason}`}
+                </div>
+              ) : null}
               {prov && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono-tabular text-neutral-600 dark:text-neutral-400 border-t border-indigo-200/70 dark:border-indigo-900/60 pt-1.5">
                   <span>v{prov.appVersion}</span>
