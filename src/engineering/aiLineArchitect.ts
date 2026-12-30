@@ -1476,6 +1476,282 @@ function detectOfflineAgenticCommands(
   return null;
 }
 
+export interface ConstraintEchoInput {
+  isAr: boolean;
+  requestedHall?: { lengthM: number; widthM: number };
+  appliedHall?: { lengthM: number; widthM: number };
+  requestedLineLengthM?: number;
+  appliedLineLengthM?: number;
+  requestedLines?: number;
+  appliedLines?: number;
+  requestedStagesPerLine?: number;
+  appliedStagesPerLine?: number;
+  requestedTotalStages?: number;
+  appliedTotalStages?: number;
+  stageClampReason?: string;
+  requestedMachines?: number;
+  appliedMachines?: number;
+  requestedWorkers?: number;
+  appliedWorkers?: number;
+  workerClampReason?: string;
+  requestedCycleTimeSec?: number;
+  appliedCycleTimeSec?: number;
+  requestedShifts?: number;
+  appliedShifts?: number;
+  requestedTargetUnits?: number;
+  appliedTargetUnits?: number;
+  targetPeriod?: 'shift' | 'day';
+  /** Physical upper bound (units/shift) from staffing, cycle time, and scheduled shift time */
+  estimatedMaxAchievablePerShift?: number;
+}
+
+/**
+ * Computes a fast physical upper bound on achievable units per shift given scheduled production
+ * time, stage count, stage cycle time, total workers, and parallel line count.
+ * Uses the tighter of machine bottleneck capacity and shared-operator work-content capacity.
+ */
+export function estimatePhysicalShiftCapacityUnits(params: {
+  scheduledShiftSec: number;
+  stageCount: number;
+  avgStageCycleSec: number;
+  workerCount: number;
+  parallelLines?: number;
+}): number {
+  const sched = Math.max(600, params.scheduledShiftSec);
+  const stages = Math.max(1, params.stageCount);
+  const ct = Math.max(0.5, params.avgStageCycleSec);
+  const workers = Math.max(1, params.workerCount);
+  const lines = Math.max(1, params.parallelLines || 1);
+  const machineCeiling = lines * (sched / ct);
+  const workContentPerUnitSec = (stages / lines) * ct;
+  const operatorCeiling = (workers * sched) / Math.max(0.5, workContentPerUnitSec);
+  return Math.max(1, Math.floor(Math.min(machineCeiling, operatorCeiling)));
+}
+
+/**
+ * Single authoritative constraint-echo builder shared by BOTH the single-line compiler and the
+ * multi-department mega-plant builder (eliminates duplicated audit rules and checks target feasibility).
+ */
+export function buildConstraintEchoAudit(input: ConstraintEchoInput): {
+  parameterAudit: ParameterReconciliationEntry[];
+  suppressAuditPassedBadge: boolean;
+  noticeAr: string;
+  noticeEn: string;
+} {
+  const { isAr } = input;
+  const parameterAudit: ParameterReconciliationEntry[] = [];
+
+  if (input.requestedHall && input.appliedHall) {
+    const clampedDims =
+      input.appliedHall.lengthM !== Math.round(input.requestedHall.lengthM) ||
+      input.appliedHall.widthM !== Math.round(input.requestedHall.widthM);
+    parameterAudit.push({
+      param: isAr ? 'أبعاد الصالة' : 'Hall Dimensions',
+      requested: `${input.requestedHall.lengthM}×${input.requestedHall.widthM}m`,
+      applied: `${input.appliedHall.lengthM}×${input.appliedHall.widthM}m`,
+      status: clampedDims ? 'clamped' : 'honoured',
+      ...(clampedDims
+        ? {
+            reason: isAr
+              ? 'تم تحديد الأبعاد ضمن الحد الأقصى 600×400م'
+              : 'Clamped to 600×400m hall limits',
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedLineLengthM !== undefined && input.appliedLineLengthM !== undefined) {
+    const hallSuffix = input.appliedHall
+      ? ` (Hall ${input.appliedHall.lengthM}×${input.appliedHall.widthM}m)`
+      : '';
+    const lenOk =
+      Math.abs(input.appliedLineLengthM - input.requestedLineLengthM) <= 2 ||
+      (input.appliedHall ? input.appliedHall.lengthM >= input.requestedLineLengthM : false);
+    parameterAudit.push({
+      param: isAr ? 'طول الخط / الصالة' : 'Line / Hall Length',
+      requested: `${input.requestedLineLengthM}m`,
+      applied: `${input.appliedLineLengthM}m${hallSuffix}`,
+      status: lenOk ? 'honoured' : 'clamped',
+      ...(!lenOk
+        ? {
+            reason: isAr
+              ? `الطول المبني (${input.appliedLineLengthM}م) يختلف عن المطلوب (${input.requestedLineLengthM}م)`
+              : `Built line length (${input.appliedLineLengthM}m) differs from requested (${input.requestedLineLengthM}m)`,
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedLines !== undefined && input.appliedLines !== undefined) {
+    const clamped = input.requestedLines !== input.appliedLines;
+    parameterAudit.push({
+      param: isAr ? 'عدد الخطوط' : 'Production Lines',
+      requested: `${input.requestedLines}`,
+      applied: `${input.appliedLines}`,
+      status: clamped ? 'clamped' : 'honoured',
+      ...(clamped
+        ? {
+            reason: isAr
+              ? 'الحد الأقصى للخطوط المتوازية 8 خطوط'
+              : 'Clamped to 8 parallel lines max',
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedStagesPerLine !== undefined && input.appliedStagesPerLine !== undefined) {
+    const clamped = input.appliedStagesPerLine !== input.requestedStagesPerLine;
+    parameterAudit.push({
+      param: isAr ? 'المراحل لكل خط' : 'Stages / Line',
+      requested: `${input.requestedStagesPerLine}`,
+      applied: `${input.appliedStagesPerLine}`,
+      status: clamped ? 'clamped' : 'honoured',
+      ...(clamped
+        ? {
+            reason: isAr
+              ? `تم تقليص المراحل إلى ${input.appliedStagesPerLine} مرحلة/خط`
+              : `Clamped to ${input.appliedStagesPerLine} stages/line`,
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedTotalStages !== undefined && input.appliedTotalStages !== undefined) {
+    const mismatch = input.requestedTotalStages !== input.appliedTotalStages;
+    parameterAudit.push({
+      param: isAr ? 'المراحل' : 'Stages',
+      requested: `${input.requestedTotalStages}`,
+      applied: `${input.appliedTotalStages}`,
+      status: mismatch ? 'clamped' : 'honoured',
+      ...(mismatch
+        ? {
+            reason:
+              input.stageClampReason ||
+              (isAr
+                ? `تم بناء ${input.appliedTotalStages} مرحلة بدلاً من ${input.requestedTotalStages}`
+                : `Built ${input.appliedTotalStages} stages instead of requested ${input.requestedTotalStages}`),
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedMachines !== undefined && input.appliedMachines !== undefined) {
+    const short = input.appliedMachines < input.requestedMachines;
+    parameterAudit.push({
+      param: isAr ? 'إجمالي الماكينات' : 'Total Machines',
+      requested: `${input.requestedMachines}`,
+      applied: `${input.appliedMachines}`,
+      status: short ? 'clamped' : 'honoured',
+      ...(short
+        ? {
+            reason: isAr
+              ? `تم بناء ${input.appliedMachines} ماكينة بدلاً من ${input.requestedMachines}`
+              : `Built ${input.appliedMachines} machines instead of requested ${input.requestedMachines}`,
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedWorkers !== undefined && input.appliedWorkers !== undefined) {
+    const mismatch = input.requestedWorkers !== input.appliedWorkers;
+    parameterAudit.push({
+      param: isAr ? 'العمال' : 'Workers',
+      requested: `${input.requestedWorkers}`,
+      applied: `${input.appliedWorkers}`,
+      status: mismatch ? 'clamped' : 'honoured',
+      ...(mismatch
+        ? {
+            reason:
+              input.workerClampReason ||
+              (isAr
+                ? `تم تخصيص ${input.appliedWorkers} عامل بدلاً من ${input.requestedWorkers}`
+                : `Assigned ${input.appliedWorkers} workers instead of requested ${input.requestedWorkers}`),
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedCycleTimeSec !== undefined && input.appliedCycleTimeSec !== undefined) {
+    const diff = Math.abs(input.requestedCycleTimeSec - input.appliedCycleTimeSec) > 0.5;
+    parameterAudit.push({
+      param: isAr ? 'زمن الدورة' : 'Cycle Time',
+      requested: `${input.requestedCycleTimeSec}s`,
+      applied: `${input.appliedCycleTimeSec}s`,
+      status: diff ? 'clamped' : 'honoured',
+    });
+  }
+
+  if (input.requestedShifts !== undefined && input.appliedShifts !== undefined) {
+    const clamped = input.requestedShifts !== input.appliedShifts;
+    parameterAudit.push({
+      param: isAr ? 'الورديات' : 'Shifts',
+      requested: `${input.requestedShifts}`,
+      applied: `${input.appliedShifts}`,
+      status: clamped ? 'clamped' : 'honoured',
+      ...(clamped
+        ? {
+            reason: isAr ? 'الحد الأقصى 3 ورديات/يوم' : 'Clamped to 3 shifts/day max',
+          }
+        : {}),
+    });
+  }
+
+  if (input.requestedTargetUnits !== undefined && input.appliedTargetUnits !== undefined) {
+    const periodLabel =
+      input.targetPeriod === 'shift'
+        ? isAr
+          ? '/وردية'
+          : '/shift'
+        : input.targetPeriod === 'day'
+        ? isAr
+          ? '/يوم'
+          : '/day'
+        : '';
+    const clampedTarget = input.requestedTargetUnits !== input.appliedTargetUnits;
+    const shiftsCount = Math.max(1, input.appliedShifts || 1);
+    const demandPerShift =
+      input.targetPeriod === 'day' && shiftsCount > 1
+        ? input.appliedTargetUnits / shiftsCount
+        : input.appliedTargetUnits;
+    const maxCap = input.estimatedMaxAchievablePerShift;
+    const unreachable = maxCap !== undefined && maxCap > 0 && demandPerShift > maxCap * 1.05;
+
+    let reason: string | undefined;
+    if (unreachable && maxCap !== undefined) {
+      const workerDesc =
+        input.appliedWorkers !== undefined
+          ? isAr
+            ? ` مع ${input.appliedWorkers} عامل`
+            : ` with ${input.appliedWorkers} operator(s)`
+          : '';
+      reason = isAr
+        ? `تم ضبط المستهدف على ${input.appliedTargetUnits.toLocaleString()}${periodLabel} لكنه غير قابل للتحقيق فعلياً — الطاقة القصوى التقديرية ~${Math.round(maxCap).toLocaleString()} وحدة/وردية${workerDesc}`
+        : `Target set to ${input.appliedTargetUnits.toLocaleString()}${periodLabel}, but exceeds physical line/staffing capacity (~${Math.round(maxCap).toLocaleString()} units/shift max${workerDesc})`;
+    }
+
+    parameterAudit.push({
+      param: isAr ? 'المستهدف' : 'Target',
+      requested: `${input.requestedTargetUnits.toLocaleString()}${periodLabel}`,
+      applied: `${input.appliedTargetUnits.toLocaleString()}${periodLabel}`,
+      status: clampedTarget || unreachable ? 'clamped' : 'honoured',
+      ...(reason ? { reason } : {}),
+    });
+  }
+
+  const suppressAuditPassedBadge = parameterAudit.some((p) => p.status !== 'honoured');
+  const flagged = parameterAudit.filter((p) => p.status !== 'honoured');
+  const noticeAr =
+    flagged.length > 0
+      ? `\n⚠️ ملاحظة تعديل / جدوى المدخلات: ${flagged.map((c) => `${c.param} (المطلوب ${c.requested} ← المطبّق ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
+      : '';
+  const noticeEn =
+    flagged.length > 0
+      ? `\n⚠️ Parameter / feasibility notice: ${flagged.map((c) => `${c.param} (requested ${c.requested} -> applied ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
+      : '';
+
+  return { parameterAudit, suppressAuditPassedBadge, noticeAr, noticeEn };
+}
+
 /**
  * Parses a large multi-department / whole-plant description (Arabic or English) into a complete
  * `build_master_plan` command when multiple departments/warehouses/lines/halls or large dimensions
@@ -1494,9 +1770,9 @@ export function tryParseLargeMultiDeptPromptOffline(
   const lower = norm.toLowerCase();
   const normNoCommas = norm.replace(/(\d),(\d{3})/g, '$1$2');
 
-  // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "247m x 151m", or "200 m long and 80 m wide"
+  // Detect explicit hall dimensions like "200 x 120", "150*80 متر", "180 في 90 متر", "247m x 151m", or "200 m long and 80 m wide"
   const hallDimMatch =
-    norm.match(/(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?\s*[x×*في]\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?/i) ||
+    norm.match(/(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?\s*(?:x|×|\*|في|by)\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)?/i) ||
     norm.match(
       /(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)\s*(?:long|length|طول(?:ه|ها)?)\s*(?:and|by|و|,)?\s*(\d{2,4}(?:\.\d+)?)\s*(?:متر|م|meters?|m)\s*(?:wide|width|عرض(?:ه|ها)?)/i
     ) ||
@@ -1898,112 +2174,78 @@ export function tryParseLargeMultiDeptPromptOffline(
   const rackCount = items.filter((it) => it.layer === 'rack').length;
   const machineCount = Math.max(0, items.length - zoneCount - convCount - rackCount);
 
-  // Item 6: Record every explicitly requested parameter as honoured / clamped / unparsed
-  const parameterAudit: ParameterReconciliationEntry[] = [];
-  if (hallDimMatch) {
-    const clampedDims = hallL !== Math.round(rawHallL) || hallW !== Math.round(rawHallW);
-    parameterAudit.push({
-      param: isAr ? 'أبعاد الصالة' : 'Hall Dimensions',
-      requested: `${rawHallL}×${rawHallW}m`,
-      applied: `${hallL}×${hallW}m`,
-      status: clampedDims ? 'clamped' : 'honoured',
-      ...(clampedDims ? { reason: isAr ? 'تم تحديد الأبعاد ضمن الحد الأقصى 600×400م' : 'Clamped to 600×400m hall limits' } : {}),
-    });
-  }
-  if (rawNumLines !== undefined) {
-    parameterAudit.push({
-      param: isAr ? 'عدد الخطوط' : 'Production Lines',
-      requested: `${rawNumLines}`,
-      applied: `${linesCount}`,
-      status: rawNumLines !== linesCount ? 'clamped' : 'honoured',
-      ...(rawNumLines !== linesCount ? { reason: isAr ? 'الحد الأقصى للخطوط المتوازية 8 خطوط' : 'Clamped to 8 parallel lines max' } : {}),
-    });
-  }
-  if (rawStagesPerLine !== undefined) {
-    const clampedSt = appliedStationsPerLine !== rawStagesPerLine;
-    parameterAudit.push({
-      param: isAr ? 'المراحل لكل خط' : 'Stages / Line',
-      requested: `${rawStagesPerLine}`,
-      applied: `${appliedStationsPerLine}`,
-      status: clampedSt ? 'clamped' : 'honoured',
-      ...(clampedSt
+  const builtLineStations = linesCount * appliedStationsPerLine;
+  const hasExplicitCapacityConstraint =
+    requestedCycleTimeSec !== undefined ||
+    (requestedWorkers !== undefined && requestedWorkers < builtLineStations);
+  const effectiveCycleForCap = requestedCycleTimeSec ?? 46;
+  const effectiveWorkersForCap = requestedWorkers ?? builtLineStations;
+  const estimatedMaxAchievablePerShift =
+    requestedTargetUnits !== undefined && hasExplicitCapacityConstraint
+      ? estimatePhysicalShiftCapacityUnits({
+          scheduledShiftSec: 27000,
+          stageCount: Math.max(1, builtLineStations),
+          avgStageCycleSec: effectiveCycleForCap,
+          workerCount: Math.max(1, effectiveWorkersForCap),
+          parallelLines: Math.max(1, linesCount),
+        })
+      : undefined;
+
+  const { parameterAudit, suppressAuditPassedBadge, noticeAr: clampedLineAr, noticeEn: clampedLineEn } =
+    buildConstraintEchoAudit({
+      isAr,
+      ...(hallDimMatch
         ? {
-            reason: isAr
-              ? `تم تقليص المراحل إلى ${appliedStationsPerLine} مرحلة/خط`
-              : `Clamped to ${appliedStationsPerLine} stages/line`,
+            requestedHall: { lengthM: rawHallL, widthM: rawHallW },
+            appliedHall: { lengthM: hallL, widthM: hallW },
+          }
+        : {}),
+      ...(rawNumLines !== undefined ? { requestedLines: rawNumLines, appliedLines: linesCount } : {}),
+      ...(rawStagesPerLine !== undefined
+        ? { requestedStagesPerLine: rawStagesPerLine, appliedStagesPerLine: appliedStationsPerLine }
+        : {}),
+      ...(rawTotalStations !== undefined
+        ? { requestedTotalStages: rawTotalStations, appliedTotalStages: builtLineStations }
+        : {}),
+      ...(rawTotalMachines !== undefined
+        ? { requestedMachines: rawTotalMachines, appliedMachines: machineCount }
+        : {}),
+      ...(rawWorkers !== undefined && requestedWorkers !== undefined
+        ? {
+            requestedWorkers: rawWorkers,
+            appliedWorkers: requestedWorkers,
+            workerClampReason: isAr ? 'الحد الأقصى 500 عامل' : 'Clamped to 500 workers max',
+          }
+        : {}),
+      ...(requestedCycleTimeSec !== undefined
+        ? { requestedCycleTimeSec, appliedCycleTimeSec: requestedCycleTimeSec }
+        : {}),
+      ...(rawShifts !== undefined && requestedShifts !== undefined
+        ? { requestedShifts: rawShifts, appliedShifts: requestedShifts }
+        : {}),
+      ...(rawTargetUnits !== undefined && requestedTargetUnits !== undefined
+        ? {
+            requestedTargetUnits: rawTargetUnits,
+            appliedTargetUnits: requestedTargetUnits,
+            targetPeriod,
+            estimatedMaxAchievablePerShift,
           }
         : {}),
     });
-  }
-  if (rawTotalStations !== undefined) {
-    const builtLineStations = linesCount * appliedStationsPerLine;
-    parameterAudit.push({
-      param: isAr ? 'إجمالي المحطات' : 'Total Stations',
-      requested: `${rawTotalStations}`,
-      applied: `${builtLineStations}`,
-      status: builtLineStations === rawTotalStations ? 'honoured' : 'clamped',
-    });
-  }
-  if (rawTotalMachines !== undefined) {
-    parameterAudit.push({
-      param: isAr ? 'إجمالي الماكينات' : 'Total Machines',
-      requested: `${rawTotalMachines}`,
-      applied: `${machineCount}`,
-      status: machineCount >= rawTotalMachines ? 'honoured' : 'clamped',
-    });
-  }
-  if (rawWorkers !== undefined && requestedWorkers !== undefined) {
-    parameterAudit.push({
-      param: isAr ? 'العمال' : 'Workers',
-      requested: `${rawWorkers}`,
-      applied: `${requestedWorkers}`,
-      status: rawWorkers !== requestedWorkers ? 'clamped' : 'honoured',
-      ...(rawWorkers !== requestedWorkers ? { reason: isAr ? 'الحد الأقصى 500 عامل' : 'Clamped to 500 workers max' } : {}),
-    });
-  }
-  if (requestedCycleTimeSec !== undefined) {
-    parameterAudit.push({
-      param: isAr ? 'زمن الدورة' : 'Cycle Time',
-      requested: `${requestedCycleTimeSec}s`,
-      applied: `${requestedCycleTimeSec}s`,
-      status: 'honoured',
-    });
-  }
-  if (rawShifts !== undefined && requestedShifts !== undefined) {
-    parameterAudit.push({
-      param: isAr ? 'الورديات' : 'Shifts',
-      requested: `${rawShifts}`,
-      applied: `${requestedShifts}`,
-      status: rawShifts !== requestedShifts ? 'clamped' : 'honoured',
-      ...(rawShifts !== requestedShifts ? { reason: isAr ? 'الحد الأقصى 3 ورديات/يوم' : 'Clamped to 3 shifts/day max' } : {}),
-    });
-  }
-  if (rawTargetUnits !== undefined && requestedTargetUnits !== undefined) {
-    const periodLabel = targetPeriod === 'shift' ? (isAr ? '/وردية' : '/shift') : isAr ? '/يوم' : '/day';
-    parameterAudit.push({
-      param: isAr ? 'المستهدف' : 'Target',
-      requested: `${rawTargetUnits.toLocaleString()}${periodLabel}`,
-      applied: `${requestedTargetUnits.toLocaleString()}${periodLabel}`,
-      status: rawTargetUnits !== requestedTargetUnits ? 'clamped' : 'honoured',
-    });
-  }
-  const suppressAuditPassedBadge = parameterAudit.some((p) => p.status !== 'honoured');
 
   const product = detectProductProfile(norm);
   const factoryName = isAr
     ? `مخطط المصنع المتكامل (${hallL}م × ${hallW}م)`
     : `${product.industryType} Master Plant (${hallL}m × ${hallW}m)`;
 
-  const specPartsAr: string[] = [
-    `${machineCount} ماكينة/مرحلة`,
-    `${convCount} سيور ناقلة`,
-    `${zoneCount} مناطق`,
-  ];
-  const specPartsEn: string[] = [
-    `${machineCount} machines/stages`,
-    `${convCount} conveyors`,
-    `${zoneCount} zones`,
-  ];
+  const specPartsAr: string[] =
+    builtLineStations > 0 && builtLineStations !== machineCount
+      ? [`${builtLineStations} محطة (${machineCount} ماكينة)`, `${convCount} سيور ناقلة`, `${zoneCount} مناطق`]
+      : [`${machineCount} ماكينة/مرحلة`, `${convCount} سيور ناقلة`, `${zoneCount} مناطق`];
+  const specPartsEn: string[] =
+    builtLineStations > 0 && builtLineStations !== machineCount
+      ? [`${builtLineStations} stages (${machineCount} machines)`, `${convCount} conveyors`, `${zoneCount} zones`]
+      : [`${machineCount} machines/stages`, `${convCount} conveyors`, `${zoneCount} zones`];
   if (requestedWorkers) {
     specPartsAr.push(`${requestedWorkers} عامل`);
     specPartsEn.push(`${requestedWorkers} workers`);
@@ -2018,16 +2260,6 @@ export function tryParseLargeMultiDeptPromptOffline(
     specPartsAr.push(`مستهدف ${requestedTargetUnits.toLocaleString()} ${pAr}`);
     specPartsEn.push(`target ${requestedTargetUnits.toLocaleString()} ${pEn}`);
   }
-
-  const clampedNotes = parameterAudit.filter((p) => p.status !== 'honoured');
-  const clampedLineAr =
-    clampedNotes.length > 0
-      ? `\n⚠️ ملاحظة تعديل المدخلات: ${clampedNotes.map((c) => `${c.param} (المطلوب ${c.requested} ← المطبّق ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
-      : '';
-  const clampedLineEn =
-    clampedNotes.length > 0
-      ? `\n⚠️ Parameter adjustment notice: ${clampedNotes.map((c) => `${c.param} (requested ${c.requested} -> applied ${c.applied}${c.reason ? ` — ${c.reason}` : ''})`).join(' | ')}`
-      : '';
 
   const targetPerShiftForAction =
     requestedTargetUnits !== undefined
@@ -2128,95 +2360,83 @@ function buildOfflineConsultantReply(
     const compiled = compileBlueprintToProject(bp);
     const hl = summarizeHighlights(bp, compiled);
 
-    // Item 6 + User Retest #1: Audit EVERY explicitly requested parameter against the ACTUAL compiled project
-    const parameterAudit: ParameterReconciliationEntry[] = [];
+    // Item 6 + User Retest #1 + R3 + R5: Audit EVERY explicitly requested parameter via the single shared helper
     const reqLenMatch =
       normPrompt.match(/(?:line|conveyor|belt|سير|خط)[^.,،\n]{0,35}?(\d{2,3}(?:\.\d+)?)\s*(?:m\b|meters?|متر)(?:\s*long\b)?/i) ||
       normPrompt.match(/(\d{2,3}(?:\.\d+)?)\s*(?:m\b|meters?|متر)\s*(?:long\b|سير|خط|conveyor|belt)/i);
-    if (reqLenMatch) {
-      const reqLen = Number(reqLenMatch[1]);
-      const builtLineLen = compiled.productionLines[0]?.totalLengthM ?? compiled.factory.lengthM;
-      const lenOk = Math.abs(builtLineLen - reqLen) <= 2 || compiled.factory.lengthM >= reqLen;
-      parameterAudit.push({
-        param: isAr ? 'طول الخط / الصالة' : 'Line / Hall Length',
-        requested: `${reqLen}m`,
-        applied: `${builtLineLen}m (Hall ${compiled.factory.lengthM}×${compiled.factory.widthM}m)`,
-        status: lenOk ? 'honoured' : 'clamped',
-        ...(!lenOk
-          ? {
-              reason: isAr
-                ? `الطول المبني (${builtLineLen}م) يختلف عن المطلوب (${reqLen}م)`
-                : `Built line length (${builtLineLen}m) differs from requested (${reqLen}m)`,
-            }
-          : {}),
-      });
-    }
     const reqStageMatch = normPrompt.match(
       /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i
     );
-    if (reqStageMatch) {
-      const reqSt = Number(reqStageMatch[1]);
-      const builtSt = compiled.stages.length;
-      const mismatch = reqSt !== builtSt;
-      parameterAudit.push({
-        param: isAr ? 'المراحل' : 'Stages',
-        requested: `${reqSt}`,
-        applied: `${builtSt}`,
-        status: mismatch ? 'clamped' : 'honoured',
-        ...(mismatch
-          ? {
-              reason:
-                reqSt > 40
-                  ? isAr
-                    ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${builtSt} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
-                    : `Single-line builder max is 40 stages — clamped to ${builtSt} stages`
-                  : isAr
-                  ? `تم بناء ${builtSt} مرحلة بدلاً من ${reqSt}`
-                  : `Built ${builtSt} stages instead of requested ${reqSt}`,
-            }
-          : {}),
-      });
-    }
     const reqWorkerMatch = normPrompt.match(/(\d{1,3})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
-    if (reqWorkerMatch) {
-      const reqW = Number(reqWorkerMatch[1]);
-      const builtW = compiled.workers.length;
-      parameterAudit.push({
-        param: isAr ? 'العمال' : 'Workers',
-        requested: `${reqW}`,
-        applied: `${builtW}`,
-        status: reqW === builtW ? 'honoured' : 'clamped',
-        ...(reqW !== builtW
-          ? {
-              reason: isAr
-                ? `تم تخصيص ${builtW} عامل بدلاً من ${reqW}`
-                : `Assigned ${builtW} workers instead of requested ${reqW}`,
-            }
-          : {}),
-      });
-    }
     const reqTargetMatch = normPrompt
       .replace(/(\d),(\d{3})/g, '$1$2')
       .match(/(?:target(?:ing)?|output|هدف|المستهدف)\s*(?::|=|of)?\s*(\d{2,6})/i);
-    if (reqTargetMatch) {
-      const reqT = Number(reqTargetMatch[1]);
-      parameterAudit.push({
-        param: isAr ? 'المستهدف' : 'Target',
-        requested: `${reqT.toLocaleString()}`,
-        applied: `${bp.targetDailyUnits.toLocaleString()}`,
-        status: reqT === bp.targetDailyUnits ? 'honoured' : 'clamped',
+    const reqSt = reqStageMatch ? Number(reqStageMatch[1]) : undefined;
+    const reqW = reqWorkerMatch ? Number(reqWorkerMatch[1]) : undefined;
+    const reqT = reqTargetMatch ? Number(reqTargetMatch[1]) : undefined;
+
+    const shiftDurSec = compiled.simulationConfig.shifts[0]?.durationSec ?? compiled.simulationConfig.durationSec ?? 28800;
+    const shiftBreakSec = (compiled.simulationConfig.shifts[0]?.breaks || []).reduce((acc, b) => acc + (b.durationSec || 0), 0);
+    const scheduledShiftSec = Math.max(600, shiftDurSec - shiftBreakSec);
+    const avgStageCycleSec =
+      compiled.stages.length > 0
+        ? compiled.stages.reduce(
+            (sum, s) => sum + (s.processingTimeSec || 0) + (s.loadingTimeSec || 0) + (s.unloadingTimeSec || 0),
+            0
+          ) / compiled.stages.length
+        : 30;
+    const estimatedMaxAchievablePerShift =
+      reqT !== undefined
+        ? estimatePhysicalShiftCapacityUnits({
+            scheduledShiftSec,
+            stageCount: Math.max(1, compiled.stages.length),
+            avgStageCycleSec,
+            workerCount: Math.max(1, compiled.workers.length),
+            parallelLines: 1,
+          })
+        : undefined;
+    const targetPeriod: 'shift' | 'day' | undefined =
+      reqT !== undefined
+        ? /(?:\bper\s+(?:\d+\s*-?\s*hour\s+)?shift\b|\/shift\b|في\s*الوردية|بالوردية|\/وردية)/i.test(normPrompt)
+          ? 'shift'
+          : /(?:\bper\s+day\b|\bdaily\b|\/day\b|يومياً|في\s*اليوم|\/يوم)/i.test(normPrompt)
+          ? 'day'
+          : 'shift'
+        : undefined;
+
+    const { parameterAudit, suppressAuditPassedBadge, noticeAr: clampNoticeAr, noticeEn: clampNoticeEn } =
+      buildConstraintEchoAudit({
+        isAr,
+        ...(reqLenMatch
+          ? {
+              requestedLineLengthM: Number(reqLenMatch[1]),
+              appliedLineLengthM: compiled.productionLines[0]?.totalLengthM ?? compiled.factory.lengthM,
+              appliedHall: { lengthM: compiled.factory.lengthM, widthM: compiled.factory.widthM },
+            }
+          : {}),
+        ...(reqSt !== undefined
+          ? {
+              requestedTotalStages: reqSt,
+              appliedTotalStages: compiled.stages.length,
+              stageClampReason:
+                reqSt > 40
+                  ? isAr
+                    ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${compiled.stages.length} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
+                    : `Single-line builder max is 40 stages — clamped to ${compiled.stages.length} stages`
+                  : undefined,
+            }
+          : {}),
+        ...(reqW !== undefined ? { requestedWorkers: reqW, appliedWorkers: compiled.workers.length } : {}),
+        ...(reqT !== undefined
+          ? {
+              requestedTargetUnits: reqT,
+              appliedTargetUnits: bp.targetDailyUnits,
+              targetPeriod,
+              appliedShifts: Math.max(1, compiled.simulationConfig.shifts.length),
+              estimatedMaxAchievablePerShift,
+            }
+          : {}),
       });
-    }
-    const suppressAuditPassedBadge = parameterAudit.some((p) => p.status !== 'honoured');
-    const clampedEntries = parameterAudit.filter((p) => p.status !== 'honoured');
-    const clampNoticeAr =
-      clampedEntries.length > 0
-        ? `\n⚠️ ملاحظة تعديل المدخلات: ${clampedEntries.map((c) => `${c.param}: المطلوب ${c.requested} ← المطبّق ${c.applied}${c.reason ? ` (${c.reason})` : ''}`).join(' | ')}`
-        : '';
-    const clampNoticeEn =
-      clampedEntries.length > 0
-        ? `\n⚠️ Parameter adjustment notice: ${clampedEntries.map((c) => `${c.param}: requested ${c.requested} -> applied ${c.applied}${c.reason ? ` (${c.reason})` : ''}`).join(' | ')}`
-        : '';
 
     const replyText = isAr
       ? `تم تصميم وبناء "${compiled.name}" (${compiled.stages.length} مرحلة، ${compiled.workers.length} عامل) وتشغيل المحاكاة تلقائياً!${clampNoticeAr}`

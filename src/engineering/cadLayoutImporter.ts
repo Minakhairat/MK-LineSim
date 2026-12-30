@@ -1387,11 +1387,27 @@ export function buildProjectFromCadGeometry(params: {
   const workers: WorkerDefinition[] = [];
   const defaultShiftId = base.simulationConfig.shifts[0]?.id || 'shift_1';
 
-  // For mega multi-department plants (>24 machines or >=90m hall), keep ALL machines on the 2D/3D floor
-  // while wiring a clean primary simulation subset (<=20 stages) to avoid cross-factory spaghetti arrows.
+  // For mega multi-department plants, preserve ALL stations up to MAX_SIMULATED_STAGES (120) so
+  // large master plans (e.g. 45 stations / 60 machines, or 100 stations across 4 lines) actually
+  // simulate every built station instead of silently dropping machines beyond stage 20.
   const isLargeMultiDept =
     machineItems.length > 24 || (Math.max(hallLengthM, hallWidthM) >= 90 && machineItems.length >= 10);
-  const stageCandidates = isLargeMultiDept ? machineItems.slice(0, 20) : machineItems;
+  const MAX_SIMULATED_STAGES = 120;
+
+  const isFeederSupportMachine = (name: string) =>
+    /^(?:Feeder Process Machine|ماكينة تغذية مساعدة)\s*\d*/i.test(name.trim());
+  const primaryStationItems =
+    format === 'ai_master_plan'
+      ? machineItems.filter((m) => !isFeederSupportMachine(m.obj.name))
+      : machineItems;
+  const feederSupportItems =
+    format === 'ai_master_plan'
+      ? machineItems.filter((m) => isFeederSupportMachine(m.obj.name))
+      : [];
+
+  const candidatePool = primaryStationItems.length > 0 ? primaryStationItems : machineItems;
+  const stageCandidates = candidatePool.slice(0, MAX_SIMULATED_STAGES);
+  const omittedStageMachineCount = Math.max(0, candidatePool.length - stageCandidates.length);
 
   stageCandidates.forEach((m, idx) => {
     const stageId = `stg_cad_${idx + 1}`;
@@ -1443,6 +1459,18 @@ export function buildProjectFromCadGeometry(params: {
       reworkProbability: 0,
     });
   });
+
+  // Attach any feeder/supporting process machines as parallel resources on stages so EVERY built machine
+  // has a valid stageId and participates in the simulation (zero unmodelled machines).
+  if (feederSupportItems.length > 0 && stages.length > 0) {
+    feederSupportItems.forEach((fm, fIdx) => {
+      const targetStage = stages[Math.floor((fIdx * stages.length) / feederSupportItems.length) % stages.length];
+      fm.obj.stageId = targetStage.id;
+      if (!targetStage.assignedObjectIds.includes(fm.obj.id)) {
+        targetStage.assignedObjectIds.push(fm.obj.id);
+      }
+    });
+  }
 
   // Wire consecutive stage machines (only splice short inter-machine conveyors, never hijack 30m+ parallel assembly lines!)
   const conveyors = layoutObjects.filter((o) => o.kind === 'conveyor');
@@ -1514,6 +1542,15 @@ export function buildProjectFromCadGeometry(params: {
     );
     warningsEn.push(
       `Scale/size alert: computed drawing span (${Math.round(rawHallSpanL)}m × ${Math.round(rawHallSpanW)}m) exceeded the 600m × 400m hall limit and was scaled down to ${hallLengthM}m × ${hallWidthM}m (${Math.round(fitScale * 100)}%). Verify drawing units or PDF scale before relying on this layout.`
+    );
+  }
+
+  if (omittedStageMachineCount > 0) {
+    warningsAr.push(
+      `ملاحظة المحاكاة: تم وضع ${candidatePool.length} ماكينة على المخطط وربط ${stageCandidates.length} مرحلة في مسار المحاكاة (الحد الأقصى ${MAX_SIMULATED_STAGES} مرحلة؛ ${omittedStageMachineCount} ماكينة للعرض المكاني فقط).`
+    );
+    warningsEn.push(
+      `Simulation routing notice: placed ${candidatePool.length} machines on the floor and routed ${stageCandidates.length} stages in DES (max ${MAX_SIMULATED_STAGES} routed stages; ${omittedStageMachineCount} additional machines are floor-display only).`
     );
   }
 

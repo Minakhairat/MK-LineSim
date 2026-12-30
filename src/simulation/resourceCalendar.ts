@@ -629,8 +629,33 @@ export class ResourceCalendarEngine {
     return this.resolveResourceShiftStatus(shiftId, scheduleName).shifts;
   }
 
+  private shiftIntervalsCache = new Map<string, TimeInterval[]>();
+  private breakIntervalsCache = new Map<string, TimeInterval[]>();
+  private objectMaintCache = new Map<string, TimeInterval[]>();
+  private plantMaintIntervalsCache: TimeInterval[] | null = null;
+
   public getClippedShiftIntervals(shiftId?: string, scheduleName?: string, upToSec?: number): TimeInterval[] {
-    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec ?? this.simDurationSec));
+    if (upToSec === undefined) {
+      const cacheKey = `${shiftId?.trim() || ''}\0${scheduleName?.trim() || ''}`;
+      const cached = this.shiftIntervalsCache.get(cacheKey);
+      if (cached) return cached;
+      const applicable = this.getShiftsForResource(shiftId, scheduleName);
+      const computed = mergeIntervals(
+        clipIntervals(
+          applicable.map((sh) => ({
+            startSec: sh.startSec,
+            endSec: sh.startSec + Math.max(0, sh.durationSec),
+            id: sh.id,
+            label: sh.name,
+          })),
+          0,
+          this.simDurationSec
+        )
+      );
+      this.shiftIntervalsCache.set(cacheKey, computed);
+      return computed;
+    }
+    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec));
     const applicable = this.getShiftsForResource(shiftId, scheduleName);
     return mergeIntervals(
       clipIntervals(
@@ -647,7 +672,29 @@ export class ResourceCalendarEngine {
   }
 
   public getClippedBreakIntervals(shiftId?: string, scheduleName?: string, upToSec?: number): TimeInterval[] {
-    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec ?? this.simDurationSec));
+    if (upToSec === undefined) {
+      const cacheKey = `${shiftId?.trim() || ''}\0${scheduleName?.trim() || ''}`;
+      const cached = this.breakIntervalsCache.get(cacheKey);
+      if (cached) return cached;
+      const applicable = this.getShiftsForResource(shiftId, scheduleName);
+      const rawBreaks: TimeInterval[] = [];
+      for (const sh of applicable) {
+        const shStart = Math.max(0, sh.startSec);
+        const shEnd = Math.min(this.simDurationSec, sh.startSec + Math.max(0, sh.durationSec));
+        if (shEnd <= shStart) continue;
+        for (const brk of sh.breaks || []) {
+          const bStart = Math.max(shStart, brk.startSec);
+          const bEnd = Math.min(shEnd, brk.startSec + Math.max(0, brk.durationSec));
+          if (bEnd > bStart) {
+            rawBreaks.push({ startSec: bStart, endSec: bEnd, id: brk.id, label: brk.name });
+          }
+        }
+      }
+      const computed = mergeIntervals(rawBreaks);
+      this.breakIntervalsCache.set(cacheKey, computed);
+      return computed;
+    }
+    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec));
     const applicable = this.getShiftsForResource(shiftId, scheduleName);
     const rawBreaks: TimeInterval[] = [];
     for (const sh of applicable) {
@@ -666,7 +713,29 @@ export class ResourceCalendarEngine {
   }
 
   public getObjectMaintenanceIntervals(obj: LayoutObject, upToSec?: number): TimeInterval[] {
-    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec ?? this.simDurationSec));
+    if (upToSec === undefined) {
+      const cached = this.objectMaintCache.get(obj.id);
+      if (cached) return cached;
+      const windows: PlannedMaintenanceWindow[] = [
+        ...this.globalMaintWindows.filter((w) => !w.objectId || w.objectId === obj.id),
+        ...(obj.operations.plannedMaintenance || []),
+      ];
+      const computed = mergeIntervals(
+        clipIntervals(
+          windows.map((w) => ({
+            startSec: w.startSec,
+            endSec: w.startSec + Math.max(0, w.durationSec),
+            id: w.id,
+            label: w.name,
+          })),
+          0,
+          this.simDurationSec
+        )
+      );
+      this.objectMaintCache.set(obj.id, computed);
+      return computed;
+    }
+    const horizon = Math.min(this.simDurationSec, Math.max(0, upToSec));
     const windows: PlannedMaintenanceWindow[] = [
       ...this.globalMaintWindows.filter((w) => !w.objectId || w.objectId === obj.id),
       ...(obj.operations.plannedMaintenance || []),
@@ -695,16 +764,9 @@ export class ResourceCalendarEngine {
     return containsTimestamp(breaks, tSec);
   }
 
-  public getWorkerAvailabilityAt(worker: WorkerDefinition, tSec: number): ResourceAvailabilityState {
-    const shifts = this.getClippedShiftIntervals(worker.shiftId);
-    if (!containsTimestamp(shifts, tSec)) {
-      return { available: false, reason: 'off_shift' };
-    }
-    const breaks = this.getClippedBreakIntervals(worker.shiftId);
-    if (containsTimestamp(breaks, tSec)) {
-      return { available: false, reason: 'break' };
-    }
-    const plantMaint = mergeIntervals(
+  private getPlantMaintenanceIntervals(): TimeInterval[] {
+    if (this.plantMaintIntervalsCache) return this.plantMaintIntervalsCache;
+    this.plantMaintIntervalsCache = mergeIntervals(
       clipIntervals(
         this.globalMaintWindows
           .filter((mw) => !mw.objectId && mw.durationSec > 0)
@@ -718,6 +780,19 @@ export class ResourceCalendarEngine {
         this.simDurationSec
       )
     );
+    return this.plantMaintIntervalsCache;
+  }
+
+  public getWorkerAvailabilityAt(worker: WorkerDefinition, tSec: number): ResourceAvailabilityState {
+    const shifts = this.getClippedShiftIntervals(worker.shiftId);
+    if (!containsTimestamp(shifts, tSec)) {
+      return { available: false, reason: 'off_shift' };
+    }
+    const breaks = this.getClippedBreakIntervals(worker.shiftId);
+    if (containsTimestamp(breaks, tSec)) {
+      return { available: false, reason: 'break' };
+    }
+    const plantMaint = this.getPlantMaintenanceIntervals();
     if (containsTimestamp(plantMaint, tSec)) {
       return { available: false, reason: 'maintenance' };
     }

@@ -3022,15 +3022,15 @@ export class DiscreteEventSimulationEngine {
     const candidates: Array<{ worker: WorkerDefinition; dist: number; directMatch: boolean }> = [];
 
     for (const w of this.project.workers) {
-      const ws = this.workerStates.get(w.id);
-      if (!ws || ws.status !== 'idle') continue;
-      if (this.workerAllocatedEntity.get(w.id) !== null) continue;
-      if (!this.calendarEngine.getWorkerAvailabilityAt(w, now).available) continue;
-
       const assignedTargetId = w.assignedTo || w.assignedStationId;
       const assignedToStage =
         w.assignedStageIds.includes(stage.id) || assignedTargetId === stationObj.id;
       if (!assignedToStage) continue;
+
+      const ws = this.workerStates.get(w.id);
+      if (!ws || ws.status !== 'idle') continue;
+      if (this.workerAllocatedEntity.get(w.id) !== null) continue;
+      if (!this.calendarEngine.getWorkerAvailabilityAt(w, now).available) continue;
 
       const dist = distance2D(ws.position, stationObj.geometry.position);
       candidates.push({ worker: w, dist, directMatch: assignedTargetId === stationObj.id });

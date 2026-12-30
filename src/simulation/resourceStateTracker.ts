@@ -635,10 +635,52 @@ export class ResourceStateTracker {
       new Set([...validTargets.map((t) => t.id), ...upstreamFlat, ...downstreamFlat])
     );
 
-    const { timelines, boundaries: initialBoundaries } = this.buildTimelineSegmentsForIds(allIds, horizonSec);
-    let boundaries = initialBoundaries;
+    // Exact mathematical fast-path: `isPropagatedDown` can ONLY be true when at least one resource
+    // in `allIds` actually entered state `'down'`. When zero breakdowns occurred across the line,
+    // propagated unplanned downtime is identically 0 — avoiding O(S^3 * E) timeline merges on large plants.
+    const anyIdEverDown = allIds.some((id) => (this.getMachineTotals(id).down ?? 0) > 1e-12);
+    if (!anyIdEverDown) {
+      const zeroPerResource: Record<string, number> = {};
+      for (const t of validTargets) zeroPerResource[t.id] = 0;
+      return { weightedPropagatedDowntimeSec: 0, perResourceDowntimeSec: zeroPerResource };
+    }
+
+    // Build timelines for allIds, but ONLY add boundary timestamps for:
+    //  - target resources (all their states matter for SPT / setup / blocked / starved / down)
+    //  - upstream & downstream resources' `'down'` intervals (their non-down transitions never change `anyUpDown`/`anyDownstreamDown`).
+    const H = Math.max(0, Math.min(this.horizonSec, horizonSec));
+    const targetIdSet = new Set(validTargets.map((t) => t.id));
+    const timelines = new Map<string, StateIntervalRecord<MachineRuntimeStatus>[]>();
+    const boundarySet = new Set<number>([0, H]);
+    for (const id of allIds) {
+      if (timelines.has(id)) continue;
+      const isTarget = targetIdSet.has(id);
+      const recorded = this.machineIntervalsById.get(id) || [];
+      const list: StateIntervalRecord<MachineRuntimeStatus>[] = [];
+      for (let j = 0; j < recorded.length; j++) {
+        const iv = recorded[j];
+        if (iv.endSec <= 0 || iv.startSec >= H) continue;
+        const s = Math.max(0, iv.startSec);
+        const e = Math.min(H, iv.endSec);
+        if (e > s + 1e-12) {
+          list.push({ resourceId: id, state: iv.state, startSec: s, endSec: e });
+          if (isTarget || iv.state === 'down') {
+            boundarySet.add(s);
+            boundarySet.add(e);
+          }
+        }
+      }
+      const cur = this.machineCurrent.get(id);
+      if (cur && cur.since < H - 1e-12) {
+        const s = Math.max(0, cur.since);
+        list.push({ resourceId: id, state: cur.state, startSec: s, endSec: H });
+        if (isTarget || cur.state === 'down') {
+          boundarySet.add(s);
+        }
+      }
+      timelines.set(id, list);
+    }
     if (params.scheduledWindowsById) {
-      const extra = new Set<number>(initialBoundaries);
       for (const target of validTargets) {
         const wins = params.scheduledWindowsById.get(target.id);
         if (!wins) continue;
@@ -647,14 +689,13 @@ export class ResourceStateTracker {
           const ws = Math.max(0, Math.min(horizonSec, w.startSec));
           const we = Math.max(0, Math.min(horizonSec, w.endSec));
           if (we > ws + 1e-12) {
-            extra.add(ws);
-            extra.add(we);
+            boundarySet.add(ws);
+            boundarySet.add(we);
           }
         }
       }
-      // Stack-safe reassignment (avoids V8 call-stack overflow from spreading >125k boundaries into splice)
-      boundaries = Array.from(extra).sort((a, b) => a - b);
     }
+    const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
 
     const isWithinScheduledWindow = (targetId: string, mid: number): boolean => {
       const wins = params.scheduledWindowsById?.get(targetId);

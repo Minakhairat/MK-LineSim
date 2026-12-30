@@ -234,13 +234,14 @@ try {
     }
     const decodedKb = totalDecodedBytes / 1024;
     const wireKb = totalWireBytes / 1024;
-    if (decodedKb < 100 || decodedKb > 1800) {
-      throw new Error(`Decoded first-load bundle out of budget: ${decodedKb.toFixed(0)}KB (expected 100..1800KB)`);
+    if (decodedKb < 850 || decodedKb > 1450) {
+      throw new Error(`Decoded first-load bundle out of budget: ${decodedKb.toFixed(0)}KB (expected 850..1450KB)`);
     }
     const isCompressed = compressedIds.size > 0;
-    const wireBudgetKb = isCompressed ? 550 : 1850;
-    if (wireKb < 50 || wireKb > wireBudgetKb) {
-      throw new Error(`Wire bytes out of budget: ${wireKb.toFixed(0)}KB (expected 50..${wireBudgetKb}KB, compressed=${isCompressed})`);
+    const wireBudgetKb = isCompressed ? 380 : 1450;
+    const wireMinKb = isCompressed ? 200 : 850;
+    if (wireKb < wireMinKb || wireKb > wireBudgetKb) {
+      throw new Error(`Wire bytes out of budget: ${wireKb.toFixed(0)}KB (expected ${wireMinKb}..${wireBudgetKb}KB, compressed=${isCompressed})`);
     }
     return `resources=${loadedUrls.length}, decoded=${decodedKb.toFixed(0)}KB, wire=${wireKb.toFixed(0)}KB`;
   });
@@ -506,6 +507,30 @@ try {
       if (closeBtn) closeBtn.click();
     });
     await sleep(400);
+
+    // Verify ACTUAL built project state in the live DOM (not just the AI reply claim):
+    // open Projects and check active card reports 180m × 90m and 100 stages!
+    await pg.evaluate(() => {
+      const btns = [...document.querySelectorAll('nav button, button')].filter((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !b.disabled && b.innerText.trim() === 'Projects';
+      });
+      btns[0]?.click();
+    });
+    await sleep(500);
+    const activeCardText = await pg.evaluate(() => {
+      const visibleCards = [...document.querySelectorAll('[data-testid^="project-card-"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      const active = visibleCards.find((c) => c.className.includes('border-red-600'));
+      return active?.innerText || '';
+    });
+    if (!/180m\s*[×x]\s*90m/i.test(activeCardText) || !/\b100\s*(?:stages|مرحلة|مراحل)/i.test(activeCardText)) {
+      await pg.close();
+      throw new Error(`B-03 actual built project card did not match 180m × 90m & 100 stages: "${activeCardText.replace(/\s+/g, ' ')}"`);
+    }
+
     await clickButtonByText(pg, '3D View').catch(() => {});
     await sleep(2200);
     const body = await pg.evaluate(() => document.body.innerText);
@@ -516,7 +541,7 @@ try {
     if (/Desert Air Cooler Assembly Line/i.test(headerAfterBuild)) {
       throw new Error(`AI build did not replace project in header: "${headerAfterBuild.slice(0, 100)}"`);
     }
-    return `3 prompts (40m chip + EN[${enStageCount} stages] + AR[${arStageCount} stages]) rendered in 3D cleanly`;
+    return `3 prompts verified in live DOM (actual built card: 180m × 90m · 100 stages) & rendered in 3D cleanly`;
   });
 
   // -------------------------------------------------------------------------
@@ -643,6 +668,7 @@ try {
     await clickButtonByText(pg, 'Analytics');
     await sleep(900);
     const goodAfter = await extractGoodUnits();
+    const hasBatchBasisInDom = await pg.evaluate(() => /per batch of 4/i.test(document.body.innerText));
     await pg.close();
 
     if (countAfter !== countBefore || countAfter < 1) {
@@ -651,7 +677,10 @@ try {
     if (goodAfter !== goodBefore) {
       throw new Error(`Good Units KPI did not survive reload verbatim: before=${goodBefore}, after=${goodAfter}`);
     }
-    return `Good Units="${goodAfter}" and library count=${countAfter} survived reload verbatim`;
+    if (!hasBatchBasisInDom) {
+      throw new Error('Live Analytics DOM missing "(per batch of 4)" label on collect-batch Packing stage row');
+    }
+    return `Good Units="${goodAfter}", "(per batch of 4)" DOM label, and library count=${countAfter} verified across reload`;
   });
 
   // -------------------------------------------------------------------------
@@ -1010,6 +1039,21 @@ try {
   await runCheck('B-11', 'horizon-ui-and-blocked-modal-action', async () => {
     const { pg } = await newCleanPage();
     await openFreshApp(pg);
+
+    // 0. U13: Verify desktop nav-rail labels do not truncate ("Equipm…") at 1600x813
+    const clippedNav = await pg.evaluate(() => {
+      const spans = [...document.querySelectorAll('nav button span')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && (el.textContent || '').trim().length > 0;
+      });
+      return spans
+        .filter((el) => el.scrollWidth > el.clientWidth + 2)
+        .map((el) => ({ text: el.textContent?.trim(), sw: el.scrollWidth, cw: el.clientWidth }));
+    });
+    if (clippedNav.length > 0) {
+      await pg.close();
+      throw new Error(`U13 desktop nav-rail label(s) truncated: ${JSON.stringify(clippedNav)}`);
+    }
 
     // 1. Open Simulation Inspector -> click VISIBLE 1 Week (7d) horizon preset -> verify 604800s
     await clickButtonByText(pg, 'Simulation');
