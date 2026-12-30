@@ -21,6 +21,8 @@ import { parseDxfToProject, isLikelyTitleBlockText } from '../src/engineering/ca
 import { parseDwgBinaryToProject } from '../src/engineering/dwgRealParser';
 import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
 import { buildKpiCsv, buildKpiPdfDocument } from '../src/utils/reportExporter';
+import { shapeTextForPdf } from '../src/utils/pdfArabicShaper';
+import { migrateProjectSchema } from '../src/storage/indexedDb';
 
 const FIXTURES_DIR = path.resolve(process.cwd(), 'tests/fixtures');
 
@@ -117,9 +119,9 @@ test('Blocker #1: constrained 60m 10-station 12s 2-operator prompt honored witho
 });
 
 // ---------------------------------------------------------------------------
-// Blocker #2: Large 200m x 80m / 3 lines / 45 stations / 60 machines / 8 ops/line / 25s
+// Blocker #2 + R1: Large 200m x 80m / 3 lines / 45 stations / 60 machines / 8 ops/line / 25s
 // ---------------------------------------------------------------------------
-test('Blocker #2: large 200x80m 3-line 45-station 60-machine 24-op 25s prompt honored', async () => {
+test('Blocker #2 + R1: large 200x80m 3-line 45-stage 60-machine 24-op 25s plant models ALL 45 stages & 60 machines', async () => {
   const prompt =
     'Build a large plant 200 m long and 80 m wide with 3 parallel assembly lines, 45 stations total, 60 machines, 8 operators per line, 25 s cycle time';
   const parsed = tryParseLargeMultiDeptPromptOffline(prompt, false);
@@ -136,12 +138,16 @@ test('Blocker #2: large 200x80m 3-line 45-station 60-machine 24-op 25s prompt ho
   assert.equal(proj.factory.widthM, 80, `expected hall width 80m, got ${proj.factory.widthM}`);
   assert.equal(proj.workers.length, 24, `expected 24 operators (8 per line x 3), got ${proj.workers.length}`);
 
+  // R1: ALL 45 stations must be active ProductionStages (no silent 20-stage cap!) AND all 60 machines wired
+  assert.equal(proj.stages.length, 45, `R1: expected ALL 45 stages simulated (not capped at 20), got ${proj.stages.length}`);
   const machineObjs = proj.layoutObjects.filter(
     (o) => o.kind === 'machine' || o.kind === 'workstation'
   );
   const lineStationObjs = machineObjs.filter((o) => /^L[1-3]\s+(?:Stage|S)\s*\d+/i.test(o.name));
   const conveyorObjs = proj.layoutObjects.filter((o) => o.kind === 'conveyor');
-  assert.ok(machineObjs.length >= 60, `expected >= 60 machines, got ${machineObjs.length}`);
+  const unassignedMachines = machineObjs.filter((o) => !o.stageId);
+  assert.equal(machineObjs.length, 60, `expected exact 60 machines, got ${machineObjs.length}`);
+  assert.equal(unassignedMachines.length, 0, `R1: every built machine must have a stageId, found ${unassignedMachines.length} unassigned`);
   assert.equal(lineStationObjs.length, 45, `expected 45 assembly line stations across 3 lines, got ${lineStationObjs.length}`);
   assert.ok(conveyorObjs.length >= 3, `expected >= 3 parallel assembly conveyors, got ${conveyorObjs.length}`);
 
@@ -150,6 +156,7 @@ test('Blocker #2: large 200x80m 3-line 45-station 60-machine 24-op 25s prompt ho
   assert.ok(Math.abs(st0TotalCycle - 25) < 0.5, `expected ~25s total stage cycle time, got ${st0TotalCycle}`);
 
   const res = getSimResult() ?? new DiscreteEventSimulationEngine(proj).runToCompletion();
+  assert.equal(res.stageAnalytics.length, 45, `DES must simulate all 45 stages, got ${res.stageAnalytics.length}`);
   assert.ok(res.kpis.goodUnits > 0, `expected goodUnits > 0, got ${res.kpis.goodUnits}`);
   const audit = auditProjectAndSimulationIntegrity(proj, res);
   const mcIssues = audit.findings.filter((i) => i.code === 'MASS_CONSERVATION_MISMATCH');
@@ -342,3 +349,97 @@ test('Code-Health §5.1–§5.3: fast skipReplications, >150k event disclosure, 
     'ForceCrashProbe must be DEV-only'
   );
 });
+
+// ---------------------------------------------------------------------------
+// R2: Arabic PDF BiDi visual ordering preserves mixed English, dimensions & parentheses
+// ---------------------------------------------------------------------------
+test('R2: shapeTextForPdf preserves exact LTR order of labels, dimensions (247م × 151م), and parentheses', () => {
+  const projLine =
+    'Project: المصنع الاسترشادي المتكامل (247م × 151م)   |   Factory: مجمع تصنيع الأجهزة المنزلية — هنجر رئيسي + ساحة المرافق (247m x 151m x 11m)';
+  const shapedProj = shapeTextForPdf(projLine);
+  assert.ok(shapedProj.startsWith('Project: '), `Project label must stay on left: "${shapedProj}"`);
+  assert.ok(shapedProj.includes('(247\uFEE1 × 151\uFEE1)'), `Dimension (247م × 151م) must NOT scramble: "${shapedProj}"`);
+  assert.ok(shapedProj.includes('(247m x 151m x 11m)'), `English dimensions must stay intact: "${shapedProj}"`);
+  assert.ok(!shapedProj.includes('151م247') && !shapedProj.includes('151\uFEE1247'), 'Digits must never concatenate backwards');
+
+  const stageLine = 'حقن البلاستيك الثقيل (1400T–800T)';
+  const shapedStage = shapeTextForPdf(stageLine);
+  assert.ok(shapedStage.endsWith(' (1400T–800T)'), `Parenthesized tonnage must stay paired on right: "${shapedStage}"`);
+
+  const ovenLine = 'الرش وفرن الإيبوكسي (Epoxy Oven)';
+  const shapedOven = shapeTextForPdf(ovenLine);
+  assert.ok(shapedOven.endsWith(' (Epoxy Oven)'), `English label in parens must stay intact: "${shapedOven}"`);
+
+  // Verify reportExporter passes isInputVisual + isOutputVisual so jsPDF never double-reverses Arabic runs
+  const exporterSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/reportExporter.ts'), 'utf8');
+  assert.ok(
+    exporterSrc.includes('isInputVisual: true') && exporterSrc.includes('isOutputVisual: true'),
+    'reportExporter.ts must pass visual-LTR BiDi options to jsPDF doc.text'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// R3: Target feasibility check discloses unreachable targets instead of green check
+// ---------------------------------------------------------------------------
+test('R3: AI constraint echo flags unreachable target 2000/shift with 2 operators & suppresses green badge', async () => {
+  const base = createDesertAirCoolerProject();
+  const infeasiblePrompt =
+    'Build a straight assembly line 60 m long with 10 stations, 12 s cycle time per stage, 2 operators, target 2000 units per 8-hour shift';
+  const infeasibleOutcome = await chatWithIndustrialConsultant({
+    userMessage: infeasiblePrompt,
+    history: [],
+    project: base,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: false,
+  });
+
+  const targetRow = (infeasibleOutcome.parameterAudit || []).find((p) => /target/i.test(p.param));
+  assert.ok(targetRow, 'parameterAudit must include Target row');
+  assert.equal(targetRow!.status, 'clamped', 'Unreachable target (2000 vs ~450 cap with 2 ops) must NOT be marked honoured');
+  assert.ok(
+    targetRow!.reason && /capacity|450|operator/i.test(targetRow!.reason),
+    `Target reason must explain physical capacity limit, got: "${targetRow!.reason}"`
+  );
+  assert.equal(infeasibleOutcome.suppressAuditPassedBadge, true, 'Green Audit Passed badge must be suppressed for unreachable target');
+
+  // Contrast: same line with 10 operators and feasible target 1500/shift (cap ~2250) -> honoured!
+  const feasiblePrompt =
+    'Build a straight assembly line 60 m long with 10 stations, 12 s cycle time per stage, 10 operators, target 1500 units per 8-hour shift';
+  const feasibleOutcome = await chatWithIndustrialConsultant({
+    userMessage: feasiblePrompt,
+    history: [],
+    project: base,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: false,
+  });
+  const okTarget = (feasibleOutcome.parameterAudit || []).find((p) => /target/i.test(p.param));
+  assert.ok(okTarget, 'feasible parameterAudit must include Target row');
+  assert.equal(okTarget!.status, 'honoured', `Feasible target 1500 with 10 ops should be honoured, got: ${JSON.stringify(okTarget)}`);
+  assert.equal(feasibleOutcome.suppressAuditPassedBadge, false);
+});
+
+// ---------------------------------------------------------------------------
+// U14: Legacy cached Reference Mega-Factory stranded shift break is safely migrated on load
+// ---------------------------------------------------------------------------
+test('U14: migrateProjectSchema repairs legacy cached proj_mega_factory_ref out-of-bounds break without masking user projects', () => {
+  const megaLegacy = createMegaFactoryReferenceProject();
+  megaLegacy.simulationConfig.shifts[0].breaks = [
+    { id: 'brk_legacy', name: 'Shift 2 Break', startSec: 50000, durationSec: 1800 },
+  ];
+  const migratedMega = migrateProjectSchema(megaLegacy);
+  const megaBreakErrors = validateProject(migratedMega).filter((i) => /BREAK|SHIFT/i.test(i.code));
+  assert.equal(megaBreakErrors.length, 0, `Legacy cached reference break should be repaired on load, got: ${megaBreakErrors.map((e) => e.message).join('; ')}`);
+
+  // User project with an intentionally invalid break must NOT be silently altered
+  const userProj = createDesertAirCoolerProject();
+  userProj.id = 'proj_user_custom_123';
+  userProj.simulationConfig.shifts[0].breaks = [
+    { id: 'brk_bad', name: 'Invalid User Break', startSec: 50000, durationSec: 1800 },
+  ];
+  const migratedUser = migrateProjectSchema(userProj);
+  const userBreakErrors = validateProject(migratedUser).filter((i) => /BREAK/i.test(i.code));
+  assert.ok(userBreakErrors.length > 0, 'User project invalid break must remain visible to validateProject');
+});
+

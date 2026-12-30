@@ -71,22 +71,23 @@ function makeTwoProductProject(opts: {
 // T-01 (Findings 3 & 14): Two active products keep producing across all buffer sizes
 // ---------------------------------------------------------------------------
 ratchetTest('T-01', 'two-active-products-keep-producing', () => {
-  const variants: Array<{ label: string; proj: ProjectData; minGood: number }> = [
-    { label: 'round_robin default buffers (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin' }), minGood: 250 },
-    { label: 'weighted_mix (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'weighted_mix' }), minGood: 250 },
-    { label: 'product_priority (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'product_priority' }), minGood: 250 },
-    { label: 'fixed_sequence naming 1 product (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'fixed_sequence', sequenceOnlyFirst: true }), minGood: 350 },
-    { label: 'round_robin buffer=6 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 6 }), minGood: 350 },
-    { label: 'round_robin buffer=10 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 10 }), minGood: 350 },
-    { label: 'round_robin buffer=12 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 12 }), minGood: 350 },
-    { label: 'round_robin 150s CO (Finding 14)', proj: makeTwoProductProject({ changeoverSec: 150, dispatching: 'round_robin' }), minGood: 100 },
+  const variants: Array<{ label: string; proj: ProjectData; expectedGood: number }> = [
+    { label: 'round_robin default buffers (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin' }), expectedGood: 406 },
+    { label: 'weighted_mix (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'weighted_mix' }), expectedGood: 406 },
+    { label: 'product_priority (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'product_priority' }), expectedGood: 406 },
+    { label: 'fixed_sequence naming 1 product (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'fixed_sequence', sequenceOnlyFirst: true }), expectedGood: 418 },
+    { label: 'round_robin buffer=6 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 6 }), expectedGood: 406 },
+    { label: 'round_robin buffer=10 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 10 }), expectedGood: 398 },
+    { label: 'round_robin buffer=12 (60s CO)', proj: makeTwoProductProject({ changeoverSec: 60, dispatching: 'round_robin', bufferCap: 12 }), expectedGood: 398 },
+    { label: 'round_robin 150s CO (Finding 14)', proj: makeTwoProductProject({ changeoverSec: 150, dispatching: 'round_robin' }), expectedGood: 382 },
   ];
 
   for (const v of variants) {
     const res = new DiscreteEventSimulationEngine(v.proj).runToCompletion();
-    assert.ok(
-      res.kpis.goodUnits >= v.minGood,
-      `[${v.label}] expected goodUnits >= ${v.minGood}, got ${res.kpis.goodUnits} (wip=${res.kpis.currentWip}, events=${res.totalEventsExecuted})`
+    assert.equal(
+      res.kpis.goodUnits,
+      v.expectedGood,
+      `[${v.label}] pinned goodUnits changed: expected ${v.expectedGood}, got ${res.kpis.goodUnits} (wip=${res.kpis.currentWip}, events=${res.totalEventsExecuted})`
     );
     assert.equal(
       res.kpis.currentWip > 0 && res.kpis.goodUnits === 0,
@@ -417,7 +418,12 @@ ratchetTest('T-13', 'dwg-import-places-what-it-reports', async () => {
   const realPlaced = realRes.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
   assert.equal(realRes.dwgVersion, 'AutoCAD 2000', `Expected AutoCAD 2000 binary header, got ${realRes.dwgVersion}`);
   assert.equal(realRes.machineCount, realPlaced, 'Real DWG reported machineCount must equal placed count');
-  assert.ok(realPlaced >= 1, 'Real sample_2000.dwg must decode at least 1 geometry');
+  assert.equal(realPlaced, 2, `Real sample_2000.dwg must place exact 2 station geometries, got ${realPlaced}`);
+  assert.equal(realRes.project.factory.lengthM, 7, `Expected 7m hall length for sample_2000.dwg, got ${realRes.project.factory.lengthM}`);
+  assert.equal(realRes.project.factory.widthM, 6, `Expected 6m hall width for sample_2000.dwg, got ${realRes.project.factory.widthM}`);
+  for (const obj of realRes.project.layoutObjects) {
+    assert.ok(!/Jen teksto|cxu ne|\?/i.test(obj.name), `Prose annotation leaked into DWG object name: "${obj.name}"`);
+  }
   assert.equal(realRes.project.cadImportMeta?.sourceFileName, 'sample_2000.dwg');
   assert.equal(realRes.project.cadImportMeta?.sourceFileHash?.length, 64);
 
@@ -467,7 +473,9 @@ ratchetTest('T-14', 'pdf-import-reports-what-it-built', async () => {
     fileName: 'plant_floorplan.pdf',
   });
   const actualMachines = res.project.layoutObjects.filter((o) => o.kind === 'machine' || o.kind === 'workstation').length;
-  assert.ok(actualMachines >= 10, `Expected >=10 machines built from plant_floorplan.pdf, got ${actualMachines}`);
+  assert.equal(actualMachines, 16, `Expected exact 16 machines built from plant_floorplan.pdf, got ${actualMachines}`);
+  assert.equal(res.project.factory.lengthM, 55, `Expected exact 55m hall length from plant_floorplan.pdf, got ${res.project.factory.lengthM}`);
+  assert.equal(res.project.factory.widthM, 34, `Expected exact 34m hall width from plant_floorplan.pdf, got ${res.project.factory.widthM}`);
   assert.equal(res.machineCount, actualMachines);
 
   // UNCONDITIONAL claimed-vs-built check (audit §5.2: no `if (m)` guard!)
@@ -607,7 +615,10 @@ ratchetTest('T-20', 'rework-passes-are-not-silently-capped', async () => {
   const p = createDesertAirCoolerProject();
   for (const st of p.stages) st.reworkProbability = 0.15;
   const r = new DiscreteEventSimulationEngine(p).runToCompletion();
-  assert.ok((r.kpis.reworkCapHits ?? 0) > 0, `Expected reworkCapHits > 0, got ${r.kpis.reworkCapHits}`);
+  assert.equal(r.kpis.goodUnits, 352, `Pinned 15%-rework goodUnits: expected 352, got ${r.kpis.goodUnits}`);
+  assert.equal(r.kpis.reworkUnits, 447, `Pinned 15%-rework reworkUnits: expected 447, got ${r.kpis.reworkUnits}`);
+  assert.equal(r.kpis.reworkCycles, 430, `Pinned 15%-rework reworkCycles: expected 430, got ${r.kpis.reworkCycles}`);
+  assert.equal(r.kpis.reworkCapHits, 46, `Pinned 15%-rework reworkCapHits: expected 46, got ${r.kpis.reworkCapHits}`);
 
   // Verify configurable maxReworkPasses changes the cap behavior
   const pHigherCap = createDesertAirCoolerProject();
@@ -625,6 +636,7 @@ ratchetTest('T-20', 'rework-passes-are-not-silently-capped', async () => {
   assert.ok(/Rework Pass Limit Audit/i.test(pdfTxt), 'KPI PDF must report rework cap hits');
   const kpiCsv = buildKpiCsv(p, r, false);
   assert.ok(/Rework Pass Cap Hits/i.test(kpiCsv), 'KPI CSV must report rework pass cap hits');
+  assert.ok(kpiCsv.includes('46'), 'KPI CSV must report exact reworkCapHits count (46)');
 });
 
 // ---------------------------------------------------------------------------

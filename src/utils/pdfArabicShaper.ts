@@ -147,15 +147,15 @@ export function containsArabicText(text: string): boolean {
 /**
  * Prepares a mixed English + Arabic line for jsPDF `doc.text()`.
  * - Pure Latin/ASCII text is returned unchanged.
- * - Arabic runs inside an English sentence (e.g. `Project: المصنع الاسترشادي (247م × 151م) | Factory: ...`)
- *   are shaped and reversed visually within each Arabic run while preserving surrounding English order.
+ * - Contiguous Arabic word runs (e.g. `المصنع الاسترشادي المتكامل`) inside an LTR line
+ *   are shaped and reversed visually while preserving surrounding English labels,
+ *   parentheses, digits, and dimension expressions like `(247م × 151م)` or `(1400T–800T)`
+ *   in exact left-to-right visual order.
  */
 export function shapeTextForPdf(text: string): string {
   if (!text || !HAS_ARABIC_RE.test(text)) return text;
-  // Match strictly contiguous Arabic letter runs (allowing internal spaces, digits, Arabic punctuation, and × between Arabic words)
-  // without ever swallowing surrounding English labels, colons, pipes, or Latin dimension units.
   return text.replace(
-    /[\u0600-\u06FF][\u0600-\u06FF\u064B-\u065F]*(?:[\s،ـ×\-+]+(?:[\u0600-\u06FF][\u0600-\u06FF\u064B-\u065F]*|\d+(?:\.\d+)?[\u0600-\u06FF]+))*/g,
+    /[\u0600-\u06FF][\u0600-\u06FF\u064B-\u065F]*(?:[\s،ـ]+[\u0600-\u06FF][\u0600-\u06FF\u064B-\u065F]*)*/g,
     (match) => {
       const lead = match.match(/^\s*/)?.[0] || '';
       const trail = match.match(/\s*$/)?.[0] || '';

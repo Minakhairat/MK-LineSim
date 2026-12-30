@@ -506,10 +506,34 @@ export function migrateProjectSchema(raw: unknown): ProjectData {
         ...sc,
         // A missing shifts field (older files) becomes one day shift over the whole duration; an explicit empty array is kept.
         shifts: Array.isArray(sc.shifts)
-          ? sc.shifts.map((sh) => ({
-              ...sh,
-              breaks: Array.isArray(sh.breaks) ? sh.breaks : [],
-            }))
+          ? sc.shifts.map((sh) => {
+              const rawBreaks = Array.isArray(sh.breaks) ? sh.breaks : [];
+              // U14: Older cached copies of the built-in Reference Mega-Factory could carry a stranded break
+              // outside its shift window. Repair those bounds cleanly on load without modifying user projects.
+              if (obj.id === 'proj_mega_factory_ref' && rawBreaks.length > 0 && sh.durationSec > 0) {
+                const sStart = Number(sh.startSec) || 0;
+                const sEnd = sStart + Number(sh.durationSec);
+                return {
+                  ...sh,
+                  breaks: rawBreaks.map((b) => {
+                    const bDur = Math.min(Math.max(60, Number(b.durationSec) || 900), Math.max(60, sh.durationSec - 60));
+                    const bStart = Number(b.startSec) || sStart;
+                    if (bStart < sStart || bStart + bDur > sEnd) {
+                      return {
+                        ...b,
+                        startSec: Math.round(sStart + (sh.durationSec - bDur) / 2),
+                        durationSec: bDur,
+                      };
+                    }
+                    return b;
+                  }),
+                };
+              }
+              return {
+                ...sh,
+                breaks: rawBreaks,
+              };
+            })
           : [
               {
                 id: 'shift_day',

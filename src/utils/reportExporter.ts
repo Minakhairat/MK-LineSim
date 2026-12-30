@@ -1147,6 +1147,15 @@ export async function buildKpiPdfDocument(
     pdfFont = 'DejaVuArabic';
   }
   const prep = (s: string) => (hasArabicInDoc ? shapeTextForPdf(s) : s);
+  const visualTextOpts = hasArabicInDoc
+    ? {
+        isInputVisual: true,
+        isOutputVisual: true,
+        isInputRtl: false,
+        isOutputRtl: false,
+        isSymmetricSwapping: false,
+      }
+    : undefined;
 
   const ensureSpace = (needMm: number) => {
     if (y + needMm > ph - 14) {
@@ -1160,9 +1169,9 @@ export async function buildKpiPdfDocument(
     doc.setFont(pdfFont, 'bold');
     doc.setFontSize(10.5);
     doc.setTextColor(15, 23, 42);
-    const lines = doc.splitTextToSize(prep(text), maxW) as string[];
+    const lines = doc.splitTextToSize(text, maxW) as string[];
     for (const ln of lines) {
-      doc.text(ln, margin, y);
+      doc.text(prep(ln), margin, y, visualTextOpts);
       y += 4.2;
     }
     y -= 2.5;
@@ -1175,12 +1184,12 @@ export async function buildKpiPdfDocument(
     doc.setFont(pdfFont, bold ? 'bold' : 'normal');
     doc.setFontSize(fontSize);
     doc.setTextColor(rgb[0], rgb[1], rgb[2]);
-    // Wrap on safe width (-2mm safety cushion so glyph advance rounding never clips at right margin)
-    const lines = doc.splitTextToSize(prep(text), Math.max(40, maxW - 2)) as string[];
+    // Wrap logical text on safe width (-2mm cushion) BEFORE shaping each line visually so wrapped Arabic lines stay in logical reading order
+    const lines = doc.splitTextToSize(text, Math.max(40, maxW - 2)) as string[];
     const step = fontSize * 0.44;
     for (const ln of lines) {
       ensureSpace(step + 1);
-      doc.text(ln, margin, y);
+      doc.text(prep(ln), margin, y, visualTextOpts);
       y += step;
     }
     y += 1.2;
@@ -1345,12 +1354,12 @@ export async function buildKpiPdfDocument(
   doc.setFontSize(7.2);
   const stageColMaxW = Math.max(20, colWidths[0] - 2);
   for (const sa of result.stageAnalytics) {
-    const stageLines = (doc.splitTextToSize(prep(sa.stageName), stageColMaxW) as string[]).slice(0, 2);
+    const stageLines = (doc.splitTextToSize(sa.stageName, stageColMaxW) as string[]).slice(0, 2);
     const rowH = Math.max(4.4, stageLines.length * 3.6 + 1.0);
     ensureSpace(rowH + 1);
     doc.setTextColor(sa.isBottleneck ? 185 : 30, sa.isBottleneck ? 28 : 41, sa.isBottleneck ? 28 : 59);
     stageLines.forEach((ln, li) => {
-      doc.text(ln, colX[0], y + li * 3.5);
+      doc.text(prep(ln), colX[0], y + li * 3.5, visualTextOpts);
     });
     const numVals = [
       String(sa.enteredCount),
