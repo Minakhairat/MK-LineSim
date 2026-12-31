@@ -1418,16 +1418,25 @@ export function buildFactoryEnvironmentGroup(
     metalness: 0.78,
   });
   const roofSheetMat = new THREE.MeshStandardMaterial({
-    color: isClean ? 0xf1f5f9 : isNight ? 0x0f172a : 0x475569,
-    roughness: 0.75,
-    metalness: 0.45,
+    color: isClean ? 0xf1f5f9 : isNight ? 0x1e293b : 0x64748b,
+    roughness: 0.72,
+    metalness: 0.3,
+    side: THREE.DoubleSide,
+  });
+  // Dedicated matte insulated interior ceiling liner with bounced interior illumination so eye-level shots never show a pitch-black ceiling
+  const interiorCeilingMat = new THREE.MeshStandardMaterial({
+    color: isClean ? 0xf8fafc : isNight ? 0x475569 : 0xe2e8f0,
+    emissive: isClean ? 0x475569 : isNight ? 0x1e293b : 0x475569,
+    emissiveIntensity: isNight ? 0.32 : 0.38,
+    roughness: 0.88,
+    metalness: 0.05,
     side: THREE.DoubleSide,
   });
   const skylightMat = new THREE.MeshStandardMaterial({
     color: isNight ? 0x1e3a5f : 0xe0f2fe,
     emissive: isNight ? 0x0f172a : 0xbae6fd,
-    emissiveIntensity: isNight ? 0.15 : 0.55,
-    roughness: 0.2,
+    emissiveIntensity: isNight ? 0.15 : 0.45,
+    roughness: 0.25,
     transparent: true,
     opacity: 0.62,
     side: THREE.DoubleSide,
@@ -1436,7 +1445,7 @@ export function buildFactoryEnvironmentGroup(
   const lampGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: isNight ? 0xfef08a : 0xf8fafc,
-    emissiveIntensity: isNight ? 2.2 : 1.15,
+    emissiveIntensity: isNight ? 1.85 : 1.05,
     roughness: 0.2,
   });
   const safetyFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
@@ -1508,25 +1517,36 @@ export function buildFactoryEnvironmentGroup(
       'x', W + 0.11, -0.14
     );
 
-    // Pitched Hangar Roof Deck + Translucent Skylight Strip (visible inside AND from outside!)
+    // Pitched Hangar Roof Deck (exterior sheet + lit insulated interior ceiling liner)
     const halfSpan = W / 2 + 0.5;
     const rise = ridgeH - roofH;
     const slopeLen = Math.hypot(halfSpan, rise);
     const slopeAngle = Math.atan2(rise, halfSpan);
 
     const northRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 1.0, slopeLen), roofSheetMat);
-    northRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.25);
-    northRoof.rotation.x = Math.PI / 2 - slopeAngle;
+    northRoof.position.set(L / 2, roofH + rise / 2 + 0.16, W * 0.25);
+    northRoof.rotation.x = -Math.PI / 2 - slopeAngle;
     envGroup.add(northRoof);
 
     const southRoof = new THREE.Mesh(new THREE.PlaneGeometry(L + 1.0, slopeLen), roofSheetMat);
-    southRoof.position.set(L / 2, roofH + rise / 2 + 0.12, W * 0.75);
-    southRoof.rotation.x = Math.PI / 2 + slopeAngle;
+    southRoof.position.set(L / 2, roofH + rise / 2 + 0.16, W * 0.75);
+    southRoof.rotation.x = -Math.PI / 2 + slopeAngle;
     envGroup.add(southRoof);
+
+    // Interior ceiling faces (facing downward into the hall so eye-level shots show a clean lit factory ceiling)
+    const northCeiling = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.8, slopeLen), interiorCeilingMat);
+    northCeiling.position.set(L / 2, roofH + rise / 2 + 0.06, W * 0.25);
+    northCeiling.rotation.x = Math.PI / 2 - slopeAngle;
+    envGroup.add(northCeiling);
+
+    const southCeiling = new THREE.Mesh(new THREE.PlaneGeometry(L + 0.8, slopeLen), interiorCeilingMat);
+    southCeiling.position.set(L / 2, roofH + rise / 2 + 0.06, W * 0.75);
+    southCeiling.rotation.x = Math.PI / 2 + slopeAngle;
+    envGroup.add(southCeiling);
 
     // Ridge translucent daylight strip
     const ridgeSky = new THREE.Mesh(new THREE.PlaneGeometry(L * 0.88, Math.min(4.2, W * 0.12)), skylightMat);
-    ridgeSky.position.set(L / 2, ridgeH - 0.04, W / 2);
+    ridgeSky.position.set(L / 2, ridgeH - 0.06, W / 2);
     ridgeSky.rotation.x = Math.PI / 2;
     envGroup.add(ridgeSky);
   }
@@ -1534,7 +1554,14 @@ export function buildFactoryEnvironmentGroup(
   // ─── 4. Multi-Story Walkable Administrative Office & Quality Lab Buildings ───
   const adminSpecs = getAdminBuildingsForFactory(L, W, H, zones);
   if (adminSpecs.length > 0) {
-    const slabMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.72, metalness: 0.08 });
+    const slabMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      emissive: 0x334155,
+      emissiveIntensity: 0.18,
+      roughness: 0.78,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    });
     const officeWallMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65, metalness: 0.06, side: THREE.DoubleSide });
     const glassCurtainMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -1945,14 +1972,34 @@ export function buildFactoryStructuresGroup(
             side: THREE.DoubleSide,
           });
       const northRoof = new THREE.Mesh(new THREE.PlaneGeometry(len + 0.8, slopeLen), localRoofMat);
-      northRoof.position.set(0, h + rise / 2 + 0.08, -wid * 0.25);
-      northRoof.rotation.x = Math.PI / 2 - slopeAngle;
+      northRoof.position.set(0, h + rise / 2 + 0.12, -wid * 0.25);
+      northRoof.rotation.x = -Math.PI / 2 - slopeAngle;
       g.add(northRoof);
 
       const southRoof = new THREE.Mesh(new THREE.PlaneGeometry(len + 0.8, slopeLen), localRoofMat);
-      southRoof.position.set(0, h + rise / 2 + 0.08, wid * 0.25);
-      southRoof.rotation.x = Math.PI / 2 + slopeAngle;
+      southRoof.position.set(0, h + rise / 2 + 0.12, wid * 0.25);
+      southRoof.rotation.x = -Math.PI / 2 + slopeAngle;
       g.add(southRoof);
+
+      if (isWalkMode) {
+        const innerCeilMat = new THREE.MeshStandardMaterial({
+          color: isDark ? 0x475569 : 0xe2e8f0,
+          emissive: isDark ? 0x1e293b : 0x475569,
+          emissiveIntensity: 0.35,
+          roughness: 0.88,
+          metalness: 0.05,
+          side: THREE.DoubleSide,
+        });
+        const innerNorth = new THREE.Mesh(new THREE.PlaneGeometry(len + 0.6, slopeLen), innerCeilMat);
+        innerNorth.position.set(0, h + rise / 2 + 0.02, -wid * 0.25);
+        innerNorth.rotation.x = Math.PI / 2 - slopeAngle;
+        g.add(innerNorth);
+
+        const innerSouth = new THREE.Mesh(new THREE.PlaneGeometry(len + 0.6, slopeLen), innerCeilMat);
+        innerSouth.position.set(0, h + rise / 2 + 0.02, wid * 0.25);
+        innerSouth.rotation.x = Math.PI / 2 + slopeAngle;
+        g.add(innerSouth);
+      }
 
       // Gable end triangles filled with truss tie-beams
       const trussCount = Math.max(2, Math.min(8, Math.round(len / 6)));

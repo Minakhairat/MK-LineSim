@@ -38,9 +38,11 @@ export interface WorkerGlbSpec {
   file: string;
   label: string;
   license: 'CC0-1.0';
-  idleClip: string;
-  walkClip: string;
-  workClip: string;
+  /** Base Y-rotation in degrees so a worker at rotationDeg=0 faces their machine (-Z instead of +Z camera) */
+  baseYawDeg: number;
+  idleClip?: string;
+  walkClip?: string;
+  workClip?: string;
 }
 
 /**
@@ -221,41 +223,34 @@ export const EQUIPMENT_GLB_CATALOG: Partial<Record<EquipmentCategory, GlbAssetSp
 };
 
 /**
- * Curated rigged & animated CC0 1.0 industrial worker characters (Corrywick pack).
- * Each character includes embedded skeletal animations (`Idle`, `Walk`, and role-specific work clips).
+ * Curated realistic PBR-textured CC0 1.0 industrial worker characters (models/15-people).
+ * Each model is authored facing +Z, so `baseYawDeg: 180` rotates workers to face -Z (toward their
+ * assigned machine/line rather than away toward the south camera) when `rotationDeg === 0`.
  */
 export const WORKER_GLB_CATALOG: readonly WorkerGlbSpec[] = [
   {
-    file: 'worker-operator.glb',
+    file: 'person-factory-worker.glb',
     label: 'Factory Line Operator',
     license: 'CC0-1.0',
-    idleClip: 'Idle',
-    walkClip: 'Walk',
-    workClip: 'CheckBoard',
+    baseYawDeg: 180,
   },
   {
-    file: 'worker-mechanic.glb',
-    label: 'Maintenance Mechanic',
+    file: 'person-line-worker.glb',
+    label: 'Maintenance & Line Worker',
     license: 'CC0-1.0',
-    idleClip: 'Idle',
-    walkClip: 'Walk',
-    workClip: 'Tighten',
+    baseYawDeg: 180,
   },
   {
-    file: 'worker-technician.glb',
-    label: 'Assembly Technician',
+    file: 'person-warehouse-worker.glb',
+    label: 'Warehouse & Assembly Technician',
     license: 'CC0-1.0',
-    idleClip: 'Idle',
-    walkClip: 'Walk',
-    workClip: 'Pick',
+    baseYawDeg: 180,
   },
   {
-    file: 'worker-marshaller.glb',
-    label: 'Logistics Marshaller',
+    file: 'person-engineer-character.glb',
+    label: 'Industrial Engineer / Marshaller',
     license: 'CC0-1.0',
-    idleClip: 'Idle',
-    walkClip: 'Walk',
-    workClip: 'GuideIn',
+    baseYawDeg: 180,
   },
 ];
 
@@ -548,13 +543,14 @@ export function buildGlbEquipmentVisual(
 
 export interface GlbWorkerInstance {
   visual: THREE.Group;
-  mixer: THREE.AnimationMixer;
+  mixer: THREE.AnimationMixer | null;
   setState: (status: WorkerRuntimeStatus) => void;
 }
 
 /**
- * Builds a rigged, animated 3D worker visual (`1.75m` tall, standing at `y = 0.000m`)
- * using `SkeletonUtils.clone` and wires its `AnimationMixer` to live simulation worker status.
+ * Builds a realistic 3D worker visual (`1.75m` tall, standing cleanly at `y = 0.000m`, oriented by
+ * `spec.baseYawDeg` so workers face their machine at `rotationDeg === 0`). Supports both static
+ * PBR character GLBs and optional skeletal `AnimationMixer` clips when present.
  */
 export function buildGlbWorkerVisual(
   gltf: GLTF,
@@ -564,23 +560,26 @@ export function buildGlbWorkerVisual(
   const root = new THREE.Group();
   root.name = '__visual_slot';
 
-  const cloned = SkeletonUtils.clone(gltf.scene);
-  cloned.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    if (mesh.geometry) {
-      mesh.geometry.userData.sharedGlbAsset = true;
-    }
-    if (Array.isArray(mesh.material)) {
-      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
-    } else if (mesh.material) {
-      mesh.material = prepareInstanceMaterial(mesh.material);
-    }
-  });
+  const hasClips = (gltf.animations?.length ?? 0) > 0;
+  const cloned = hasClips ? SkeletonUtils.clone(gltf.scene) : cloneGltfSceneForInstance(gltf.scene);
+  if (hasClips) {
+    cloned.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      if (mesh.geometry) {
+        mesh.geometry.userData.sharedGlbAsset = true;
+      }
+      if (Array.isArray(mesh.material)) {
+        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
+      } else if (mesh.material) {
+        mesh.material = prepareInstanceMaterial(mesh.material);
+      }
+    });
+  }
 
-  // Measure template standing height and lift feet cleanly to y = 0.000m
+  // Measure template standing height and lift feet cleanly to y = 0.000m inside a centered yaw pivot
   gltf.scene.updateMatrixWorld(true);
   const rawBox = new THREE.Box3().setFromObject(gltf.scene);
   const rawH = Math.max(0.1, rawBox.max.y - rawBox.min.y);
@@ -588,49 +587,63 @@ export function buildGlbWorkerVisual(
   const cx = (rawBox.min.x + rawBox.max.x) * 0.5;
   const cz = (rawBox.min.z + rawBox.max.z) * 0.5;
 
+  const yawPivot = new THREE.Group();
+  yawPivot.rotation.y = ((spec.baseYawDeg ?? 180) * Math.PI) / 180;
   cloned.scale.setScalar(scale);
   cloned.position.set(-cx * scale, -rawBox.min.y * scale, -cz * scale);
-  root.add(cloned);
+  yawPivot.add(cloned);
+  root.add(yawPivot);
 
-  // Wire skeletal AnimationMixer to Idle / Walk / Role Work clips
-  const mixer = new THREE.AnimationMixer(cloned);
+  // Wire optional skeletal AnimationMixer if the GLB embeds animation clips
   const clips = gltf.animations ?? [];
-  const findClip = (name: string): THREE.AnimationClip | undefined =>
-    clips.find((c) => c.name.toLowerCase() === name.toLowerCase()) ??
-    clips.find((c) => c.name.toLowerCase().includes(name.toLowerCase()));
+  let mixer: THREE.AnimationMixer | null = null;
+  let setState: (status: WorkerRuntimeStatus) => void = () => {};
 
-  const idleClip = findClip(spec.idleClip) ?? clips[0];
-  const walkClip = findClip(spec.walkClip) ?? idleClip;
-  const workClip = findClip(spec.workClip) ?? idleClip;
+  if (clips.length > 0) {
+    const activeMixer = new THREE.AnimationMixer(cloned);
+    mixer = activeMixer;
+    const findClip = (name?: string): THREE.AnimationClip | undefined => {
+      if (!name) return undefined;
+      return (
+        clips.find((c) => c.name.toLowerCase() === name.toLowerCase()) ??
+        clips.find((c) => c.name.toLowerCase().includes(name.toLowerCase()))
+      );
+    };
 
-  const actions = {
-    idle: idleClip ? mixer.clipAction(idleClip) : null,
-    walk: walkClip ? mixer.clipAction(walkClip) : null,
-    work: workClip ? mixer.clipAction(workClip) : null,
-  };
+    const idleClip = findClip(spec.idleClip) ?? clips[0];
+    const walkClip = findClip(spec.walkClip) ?? idleClip;
+    const workClip = findClip(spec.workClip) ?? idleClip;
 
-  let activeKey: 'idle' | 'walk' | 'work' = 'idle';
-  if (actions.idle) {
-    actions.idle.reset().play();
-  }
+    const actions = {
+      idle: idleClip ? activeMixer.clipAction(idleClip) : null,
+      walk: walkClip ? activeMixer.clipAction(walkClip) : null,
+      work: workClip ? activeMixer.clipAction(workClip) : null,
+    };
 
-  const setState = (status: WorkerRuntimeStatus) => {
-    const nextKey: 'idle' | 'walk' | 'work' =
-      status === 'walking' ? 'walk' : status === 'busy' ? 'work' : 'idle';
-    if (nextKey === activeKey) return;
-    const prevAction = actions[activeKey];
-    const nextAction = actions[nextKey];
-    activeKey = nextKey;
-    if (!nextAction) return;
-    if (prevAction && prevAction !== nextAction) {
-      nextAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
-      prevAction.crossFadeTo(nextAction, 0.25, false);
-    } else {
-      nextAction.reset().play();
+    let activeKey: 'idle' | 'walk' | 'work' = 'idle';
+    if (actions.idle) {
+      actions.idle.reset().play();
     }
-  };
+
+    setState = (status: WorkerRuntimeStatus) => {
+      const nextKey: 'idle' | 'walk' | 'work' =
+        status === 'walking' ? 'walk' : status === 'busy' ? 'work' : 'idle';
+      if (nextKey === activeKey) return;
+      const prevAction = actions[activeKey];
+      const nextAction = actions[nextKey];
+      activeKey = nextKey;
+      if (!nextAction) return;
+      if (prevAction && prevAction !== nextAction) {
+        nextAction.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+        prevAction.crossFadeTo(nextAction, 0.25, false);
+      } else {
+        nextAction.reset().play();
+      }
+    };
+  }
 
   root.userData.glbFile = spec.file;
   root.userData.isGlbAsset = true;
+  root.userData.baseYawDeg = spec.baseYawDeg;
   return { visual: root, mixer, setState };
 }

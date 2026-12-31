@@ -670,9 +670,15 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
                   {isAr ? 'دقة الفيديو' : 'Video Resolution'}
                 </span>
                 <select
+                  data-testid="video-resolution-select"
                   disabled={isRecordingVideo}
                   value={videoOptions.resolution}
-                  onChange={(e) => onChangeVideoOptions({ resolution: e.target.value as VideoResolutionId })}
+                  onChange={(e) => {
+                    const nextRes = e.target.value as VideoResolutionId;
+                    const recMbps =
+                      nextRes === 'uhd_4k' ? 70 : nextRes === 'qhd_2k' ? 48 : nextRes === 'fhd_1080p' ? 30 : 18;
+                    onChangeVideoOptions({ resolution: nextRes, bitrateMbps: recMbps });
+                  }}
                   className="rounded-lg bg-neutral-900 border border-white/15 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none disabled:opacity-50"
                 >
                   {Object.entries(VIDEO_RESOLUTION_BASE).map(([id, meta]) => (
@@ -725,14 +731,18 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
                   {isAr ? 'جودة البت ريت (Bitrate)' : 'Video Quality (Bitrate)'}
                 </span>
                 <select
+                  data-testid="video-bitrate-select"
                   disabled={isRecordingVideo}
                   value={videoOptions.bitrateMbps}
                   onChange={(e) => onChangeVideoOptions({ bitrateMbps: Number(e.target.value) })}
                   className="rounded-lg bg-neutral-900 border border-white/15 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none disabled:opacity-50"
                 >
-                  <option value={8}>8 Mbps ({isAr ? 'متوسط وخفيف' : 'Standard'})</option>
-                  <option value={16}>16 Mbps ({isAr ? 'جودة عالية HD' : 'High Quality'})</option>
-                  <option value={28}>28 Mbps ({isAr ? 'ماستر سينمائي' : 'Cinema Master'})</option>
+                  <option value={18}>18 Mbps (720p HD)</option>
+                  <option value={30}>30 Mbps (1080p Broadcast)</option>
+                  <option value={48}>48 Mbps (2K QHD Master)</option>
+                  <option value={60}>60 Mbps (4K Cinema)</option>
+                  <option value={70}>70 Mbps (4K Studio)</option>
+                  <option value={80}>80 Mbps (4K Max Master)</option>
                 </select>
               </label>
             </div>

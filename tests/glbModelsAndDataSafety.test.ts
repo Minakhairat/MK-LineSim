@@ -107,19 +107,36 @@ test('GLB Assets: all 21 curated CC0 .glb binaries exist and pass strict glTF 2.
   }
 });
 
-test('GLB Workers: all 4 rigged worker GLBs embed Idle, Walk, and role work animation clips', () => {
+test('GLB Workers: all 4 realistic person-*.glb models carry PBR textures, baseYawDeg=180, and floor ring at y=0.02', () => {
   assert.equal(WORKER_GLB_CATALOG.length, 4);
+  const expectedFiles = [
+    'person-factory-worker.glb',
+    'person-line-worker.glb',
+    'person-warehouse-worker.glb',
+    'person-engineer-character.glb',
+  ];
+  assert.deepEqual(
+    WORKER_GLB_CATALOG.map((w) => w.file),
+    expectedFiles
+  );
   for (const w of WORKER_GLB_CATALOG) {
+    assert.equal(w.baseYawDeg, 180, `${w.file} must set baseYawDeg=180 so workers face their machine at rotationDeg=0`);
     const buf = fs.readFileSync(path.join(MODELS_DIR, w.file));
     const jsonChunkLen = buf.readUInt32LE(12);
     const gltfJson = JSON.parse(buf.subarray(20, 20 + jsonChunkLen).toString('utf8')) as {
-      animations?: Array<{ name?: string }>;
+      images?: unknown[];
+      materials?: Array<{ name?: string }>;
     };
-    const clipNames = (gltfJson.animations ?? []).map((a) => (a.name ?? '').toLowerCase());
-    assert.ok(clipNames.includes(w.idleClip.toLowerCase()), `${w.file} missing ${w.idleClip}`);
-    assert.ok(clipNames.includes(w.walkClip.toLowerCase()), `${w.file} missing ${w.walkClip}`);
-    assert.ok(clipNames.includes(w.workClip.toLowerCase()), `${w.file} missing ${w.workClip}`);
+    assert.ok((gltfJson.images?.length ?? 0) >= 1, `${w.file} must have embedded PBR textures (not untextured enamel)`);
   }
+
+  // Verify Workspace3D puts worker status ring on floor (y=0.02), never floating above heads (y=1.92)
+  const w3dSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src', 'components', 'workspace', 'Workspace3D.tsx'),
+    'utf8'
+  );
+  assert.ok(w3dSrc.includes('badgeMesh.position.y = 0.02'), 'Worker status ring must sit at y=0.02');
+  assert.ok(!w3dSrc.includes('badgeMesh.position.y = 1.92'), 'Floating head halo y=1.92 must be removed');
 });
 
 test('DATA SAFETY Rules 1-4: every GLB catalog key is an existing EquipmentCategory and never mutates project objects', () => {
@@ -262,8 +279,8 @@ test('GLB Selection Rules: Photo-to-3D custom models & ultra-long >18m conveyors
   // Base URL resolution works for both dev '/' and GitHub Pages '/MK-LineSim/'
   assert.equal(resolveGlbModelUrl('forklift.glb', '/'), '/models/forklift.glb');
   assert.equal(resolveGlbModelUrl('forklift.glb', '/MK-LineSim/'), '/MK-LineSim/models/forklift.glb');
-  assert.equal(getGlbSpecForWorkerIndex(0).file, 'worker-operator.glb');
-  assert.equal(getGlbSpecForWorkerIndex(5).file, 'worker-mechanic.glb');
+  assert.equal(getGlbSpecForWorkerIndex(0).file, 'person-factory-worker.glb');
+  assert.equal(getGlbSpecForWorkerIndex(5).file, 'person-line-worker.glb');
 });
 
 test('Footer & Export Copyright Year: updated to 2027 in EN, AR, PDF, and CAD exports', () => {

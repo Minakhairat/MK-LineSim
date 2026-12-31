@@ -1,5 +1,14 @@
 import { BETA_LIMITS_AR, BETA_LIMITS_EN } from './betaLimits';
 import { ViewportMode } from '../types/project';
+import {
+  RECOMMENDED_VIDEO_BITRATE_MBPS,
+  VIDEO_RESOLUTION_BASE,
+  type VideoCaptureTelemetry,
+  type VideoResolutionId,
+  computeFrameIntervalStats,
+  pickBestVideoMimeType,
+  resolveVideoBitrateBps,
+} from '../three/cinemaRecorder';
 
 function saveDataUrl(dataUrl: string, filename: string): void {
   const a = document.createElement('a');
@@ -288,30 +297,134 @@ export async function captureViewportPng(
   return null;
 }
 
+export interface ViewportVideoRecorderOptions {
+  resolution?: VideoResolutionId;
+  width?: number;
+  height?: number;
+  fps?: number;
+  bitrateMbps?: number;
+  includeWatermark?: boolean;
+}
+
+type CanvasVideoTrackWithRequestFrame = MediaStreamTrack & {
+  requestFrame?: () => void;
+};
+
 export class ViewportVideoRecorder {
   private mediaRecorder: MediaRecorder | null = null;
   private chunks: BlobPart[] = [];
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private rafId = 0;
+  private frameTimer = 0;
   private svgRefreshTimer = 0;
   private last2DCanvas: HTMLCanvasElement | null = null;
   private isDark: boolean;
   private getMode: () => ViewportMode;
   private active = false;
   private refreshing2D = false;
+  private targetFps: number;
+  private bitrateBps: number;
+  private includeWatermark: boolean;
+  private videoTrack: CanvasVideoTrackWithRequestFrame | null = null;
+  private framesDrawn = 0;
+  private startTimeMs = 0;
+  private frameTimestampsMs: number[] = [];
+  private firstFrameResolve: (() => void) | null = null;
+  private firstFramePromise: Promise<void> = Promise.resolve();
 
-  constructor(getMode: () => ViewportMode, isDark = false) {
+  constructor(
+    getMode: () => ViewportMode,
+    isDark = false,
+    options?: ViewportVideoRecorderOptions
+  ) {
     this.getMode = getMode;
     this.isDark = isDark;
+
+    const resId: VideoResolutionId = options?.resolution ?? 'fhd_1080p';
+    const base = VIDEO_RESOLUTION_BASE[resId] ?? VIDEO_RESOLUTION_BASE.fhd_1080p;
+    const rawW = options?.width ?? base.width;
+    const rawH = options?.height ?? base.height;
+    const evenW = Math.max(640, rawW - (rawW % 2));
+    const evenH = Math.max(360, rawH - (rawH % 2));
+
+    this.targetFps = Math.max(15, Math.min(60, Math.round(options?.fps ?? 30)));
+    this.bitrateBps = resolveVideoBitrateBps(
+      resId,
+      options?.bitrateMbps ?? RECOMMENDED_VIDEO_BITRATE_MBPS[resId]
+    );
+    this.includeWatermark = Boolean(options?.includeWatermark ?? false);
+
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 1280;
-    this.canvas.height = 720;
-    const context = this.canvas.getContext('2d');
+    this.canvas.width = evenW;
+    this.canvas.height = evenH;
+    const context = this.canvas.getContext('2d', { alpha: false });
     if (!context) {
       throw new Error('Canvas 2D context unavailable for video capture');
     }
     this.ctx = context;
+  }
+
+  public getCaptureStats(): VideoCaptureTelemetry {
+    const elapsedSec = this.startTimeMs > 0 ? Math.max(0.001, (performance.now() - this.startTimeMs) / 1000) : 0;
+    const { meanIntervalMs, intervalVariancePct } = computeFrameIntervalStats(this.frameTimestampsMs);
+    return {
+      width: this.canvas.width,
+      height: this.canvas.height,
+      targetFps: this.targetFps,
+      bitrateBps: this.bitrateBps,
+      framesDrawn: this.framesDrawn,
+      durationSec: Number(elapsedSec.toFixed(3)),
+      effectiveFps: elapsedSec > 0 ? Number((this.framesDrawn / elapsedSec).toFixed(2)) : 0,
+      meanIntervalMs,
+      intervalVariancePct,
+    };
+  }
+
+  private drawSingleFrame(): void {
+    const { width: W, height: H } = this.canvas;
+    const mode = this.getMode();
+    const c3d = get3DCanvas();
+
+    this.ctx.fillStyle = this.isDark ? '#0b0f17' : '#e2e8f0';
+    this.ctx.fillRect(0, 0, W, H);
+
+    if (mode === 'split') {
+      if (this.last2DCanvas) {
+        drawCoverImage(this.ctx, this.last2DCanvas, this.last2DCanvas.width, this.last2DCanvas.height, 0, 0, W / 2 - 2, H);
+      }
+      if (c3d) {
+        drawCoverImage(this.ctx, c3d, c3d.width, c3d.height, W / 2 + 2, 0, W / 2 - 2, H);
+      }
+      this.ctx.fillStyle = '#dc2626';
+      this.ctx.fillRect(W / 2 - 2, 0, 4, H);
+    } else if (mode === '2d') {
+      if (this.last2DCanvas) {
+        drawCoverImage(this.ctx, this.last2DCanvas, this.last2DCanvas.width, this.last2DCanvas.height, 0, 0, W, H);
+      }
+    } else if (c3d) {
+      drawCoverImage(this.ctx, c3d, c3d.width, c3d.height, 0, 0, W, H);
+    }
+
+    if (this.includeWatermark) {
+      this.ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      this.ctx.fillRect(14, H - 38, 250, 24);
+      this.ctx.fillStyle = '#ffffff';
+      this.ctx.font = 'bold 12px sans-serif';
+      this.ctx.fillText('MK Tech · MK LineSim Live Capture', 24, H - 22);
+    }
+
+    // Explicitly push frame to captureStream(0) video track so capture cadence never stalls with rAF
+    if (this.videoTrack && typeof this.videoTrack.requestFrame === 'function') {
+      this.videoTrack.requestFrame();
+    }
+
+    this.framesDrawn++;
+    this.frameTimestampsMs.push(performance.now());
+    if (this.firstFrameResolve) {
+      const resolve = this.firstFrameResolve;
+      this.firstFrameResolve = null;
+      resolve();
+    }
   }
 
   public start(): void {
@@ -321,7 +434,13 @@ export class ViewportVideoRecorder {
     }
 
     this.chunks = [];
+    this.framesDrawn = 0;
+    this.frameTimestampsMs = [];
     this.active = true;
+    this.startTimeMs = performance.now();
+    this.firstFramePromise = new Promise<void>((resolve) => {
+      this.firstFrameResolve = resolve;
+    });
 
     const refresh2D = async () => {
       if (!this.active || this.refreshing2D) return;
@@ -342,53 +461,26 @@ export class ViewportVideoRecorder {
       void refresh2D();
     }, 180);
 
-    const drawLoop = () => {
-      if (!this.active) return;
-      const { width: W, height: H } = this.canvas;
-      const mode = this.getMode();
-      const c3d = get3DCanvas();
+    // Prefer manual frame push via captureStream(0) + track.requestFrame() so frames are driven by fixed timer
+    let stream = this.canvas.captureStream(0);
+    const track = (stream.getVideoTracks()[0] as CanvasVideoTrackWithRequestFrame | undefined) ?? null;
+    if (!track || typeof track.requestFrame !== 'function') {
+      stream.getTracks().forEach((tr) => tr.stop());
+      stream = this.canvas.captureStream(this.targetFps);
+      this.videoTrack = null;
+    } else {
+      this.videoTrack = track;
+    }
 
-      this.ctx.fillStyle = this.isDark ? '#0b0f17' : '#e2e8f0';
-      this.ctx.fillRect(0, 0, W, H);
-
-      if (mode === 'split') {
-        if (this.last2DCanvas) {
-          drawCoverImage(this.ctx, this.last2DCanvas, this.last2DCanvas.width, this.last2DCanvas.height, 0, 0, W / 2 - 2, H);
-        }
-        if (c3d) {
-          drawCoverImage(this.ctx, c3d, c3d.width, c3d.height, W / 2 + 2, 0, W / 2 - 2, H);
-        }
-        this.ctx.fillStyle = '#dc2626';
-        this.ctx.fillRect(W / 2 - 2, 0, 4, H);
-      } else if (mode === '2d') {
-        if (this.last2DCanvas) {
-          drawCoverImage(this.ctx, this.last2DCanvas, this.last2DCanvas.width, this.last2DCanvas.height, 0, 0, W, H);
-        }
-      } else if (c3d) {
-        drawCoverImage(this.ctx, c3d, c3d.width, c3d.height, 0, 0, W, H);
-      }
-
-      // Crisp MK LineSim live recording watermark
-      this.ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-      this.ctx.fillRect(14, H - 38, 250, 24);
-      this.ctx.fillStyle = '#ffffff';
-      this.ctx.font = 'bold 12px sans-serif';
-      this.ctx.fillText('MK Tech · MK LineSim Live Capture', 24, H - 22);
-
-      this.rafId = requestAnimationFrame(drawLoop);
-    };
-    drawLoop();
-
-    const stream = this.canvas.captureStream(24);
-    const mimeCandidates = [
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm',
-    ];
-    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
-    this.mediaRecorder = mimeType
-      ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000 })
-      : new MediaRecorder(stream);
+    const { mimeType } = pickBestVideoMimeType();
+    try {
+      this.mediaRecorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: this.bitrateBps,
+      });
+    } catch {
+      this.mediaRecorder = new MediaRecorder(stream);
+    }
 
     this.mediaRecorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
@@ -396,26 +488,69 @@ export class ViewportVideoRecorder {
       }
     };
     this.mediaRecorder.start(250);
+
+    // Push frame #0 immediately so encoder has a real keyframe before any stop call
+    this.drawSingleFrame();
+
+    // Fixed-cadence drift-compensated scheduler decoupled from requestAnimationFrame
+    const periodMs = 1000 / this.targetFps;
+    let nextDueMs = performance.now() + periodMs;
+    const scheduleNext = () => {
+      if (!this.active) return;
+      const now = performance.now();
+      const delay = Math.max(0, nextDueMs - now);
+      this.frameTimer = window.setTimeout(() => {
+        if (!this.active) return;
+        this.drawSingleFrame();
+        const after = performance.now();
+        nextDueMs += periodMs;
+        if (nextDueMs < after - periodMs * 2) {
+          nextDueMs = after + periodMs;
+        }
+        scheduleNext();
+      }, delay);
+    };
+    scheduleNext();
   }
 
-  public stop(): Promise<Blob | null> {
-    this.active = false;
-    cancelAnimationFrame(this.rafId);
-    clearInterval(this.svgRefreshTimer);
-
+  public async stop(): Promise<Blob | null> {
     const recorder = this.mediaRecorder;
     if (!recorder || recorder.state === 'inactive') {
-      return Promise.resolve(null);
+      this.active = false;
+      window.clearTimeout(this.frameTimer);
+      window.clearInterval(this.svgRefreshTimer);
+      return null;
     }
+
+    // Wait for at least one real frame to be drawn before stopping MediaRecorder
+    if (this.framesDrawn === 0) {
+      this.drawSingleFrame();
+      await Promise.race([
+        this.firstFramePromise,
+        new Promise<void>((r) => window.setTimeout(r, 120)),
+      ]);
+    }
+
+    this.active = false;
+    window.clearTimeout(this.frameTimer);
+    window.clearInterval(this.svgRefreshTimer);
 
     return new Promise((resolve) => {
       recorder.onstop = () => {
         const blob = new Blob(this.chunks, { type: recorder.mimeType || 'video/webm' });
         this.chunks = [];
         this.mediaRecorder = null;
+        this.videoTrack = null;
         recorder.stream.getTracks().forEach((tr) => tr.stop());
         resolve(blob);
       };
+      try {
+        if (typeof recorder.requestData === 'function' && recorder.state === 'recording') {
+          recorder.requestData();
+        }
+      } catch {
+        // ignore if unsupported
+      }
       recorder.stop();
     });
   }

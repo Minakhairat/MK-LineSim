@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
+  DEFAULT_BLOOM_THRESHOLD,
   DEFAULT_RENDER_SETTINGS,
   LIGHTING_PRESETS,
   buildHighBayLightingRig,
@@ -12,10 +13,14 @@ import {
   resolveThreeToneMapping,
 } from '../src/three/factoryRenderStudio';
 import {
+  DEFAULT_VIDEO_OPTIONS,
+  VIDEO_RESOLUTION_BASE,
   buildProjectOverlayMeta,
+  computeFrameIntervalStats,
   evaluateDirectorCameraPose,
   pickBestVideoMimeType,
   resolvePhotoDimensions,
+  resolveVideoBitrateBps,
 } from '../src/three/cinemaRecorder';
 import { createDesertAirCoolerProject } from '../src/data/sampleProject';
 import { createMegaFactoryReferenceProject } from '../src/data/megaFactoryReferenceProject';
@@ -136,4 +141,54 @@ test('Cinema Director: all 4 automated camera tracks generate smooth, bounded po
   assert.ok(metaEn.hallText.includes('30m × 20m'));
   const mime = pickBestVideoMimeType();
   assert.ok(mime.ext === 'mp4' || mime.ext === 'webm');
+});
+
+test('Work Order Lighting & Bloom: HDR-only bloom threshold (>1.0) and exposure in 0.94..1.00 prevent blown white patches', () => {
+  assert.ok(DEFAULT_BLOOM_THRESHOLD >= 1.0, `Bloom threshold must be >= 1.0, got ${DEFAULT_BLOOM_THRESHOLD}`);
+  assert.ok(
+    DEFAULT_RENDER_SETTINGS.exposure >= 0.94 && DEFAULT_RENDER_SETTINGS.exposure <= 1.0,
+    `Default exposure must sit in 0.94..1.00, got ${DEFAULT_RENDER_SETTINGS.exposure}`
+  );
+  for (const [id, preset] of Object.entries(LIGHTING_PRESETS)) {
+    assert.ok(
+      preset.settings.exposure >= 0.94 && preset.settings.exposure <= 1.0,
+      `Preset ${id} exposure out of calibrated range: ${preset.settings.exposure}`
+    );
+    assert.ok(
+      preset.settings.bloomStrength <= 0.25,
+      `Preset ${id} bloomStrength too high: ${preset.settings.bloomStrength}`
+    );
+  }
+});
+
+test('Work Order Video Capture: 4K 60-80 Mbps & 1080p >=30 Mbps defaults, zero watermark, telemetry & reproducible camera', () => {
+  assert.deepEqual(VIDEO_RESOLUTION_BASE.fhd_1080p, {
+    width: 1920,
+    height: 1080,
+    label: 'Full HD 1080p (1920×1080)',
+  });
+  assert.deepEqual(VIDEO_RESOLUTION_BASE.uhd_4k, {
+    width: 3840,
+    height: 2160,
+    label: 'Ultra HD 4K (3840×2160)',
+  });
+  assert.equal(DEFAULT_VIDEO_OPTIONS.includeWatermark, false, 'Video default must have no watermark');
+  assert.equal(DEFAULT_VIDEO_OPTIONS.fps, 30);
+
+  const bps1080 = resolveVideoBitrateBps('fhd_1080p');
+  assert.ok(bps1080 >= 30_000_000, `1080p30 bitrate floor must be >= 30 Mbps, got ${bps1080}`);
+  const bps4k = resolveVideoBitrateBps('uhd_4k');
+  assert.ok(bps4k >= 60_000_000 && bps4k <= 80_000_000, `4K30 bitrate must be 60-80 Mbps, got ${bps4k}`);
+
+  // Frame interval stability math
+  const steadyTs = Array.from({ length: 300 }, (_, i) => i * (1000 / 30));
+  const steady = computeFrameIntervalStats(steadyTs);
+  assert.ok(Math.abs(steady.meanIntervalMs - 33.33) < 0.05);
+  assert.ok(steady.intervalVariancePct < 0.1);
+
+  // Elapsed-time camera pose reproducibility (<0.001% variance across repeated calls)
+  const sample = createDesertAirCoolerProject();
+  const a = evaluateDirectorCameraPose('orbit_drone', 0.42, sample.factory, sample.layoutObjects);
+  const b = evaluateDirectorCameraPose('orbit_drone', 0.42, sample.factory, sample.layoutObjects);
+  assert.deepEqual(a, b);
 });
