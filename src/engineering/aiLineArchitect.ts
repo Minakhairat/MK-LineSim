@@ -367,6 +367,12 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
       /(\d{2,6})\s*(?:في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|per\s*shift|\/\s*shift|في\s*اليوم|يومياً|per\s*day|\/\s*day)/i,
       /(\d{3,6})\s*(?:كابين[ةه]|وحد[ةه]|وحدات|قطع[ةه]|cabinets?|units?)/i,
     ]) ?? 500;
+  const targetPeriod: 'shift' | 'day' =
+    /(?:\bper\s+(?:\d+\s*-?\s*hour\s+)?shift\b|\/shift\b|في\s*الوردي[ةه]|بالوردي[ةه]|لكل\s*وردي[ةه]|\/وردي[ةه])/i.test(
+      targetCleanText
+    )
+      ? 'shift'
+      : 'day';
 
   // 2. Shift hours
   const hourMatches = [...scopedText.matchAll(/(\d{1,2}(?:\.\d+)?)\s*(?:ساعات|ساع[ةه]|hours?|hrs?|h\b)/gi)]
@@ -493,6 +499,7 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
       productDimensionsM: product.dims,
       productWeightKg: product.weightKg,
       targetDailyUnits,
+      targetPeriod,
       shiftDurationHours,
       breakDurationMin,
       totalLineScrapPct,
@@ -617,11 +624,11 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     ]) ??
     (/تجميع|assembly/i.test(scopedText) && stations.length === 0
       ? genericStageCount !== undefined
-        ? Math.max(2, Math.min(40, genericStageCount))
+        ? Math.max(2, Math.min(60, genericStageCount))
         : 4
       : 0);
 
-  for (let a = 1; a <= Math.min(40, asmCount); a++) {
+  for (let a = 1; a <= Math.min(60, asmCount); a++) {
     stations.push({
       name: `Assembly Station #${a} (محطة تجميع ${a})`,
       role: 'assembly',
@@ -662,7 +669,7 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
   }
 
   if (stations.length === 0) {
-    const clamped = Math.max(2, Math.min(40, genericStageCount ?? 5));
+    const clamped = Math.max(2, Math.min(60, genericStageCount ?? 5));
     for (let i = 1; i <= clamped; i++) {
       stations.push({
         name: `Stage ${i} (مرحلة ${i})`,
@@ -694,7 +701,7 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     welderCount > 0 ? ['welder'] : ['cnc', 'press', 'assembly'];
 
   return {
-    projectName: `${product.productName.split('(')[0].trim()} Line (${targetDailyUnits}/day · ${shiftDurationHours}h)`,
+    projectName: `${product.productName.split('(')[0].trim()} Line (${targetDailyUnits}/${targetPeriod} · ${shiftDurationHours}h)`,
     factoryName: 'AI Generated Production Hall',
     industryType: product.industryType,
     description: prompt.trim().slice(0, 320),
@@ -703,6 +710,7 @@ export function parsePromptOfflineToBlueprint(prompt: string): AiLineBlueprint {
     productDimensionsM: product.dims,
     productWeightKg: product.weightKg,
     targetDailyUnits,
+    targetPeriod,
     shiftDurationHours,
     breakDurationMin,
     totalLineScrapPct,
@@ -763,6 +771,7 @@ function sanitizeGeminiBlueprint(raw: Partial<AiLineBlueprint>, fallback: AiLine
     },
     productWeightKg: Number(raw.productWeightKg) > 0 ? Number(raw.productWeightKg) : fallback.productWeightKg,
     targetDailyUnits: Number(raw.targetDailyUnits) > 0 ? Math.round(Number(raw.targetDailyUnits)) : fallback.targetDailyUnits,
+    targetPeriod: raw.targetPeriod === 'shift' || raw.targetPeriod === 'day' ? raw.targetPeriod : fallback.targetPeriod,
     shiftDurationHours: Number(raw.shiftDurationHours) > 0 ? Number(raw.shiftDurationHours) : fallback.shiftDurationHours,
     breakDurationMin: Number.isFinite(Number(raw.breakDurationMin)) ? Number(raw.breakDurationMin) : fallback.breakDurationMin,
     totalLineScrapPct: Number.isFinite(Number(raw.totalLineScrapPct)) ? Number(raw.totalLineScrapPct) : fallback.totalLineScrapPct,
@@ -825,8 +834,10 @@ export function summarizeHighlights(bp: AiLineBlueprint, project: ProjectData) {
     );
   }
 
-  en.push(`Shift: ${bp.shiftDurationHours}h (${bp.breakDurationMin}m break) · Target: ${bp.targetDailyUnits.toLocaleString()}/day · Scrap: ${bp.totalLineScrapPct}%`);
-  ar.push(`الوردية: ${bp.shiftDurationHours} ساعة (بريك ${bp.breakDurationMin} د) · الهدف: ${bp.targetDailyUnits.toLocaleString()}/يوم · الهالك: ${bp.totalLineScrapPct}%`);
+  const periodEn = bp.targetPeriod === 'shift' ? '/shift' : '/day';
+  const periodAr = bp.targetPeriod === 'shift' ? '/وردية' : '/يوم';
+  en.push(`Shift: ${bp.shiftDurationHours}h (${bp.breakDurationMin}m break) · Target: ${bp.targetDailyUnits.toLocaleString()}${periodEn} · Scrap: ${bp.totalLineScrapPct}%`);
+  ar.push(`الوردية: ${bp.shiftDurationHours} ساعة (بريك ${bp.breakDurationMin} د) · الهدف: ${bp.targetDailyUnits.toLocaleString()}${periodAr} · الهالك: ${bp.totalLineScrapPct}%`);
 
   if (bp.dispatchCartCapacity && bp.dispatchCartCapacity > 1) {
     en.push(`Cart batching: ${bp.dispatchCartCapacity} units/cart (+2 transfer carts)`);
@@ -1899,7 +1910,6 @@ export function tryParseLargeMultiDeptPromptOffline(
     (hallL >= 55 && hallW >= 25 && (deptCount >= 1 || stagesPerLine >= 6)) ||
     deptCount >= 3 ||
     numAssemblyLines >= 2 ||
-    (rawTotalStations !== undefined && rawTotalStations > 40) ||
     /مصنع\s*(?:كبير|متكامل|ضخم|رئيسي)|مخطط\s*مصنع|master\s*plan|mega\s*factory|whole\s*plant|large\s*plant|multi[\s-]*department/i.test(
       lower
     );
@@ -2078,15 +2088,19 @@ export function tryParseLargeMultiDeptPromptOffline(
   }
 
   // Parallel Assembly / Production Conveyor Lines (honoring explicit stagesPerLine when requested!)
-  const linesCount = Math.max(numAssemblyLines, items.length < 4 ? 2 : 0);
+  const linesCount = numAssemblyLines > 0 ? numAssemblyLines : items.length < 4 ? 2 : 0;
   let appliedStationsPerLine = 0;
   if (linesCount > 0) {
     const lineLen = Math.max(16, Math.min(Math.min(64, coreSpanX - 6), Math.round(coreSpanX * 0.84)));
     const availY = Math.max(12, coreY1 - cursorY);
     const stepY = Math.min(18, Math.max(6.5, availY / Math.max(1, linesCount)));
     const maxStationsPerLine = Math.max(1, Math.floor(360 / linesCount));
+    const effectivePerLine =
+      !stagesPerLineMatch && rawTotalStations !== undefined
+        ? Math.max(1, Math.round(rawTotalStations / linesCount))
+        : stagesPerLine;
     const stationsPerLineToBuild =
-      stagesPerLine > 0 ? Math.min(stagesPerLine, maxStationsPerLine) : 0;
+      effectivePerLine > 0 ? Math.min(effectivePerLine, maxStationsPerLine) : 0;
     appliedStationsPerLine = stationsPerLineToBuild;
 
     for (let l = 0; l < linesCount; l++) {
@@ -2174,17 +2188,25 @@ export function tryParseLargeMultiDeptPromptOffline(
   const rackCount = items.filter((it) => it.layer === 'rack').length;
   const machineCount = Math.max(0, items.length - zoneCount - convCount - rackCount);
 
+  const DES_MAX_ROUTED_STAGES = 120;
   const builtLineStations = linesCount * appliedStationsPerLine;
+  const simulatedLineStations = Math.min(builtLineStations, DES_MAX_ROUTED_STAGES);
+  const desStageCapTriggered = builtLineStations > DES_MAX_ROUTED_STAGES;
+  const requestedTotalStagesForAudit =
+    rawTotalStations ??
+    (desStageCapTriggered && rawStagesPerLine !== undefined
+      ? Math.max(1, linesCount) * rawStagesPerLine
+      : undefined);
   const hasExplicitCapacityConstraint =
     requestedCycleTimeSec !== undefined ||
-    (requestedWorkers !== undefined && requestedWorkers < builtLineStations);
+    (requestedWorkers !== undefined && requestedWorkers < simulatedLineStations);
   const effectiveCycleForCap = requestedCycleTimeSec ?? 46;
-  const effectiveWorkersForCap = requestedWorkers ?? builtLineStations;
+  const effectiveWorkersForCap = requestedWorkers ?? simulatedLineStations;
   const estimatedMaxAchievablePerShift =
     requestedTargetUnits !== undefined && hasExplicitCapacityConstraint
       ? estimatePhysicalShiftCapacityUnits({
           scheduledShiftSec: 27000,
-          stageCount: Math.max(1, builtLineStations),
+          stageCount: Math.max(1, simulatedLineStations),
           avgStageCycleSec: effectiveCycleForCap,
           workerCount: Math.max(1, effectiveWorkersForCap),
           parallelLines: Math.max(1, linesCount),
@@ -2204,8 +2226,18 @@ export function tryParseLargeMultiDeptPromptOffline(
       ...(rawStagesPerLine !== undefined
         ? { requestedStagesPerLine: rawStagesPerLine, appliedStagesPerLine: appliedStationsPerLine }
         : {}),
-      ...(rawTotalStations !== undefined
-        ? { requestedTotalStages: rawTotalStations, appliedTotalStages: builtLineStations }
+      ...(requestedTotalStagesForAudit !== undefined
+        ? {
+            requestedTotalStages: requestedTotalStagesForAudit,
+            appliedTotalStages: simulatedLineStations,
+            ...(desStageCapTriggered
+              ? {
+                  stageClampReason: isAr
+                    ? `الحد الأقصى لمسار المحاكاة ${DES_MAX_ROUTED_STAGES} مرحلة — تم وضع ${builtLineStations} محطة وربط ${simulatedLineStations} في المحاكاة`
+                    : `DES simulation routes up to ${DES_MAX_ROUTED_STAGES} stages — placed ${builtLineStations} stations, routed ${simulatedLineStations} in simulation`,
+                }
+              : {}),
+          }
         : {}),
       ...(rawTotalMachines !== undefined
         ? { requestedMachines: rawTotalMachines, appliedMachines: machineCount }
@@ -2368,11 +2400,17 @@ function buildOfflineConsultantReply(
       /(?:علي[هة]|به|في[هة]|with|has)?\s*(\d{1,3})\s*(?:مرحل[ةه]|مراحل|محط[ةه]|محطات|stages?|stations?)/i
     );
     const reqWorkerMatch = normPrompt.match(/(\d{1,3})\s*(?:عامل|عمال|مشغل|مشغلين|workers?|operators?)/i);
+    const reqCycleMatch =
+      normPrompt.match(/(\d{1,4}(?:\.\d+)?)\s*(?:ثاني[ةه]|ثوان|seconds?|sec\b|s\b)\s*(?:cycle(?:\s*time)?)/i) ||
+      normPrompt.match(
+        /(?:cycle\s*time|زمن\s*(?:دور[ةه]\s*(?:التشغيل)?|المرحل[ةه]|الدور[ةه]))\s*(?:حوالي|حوالى|تقريباً|تقريبا|:|=|of|is)?\s*(\d{1,4}(?:\.\d+)?)\s*(?:ثاني[ةه]|ثوان|seconds?|sec\b|s\b)?/i
+      );
     const reqTargetMatch = normPrompt
       .replace(/(\d),(\d{3})/g, '$1$2')
       .match(/(?:target(?:ing)?|output|هدف|المستهدف)\s*(?::|=|of)?\s*(\d{2,6})/i);
     const reqSt = reqStageMatch ? Number(reqStageMatch[1]) : undefined;
     const reqW = reqWorkerMatch ? Number(reqWorkerMatch[1]) : undefined;
+    const reqCycleSec = reqCycleMatch ? Math.max(1, Math.min(600, Number(reqCycleMatch[1]))) : undefined;
     const reqT = reqTargetMatch ? Number(reqTargetMatch[1]) : undefined;
 
     const shiftDurSec = compiled.simulationConfig.shifts[0]?.durationSec ?? compiled.simulationConfig.durationSec ?? 28800;
@@ -2419,14 +2457,17 @@ function buildOfflineConsultantReply(
               requestedTotalStages: reqSt,
               appliedTotalStages: compiled.stages.length,
               stageClampReason:
-                reqSt > 40
+                reqSt > 60
                   ? isAr
-                    ? `الحد الأقصى للخط الفردي 40 مرحلة — تم بناء ${compiled.stages.length} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
-                    : `Single-line builder max is 40 stages — clamped to ${compiled.stages.length} stages`
+                    ? `الحد الأقصى للخط الفردي 60 مرحلة — تم بناء ${compiled.stages.length} مرحلة (استخدم خطوط متعددة لمراحل أكثر)`
+                    : `Single-line builder max is 60 stages — clamped to ${compiled.stages.length} stages`
                   : undefined,
             }
           : {}),
         ...(reqW !== undefined ? { requestedWorkers: reqW, appliedWorkers: compiled.workers.length } : {}),
+        ...(reqCycleSec !== undefined
+          ? { requestedCycleTimeSec: reqCycleSec, appliedCycleTimeSec: Number(avgStageCycleSec.toFixed(1)) }
+          : {}),
         ...(reqT !== undefined
           ? {
               requestedTargetUnits: reqT,

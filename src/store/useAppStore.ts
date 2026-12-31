@@ -62,7 +62,7 @@ import {
   saveCustomEquipmentToDb,
   saveProjectToDb,
 } from '../storage/indexedDb';
-import { uid } from '../utils/units';
+import { dedupeProjectName, uid } from '../utils/units';
 import {
   assignWorkerToConveyorSegmentInDraft,
   assignWorkerToStationSideInDraft,
@@ -880,6 +880,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const parsed = JSON.parse(trimmed);
       const migrated = migrateProjectSchema(parsed);
       migrated.id = uid('proj');
+      migrated.name = dedupeProjectName(
+        migrated.name,
+        get().projectsList.map((p) => p.name)
+      );
       migrated.updatedAt = new Date().toISOString();
       await saveProjectToDb(migrated);
       const engine = new DiscreteEventSimulationEngine(migrated);

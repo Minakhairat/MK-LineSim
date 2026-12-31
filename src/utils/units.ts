@@ -43,6 +43,22 @@ export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36).slice(-4)}`;
 }
 
+/**
+ * Ensures a newly created or imported project receives a unique name within the
+ * user's local library, appending " (2)", " (3)", ... when an exact duplicate exists.
+ */
+export function dedupeProjectName(desiredName: string, existingNames: readonly string[]): string {
+  const base = (desiredName || 'Untitled Factory Project').trim();
+  const normalized = new Set(existingNames.map((n) => (n || '').trim().toLowerCase()));
+  if (!normalized.has(base.toLowerCase())) return base;
+  const root = base.replace(/\s*\(\d+\)\s*$/, '').trim() || base;
+  let idx = 2;
+  while (normalized.has(`${root} (${idx})`.toLowerCase())) {
+    idx++;
+  }
+  return `${root} (${idx})`;
+}
+
 export function getRotatedBounds(
   cx: number,
   cz: number,

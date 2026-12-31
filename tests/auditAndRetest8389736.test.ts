@@ -23,6 +23,10 @@ import { parsePdfLayoutToProject } from '../src/engineering/pdfLayoutImporter';
 import { buildKpiCsv, buildKpiPdfDocument } from '../src/utils/reportExporter';
 import { shapeTextForPdf } from '../src/utils/pdfArabicShaper';
 import { migrateProjectSchema } from '../src/storage/indexedDb';
+import { dedupeProjectName } from '../src/utils/units';
+import { ResourceStateTracker, type StateIntervalRecord } from '../src/simulation/resourceStateTracker';
+import { ResourceCalendarEngine } from '../src/simulation/resourceCalendar';
+import type { MachineRuntimeStatus } from '../src/types/project';
 
 const FIXTURES_DIR = path.resolve(process.cwd(), 'tests/fixtures');
 
@@ -442,4 +446,390 @@ test('U14: migrateProjectSchema repairs legacy cached proj_mega_factory_ref out-
   const userBreakErrors = validateProject(migratedUser).filter((i) => /BREAK/i.test(i.code));
   assert.ok(userBreakErrors.length > 0, 'User project invalid break must remain visible to validateProject');
 });
+
+// ---------------------------------------------------------------------------
+// R4 Finding #1: Single-line prompt >40 stations must NOT be hijacked into 2-line mega-plan with Good 0
+// ---------------------------------------------------------------------------
+test('R4 #1: 80m straight line with 60 stations, 30s cycle, 20 operators builds 1x60-stage line with Good > 0', async () => {
+  const sample = createDesertAirCoolerProject();
+  const prompt =
+    'Build a straight assembly line 80 m long with 60 stations, 30 s cycle time per stage, 20 operators, target 5000 units per shift';
+
+  // Must NOT be hijacked by mega-plan parser
+  assert.equal(
+    tryParseLargeMultiDeptPromptOffline(prompt, false),
+    null,
+    'Single straight 80m assembly line must not be hijacked by mega-plan parser'
+  );
+
+  const turn = await chatWithIndustrialConsultant({
+    userMessage: prompt,
+    history: [],
+    project: sample,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: false,
+  });
+
+  assert.ok(turn.actions?.some((a) => a.type === 'build_factory'), 'Expected single-line build_factory action');
+  assert.ok(turn.generated?.project, 'Expected compiled single-line project');
+  const proj = turn.generated!.project;
+  assert.equal(proj.stages.length, 60, `Expected exactly 60 stages, got ${proj.stages.length}`);
+  assert.equal(proj.workers.length, 20, `Expected exactly 20 operators, got ${proj.workers.length}`);
+  assert.equal(proj.productionLines.length, 1, 'Expected 1 straight line');
+  assert.equal(proj.productionLines[0].totalLengthM, 80, `Expected exact 80m line length, got ${proj.productionLines[0].totalLengthM}`);
+
+  const blocking = validateProject(proj).filter((i) => i.severity === 'error');
+  assert.equal(blocking.length, 0, `Expected zero validation errors, got: ${blocking.map((b) => b.code).join(', ')}`);
+
+  const simRes = new DiscreteEventSimulationEngine(proj).runToCompletion();
+  assert.ok(simRes.kpis.goodUnits > 50, `Expected productive shift output (>50 good units), got ${simRes.kpis.goodUnits}`);
+
+  const audit = turn.parameterAudit || [];
+  const ctRow = audit.find((p) => /cycle\s*time/i.test(p.param));
+  assert.ok(ctRow && ctRow.status === 'honoured' && ctRow.applied === '30s', `Expected Cycle Time 30s honoured, got ${JSON.stringify(ctRow)}`);
+  const targetRow = audit.find((p) => /target/i.test(p.param));
+  assert.ok(targetRow && targetRow.status === 'clamped', 'Unreachable 5,000/shift target with 20 operators must be flagged');
+  assert.equal(turn.suppressAuditPassedBadge, true);
+});
+
+// ---------------------------------------------------------------------------
+// R4 Finding #2: CAD/AI imports rebuild productionLines instead of inheriting sample "Cooler Line 01"
+// ---------------------------------------------------------------------------
+test('R4 #2: AI master-plan and CAD imports rebuild productionLines from actual plant (zero Cooler Line 01 leakage)', async () => {
+  const sample = createDesertAirCoolerProject();
+  const prompt =
+    'Build a 200 m long and 80 m wide master factory with 3 parallel assembly lines, 45 stations total, 60 machines, 25 s cycle time, 24 operators, 2 shifts, target 8000 per shift';
+  const parsed = tryParseLargeMultiDeptPromptOffline(prompt, false);
+  assert.ok(parsed, 'Expected master plan parse');
+
+  const { bridge, getProject } = makeTestBridge(sample);
+  const execRes = await executeAiCommands(parsed!.actions, bridge);
+  assert.ok(execRes.logs.length > 0);
+  const built = getProject();
+
+  assert.equal(built.productionLines.length, 3, `Expected 3 rebuilt parallel productionLines, got ${built.productionLines.length}`);
+  for (const line of built.productionLines) {
+    assert.ok(!/cooler\s*line/i.test(line.name), `Sample line name leaked: "${line.name}"`);
+    assert.equal(line.productId, 'prod_cad_1', `Line must reference built product prod_cad_1, got ${line.productId}`);
+    assert.equal(line.workstationCount, 15, `Each of 3 lines should report 15 workstations, got ${line.workstationCount}`);
+    assert.equal(line.type, 'parallel');
+  }
+  const totalLineWorkers = built.productionLines.reduce((sum, l) => sum + l.workerCount, 0);
+  assert.equal(totalLineWorkers, 24, `Sum of line workerCount should match 24 operators, got ${totalLineWorkers}`);
+
+  // Also verify DXF import does NOT leak sample productionLines
+  const dxfPath = path.join(FIXTURES_DIR, 'hatches_2.dxf');
+  const dxfText = fs.readFileSync(dxfPath, 'utf8');
+  const dxfOut = parseDxfToProject(dxfText, 'hatches_2.dxf', { unitOverride: 'in' });
+  assert.ok(dxfOut.project.productionLines.length <= 1);
+  for (const line of dxfOut.project.productionLines) {
+    assert.ok(!/cooler\s*line/i.test(line.name), `DXF import leaked sample line name: "${line.name}"`);
+    assert.equal(line.productId, dxfOut.project.products[0].id);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// R4 Finding #3: Repeated identical project names are deduplicated with (2), (3), ...
+// ---------------------------------------------------------------------------
+test('R4 #3: dedupeProjectName appends numbered suffixes on duplicate library names', () => {
+  const existing: string[] = [];
+  const first = dedupeProjectName('Manufactured Unit (60m · 10 Stages · 2 Workers)', existing);
+  assert.equal(first, 'Manufactured Unit (60m · 10 Stages · 2 Workers)');
+  existing.push(first);
+
+  const second = dedupeProjectName('Manufactured Unit (60m · 10 Stages · 2 Workers)', existing);
+  assert.equal(second, 'Manufactured Unit (60m · 10 Stages · 2 Workers) (2)');
+  existing.push(second);
+
+  const third = dedupeProjectName('Manufactured Unit (60m · 10 Stages · 2 Workers)', existing);
+  assert.equal(third, 'Manufactured Unit (60m · 10 Stages · 2 Workers) (3)');
+  existing.push(third);
+
+  const fromSecond = dedupeProjectName(second, existing);
+  assert.equal(fromSecond, 'Manufactured Unit (60m · 10 Stages · 2 Workers) (4)');
+});
+
+// ---------------------------------------------------------------------------
+// R4 Finding #4: Single-line echo includes Cycle Time & highlights honour /shift vs /day
+// ---------------------------------------------------------------------------
+test('R4 #4: Single-line build echoes Cycle Time 12s and prints /shift (not /day) in highlights', async () => {
+  const sample = createDesertAirCoolerProject();
+  const prompt =
+    'Build a straight assembly line 60 m long with 10 stations, 12 s cycle time per stage, 2 operators, target 2000 units per 8-hour shift';
+  const turn = await chatWithIndustrialConsultant({
+    userMessage: prompt,
+    history: [],
+    project: sample,
+    validationIssues: [],
+    mode: 'offline_smart',
+    isAr: false,
+  });
+
+  const ctRow = (turn.parameterAudit || []).find((p) => /cycle\s*time/i.test(p.param));
+  assert.ok(ctRow, 'Single-line parameterAudit must include Cycle Time row');
+  assert.equal(ctRow!.requested, '12s');
+  assert.equal(ctRow!.applied, '12s');
+  assert.equal(ctRow!.status, 'honoured');
+
+  const hlEn = (turn.generated?.parsedHighlightsEn || []).join(' | ');
+  assert.ok(hlEn.includes('2,000/shift'), `Highlights must display 2,000/shift, got: "${hlEn}"`);
+  assert.ok(!hlEn.includes('2,000/day'), `Highlights must NOT mislabel per-shift target as /day: "${hlEn}"`);
+});
+
+// ---------------------------------------------------------------------------
+// R4 Code-Retest R1 >120 overflow: Echo caps appliedTotalStages at DES MAX_SIMULATED_STAGES = 120
+// ---------------------------------------------------------------------------
+test('R4 Code-Retest (R1 overflow): >120 stage master-plan request flags 120-stage DES routing cap in echo', () => {
+  const prompt =
+    'Build a 240x120m factory with 3 parallel assembly lines, 50 stages per line, 90 workers, 2 shifts';
+  const mega = tryParseLargeMultiDeptPromptOffline(prompt, false);
+  assert.ok(mega, 'Expected master-plan parse for 3x50 factory');
+  const stageRow = mega!.parameterAudit.find((p) => p.param === 'Stages');
+  assert.ok(stageRow, `Expected Stages clamp row when 150 > 120 DES cap, got: ${JSON.stringify(mega!.parameterAudit)}`);
+  assert.equal(stageRow!.requested, '150');
+  assert.equal(stageRow!.applied, '120');
+  assert.equal(stageRow!.status, 'clamped');
+  assert.equal(mega!.suppressAuditPassedBadge, true);
+});
+
+// ---------------------------------------------------------------------------
+// R4 Code-Retest DES optimization equivalence: fast-path vs brute-force sweep & calendar cache
+// ---------------------------------------------------------------------------
+test('R4 Code-Retest (DES equivalence): computePropagatedDowntimeSec matches brute-force full-boundary sweep (<1e-9) and ResourceCalendarEngine cache matches uncached', () => {
+  const bruteForcePropagated = (
+    intervalsById: Map<string, StateIntervalRecord<MachineRuntimeStatus>[]>,
+    targetResources: Array<{ id: string; weight: number }>,
+    upstreamGroups: string[][],
+    downstreamGroups: string[][],
+    horizonSec: number,
+    scheduledWindowsById?: Map<string, Array<{ startSec: number; endSec: number }>>
+  ): { weightedPropagatedDowntimeSec: number; perResourceDowntimeSec: Record<string, number> } => {
+    const allIds = Array.from(
+      new Set([...targetResources.map((t) => t.id), ...upstreamGroups.flat(), ...downstreamGroups.flat()])
+    );
+    const bSet = new Set<number>([0, horizonSec]);
+    for (const id of allIds) {
+      for (const iv of intervalsById.get(id) || []) {
+        bSet.add(Math.max(0, Math.min(horizonSec, iv.startSec)));
+        bSet.add(Math.max(0, Math.min(horizonSec, iv.endSec)));
+      }
+    }
+    if (scheduledWindowsById) {
+      for (const wins of scheduledWindowsById.values()) {
+        for (const w of wins) {
+          bSet.add(Math.max(0, Math.min(horizonSec, w.startSec)));
+          bSet.add(Math.max(0, Math.min(horizonSec, w.endSec)));
+        }
+      }
+    }
+    const bounds = Array.from(bSet).sort((a, b) => a - b);
+    const stateAt = (id: string, mid: number): MachineRuntimeStatus => {
+      const ivs = intervalsById.get(id) || [];
+      for (const iv of ivs) {
+        if (iv.startSec <= mid && mid < iv.endSec) return iv.state;
+      }
+      return 'idle';
+    };
+    const inWin = (id: string, mid: number) => {
+      const wins = scheduledWindowsById?.get(id);
+      if (!wins) return true;
+      return wins.some((w) => mid >= w.startSec && mid <= w.endSec);
+    };
+    const firstWork = new Map<string, number>();
+    for (const t of targetResources) {
+      const iv = (intervalsById.get(t.id) || []).find(
+        (x) => x.state === 'running' || x.state === 'setup' || x.state === 'blocked'
+      );
+      firstWork.set(t.id, iv ? iv.startSec : Infinity);
+    }
+    const downSum = new Map<string, number>();
+    const sptSum = new Map<string, number>();
+    const setupSum = new Map<string, number>();
+    for (const t of targetResources) {
+      downSum.set(t.id, 0);
+      sptSum.set(t.id, 0);
+      setupSum.set(t.id, 0);
+    }
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const dt = bounds[i + 1] - bounds[i];
+      if (dt <= 1e-12) continue;
+      const mid = 0.5 * (bounds[i] + bounds[i + 1]);
+      let anyUpDown = false;
+      let anyUpAllDown = false;
+      for (const g of upstreamGroups) {
+        let allD = true;
+        for (const u of g) {
+          if (stateAt(u, mid) === 'down') anyUpDown = true;
+          else allD = false;
+        }
+        if (allD) anyUpAllDown = true;
+      }
+      let anyDownstreamDown = false;
+      for (const g of downstreamGroups) {
+        for (const d of g) {
+          if (stateAt(d, mid) === 'down') anyDownstreamDown = true;
+        }
+      }
+      for (const t of targetResources) {
+        const s = stateAt(t.id, mid);
+        if (s === 'unavailable' || s === 'maintenance' || !inWin(t.id, mid)) continue;
+        sptSum.set(t.id, (sptSum.get(t.id) || 0) + dt);
+        if (s === 'setup') setupSum.set(t.id, (setupSum.get(t.id) || 0) + dt);
+        const fw = firstWork.get(t.id) ?? Infinity;
+        const prop =
+          s === 'down' ||
+          (s === 'blocked' && anyDownstreamDown) ||
+          (mid >= fw ? s === 'starved' && anyUpDown : (s === 'starved' || s === 'idle') && anyUpAllDown);
+        if (prop) downSum.set(t.id, (downSum.get(t.id) || 0) + dt);
+      }
+    }
+    const perResourceDowntimeSec: Record<string, number> = {};
+    let wSum = 0;
+    let dSum = 0;
+    for (const t of targetResources) {
+      const bounded = Math.min(Math.max(0, (sptSum.get(t.id) || 0) - (setupSum.get(t.id) || 0)), downSum.get(t.id) || 0);
+      perResourceDowntimeSec[t.id] = bounded;
+      wSum += t.weight;
+      dSum += t.weight * bounded;
+    }
+    return { weightedPropagatedDowntimeSec: wSum > 0 ? dSum / wSum : 0, perResourceDowntimeSec };
+  };
+
+  // Case A: Breakdowns OFF (zero 'down' intervals -> hits O(1) fast-path)
+  const H = 1000;
+  const trackerOff = new ResourceStateTracker(H, true);
+  for (const id of ['m1', 'm2a', 'm2b', 'm3']) trackerOff.initMachine(id, 'idle', 0);
+  trackerOff.transitionMachine('m1', 'running', 50);
+  trackerOff.transitionMachine('m1', 'blocked', 300);
+  trackerOff.transitionMachine('m1', 'running', 450);
+  trackerOff.transitionMachine('m2a', 'starved', 40);
+  trackerOff.transitionMachine('m2a', 'running', 100);
+  trackerOff.transitionMachine('m2a', 'blocked', 500);
+  trackerOff.transitionMachine('m2b', 'setup', 80);
+  trackerOff.transitionMachine('m2b', 'running', 160);
+  trackerOff.transitionMachine('m3', 'running', 120);
+  trackerOff.finalizeAt(H);
+
+  const offRes = trackerOff.computePropagatedDowntimeSec({
+    targetResources: [
+      { id: 'm2a', weight: 1 },
+      { id: 'm2b', weight: 2 },
+    ],
+    upstreamServerGroups: [['m1']],
+    downstreamServerGroups: [['m3']],
+    horizonSec: H,
+  });
+  assert.equal(offRes.weightedPropagatedDowntimeSec, 0);
+  assert.equal(offRes.perResourceDowntimeSec.m2a, 0);
+  assert.equal(offRes.perResourceDowntimeSec.m2b, 0);
+
+  // Case B: Breakdowns ON across upstream, target, and downstream + scheduled windows + maintenance
+  const trackerOn = new ResourceStateTracker(H, true);
+  const transitions: Record<string, Array<[number, MachineRuntimeStatus]>> = {
+    m1: [
+      [0, 'down'],
+      [80, 'running'],
+      [180, 'blocked'],
+      [250, 'down'],
+      [410, 'running'],
+      [620, 'idle'],
+      [700, 'down'],
+      [790, 'running'],
+    ],
+    m2a: [
+      [0, 'idle'],
+      [60, 'starved'],
+      [110, 'running'],
+      [260, 'starved'],
+      [330, 'down'],
+      [390, 'setup'],
+      [440, 'blocked'],
+      [560, 'maintenance'],
+      [610, 'running'],
+      [720, 'starved'],
+      [810, 'running'],
+    ],
+    m2b: [
+      [0, 'starved'],
+      [90, 'setup'],
+      [140, 'running'],
+      [430, 'blocked'],
+      [540, 'running'],
+      [710, 'starved'],
+      [800, 'unavailable'],
+      [860, 'running'],
+    ],
+    m3: [
+      [0, 'idle'],
+      [150, 'running'],
+      [420, 'down'],
+      [530, 'running'],
+      [680, 'blocked'],
+      [760, 'running'],
+    ],
+  };
+  const bruteMap = new Map<string, StateIntervalRecord<MachineRuntimeStatus>[]>();
+  for (const [id, seq] of Object.entries(transitions)) {
+    trackerOn.initMachine(id, seq[0][1], 0);
+    const ivs: StateIntervalRecord<MachineRuntimeStatus>[] = [];
+    for (let i = 1; i < seq.length; i++) {
+      trackerOn.transitionMachine(id, seq[i][1], seq[i][0]);
+      ivs.push({ resourceId: id, state: seq[i - 1][1], startSec: seq[i - 1][0], endSec: seq[i][0] });
+    }
+    ivs.push({ resourceId: id, state: seq[seq.length - 1][1], startSec: seq[seq.length - 1][0], endSec: H });
+    bruteMap.set(id, ivs);
+  }
+  trackerOn.finalizeAt(H);
+
+  const schedWins = new Map<string, Array<{ startSec: number; endSec: number }>>([
+    ['m2a', [{ startSec: 0, endSec: 500 }, { startSec: 550, endSec: 950 }]],
+    ['m2b', [{ startSec: 0, endSec: 900 }]],
+  ]);
+  const targets = [
+    { id: 'm2a', weight: 1.5 },
+    { id: 'm2b', weight: 1.0 },
+  ];
+  const fastOn = trackerOn.computePropagatedDowntimeSec({
+    targetResources: targets,
+    upstreamServerGroups: [['m1']],
+    downstreamServerGroups: [['m3']],
+    horizonSec: H,
+    scheduledWindowsById: schedWins,
+  });
+  const bruteOn = bruteForcePropagated(bruteMap, targets, [['m1']], [['m3']], H, schedWins);
+
+  assert.ok(fastOn.weightedPropagatedDowntimeSec > 100, 'Test fixture must exercise non-trivial propagated downtime');
+  assert.ok(
+    Math.abs(fastOn.weightedPropagatedDowntimeSec - bruteOn.weightedPropagatedDowntimeSec) < 1e-9,
+    `Weighted propagated downtime mismatch: fast=${fastOn.weightedPropagatedDowntimeSec} vs brute=${bruteOn.weightedPropagatedDowntimeSec}`
+  );
+  for (const t of targets) {
+    assert.ok(
+      Math.abs(fastOn.perResourceDowntimeSec[t.id] - bruteOn.perResourceDowntimeSec[t.id]) < 1e-9,
+      `Per-resource mismatch on ${t.id}: fast=${fastOn.perResourceDowntimeSec[t.id]} vs brute=${bruteOn.perResourceDowntimeSec[t.id]}`
+    );
+  }
+
+  // ResourceCalendarEngine cached (upToSec = undefined) vs explicit uncached (upToSec = horizon) on 168h Reference Mega-Factory
+  const mega = createMegaFactoryReferenceProject();
+  const weekSec = 168 * 3600;
+  const cal = new ResourceCalendarEngine({ ...mega.simulationConfig, durationSec: weekSec }, weekSec);
+  for (const obj of mega.layoutObjects.slice(0, 25)) {
+    const cachedShift1 = cal.getClippedShiftIntervals(obj.operations.shiftId, undefined);
+    const cachedShift2 = cal.getClippedShiftIntervals(obj.operations.shiftId, undefined);
+    const uncachedShift = cal.getClippedShiftIntervals(obj.operations.shiftId, undefined, weekSec);
+    assert.equal(cachedShift1, cachedShift2, 'Second call should return cached reference');
+    assert.deepEqual(cachedShift1, uncachedShift, `Shift intervals mismatch for ${obj.id}`);
+
+    const cachedBreaks = cal.getClippedBreakIntervals(obj.operations.shiftId, undefined);
+    const uncachedBreaks = cal.getClippedBreakIntervals(obj.operations.shiftId, undefined, weekSec);
+    assert.deepEqual(cachedBreaks, uncachedBreaks, `Break intervals mismatch for ${obj.id}`);
+
+    const cachedMaint = cal.getObjectMaintenanceIntervals(obj);
+    const uncachedMaint = cal.getObjectMaintenanceIntervals(obj, weekSec);
+    assert.deepEqual(cachedMaint, uncachedMaint, `Maintenance intervals mismatch for ${obj.id}`);
+  }
+});
+
 
