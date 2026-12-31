@@ -683,6 +683,35 @@ export async function executeAiCommands(
           }
         }
 
+        // Keep productionLines metadata synchronized with final worker & target overrides
+        if (compiled.productionLines.length > 0) {
+          const shiftCnt = Math.max(1, compiled.simulationConfig.shifts.length);
+          const totalTarget = compiled.products[0]?.targetQuantity ?? 450;
+          const targetPerShift = cmd.targetUnitsPerShift
+            ? Math.max(10, Math.min(250_000, Math.round(Number(cmd.targetUnitsPerShift))))
+            : Math.max(1, Math.round(totalTarget / shiftCnt));
+          const lineCount = compiled.productionLines.length;
+          const objLineMap = new Map<string, string>();
+          for (const obj of compiled.layoutObjects) {
+            if (obj.productionLineId) objLineMap.set(obj.id, obj.productionLineId);
+          }
+          const stageLineMap = new Map<string, string>();
+          for (const st of compiled.stages) {
+            const lid = st.assignedObjectIds.map((oid) => objLineMap.get(oid)).find(Boolean);
+            if (lid) stageLineMap.set(st.id, lid);
+          }
+          const lineWorkerCounts = new Map<string, number>();
+          for (const w of compiled.workers) {
+            const primaryStageId = w.assignedStageIds?.[0];
+            const lid = (primaryStageId && stageLineMap.get(primaryStageId)) || compiled.productionLines[0].id;
+            lineWorkerCounts.set(lid, (lineWorkerCounts.get(lid) || 0) + 1);
+          }
+          compiled.productionLines.forEach((line) => {
+            line.targetCapacityPerShift = Math.max(1, Math.round(targetPerShift / lineCount));
+            line.workerCount = lineWorkerCounts.get(line.id) ?? Math.max(0, Math.round(compiled.workers.length / lineCount));
+          });
+        }
+
         const extraSpecNotesAr: string[] = [];
         const extraSpecNotesEn: string[] = [];
         if (cmd.workerCount || cmd.shiftCount || cmd.targetUnitsPerShift) {

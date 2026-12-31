@@ -4,6 +4,7 @@ import {
   FactoryZone,
   LayoutObject,
   LayoutObjectKind,
+  ProductionLine,
   ProductionStage,
   ProjectData,
   StructuralColumn,
@@ -1703,6 +1704,121 @@ export function buildProjectFromCadGeometry(params: {
     });
   }
 
+  // Rebuild productionLines from the actual imported / master-plan geometry (never inherit sample "Cooler Line 01")
+  const productionLines: ProductionLine[] = [];
+  const majorConveyors = conveyors.filter(
+    (c) => format === 'ai_master_plan' || c.geometry.dimensions.length >= 6
+  );
+
+  if (majorConveyors.length > 0) {
+    const lineStageSets: Array<Set<string>> = majorConveyors.map(() => new Set<string>());
+    const stageById = new Map(stages.map((s) => [s.id, s]));
+
+    // Assign each stage (and its objects) to its nearest major conveyor line
+    for (const st of stages) {
+      const primaryObj = layoutObjects.find((o) => st.assignedObjectIds.includes(o.id));
+      let bestIdx = 0;
+      if (primaryObj) {
+        let bestDist = Infinity;
+        const px = primaryObj.geometry.position.x;
+        const pz = primaryObj.geometry.position.z;
+        for (let ci = 0; ci < majorConveyors.length; ci++) {
+          const conv = majorConveyors[ci];
+          const cx = conv.geometry.position.x;
+          const cz = conv.geometry.position.z;
+          const halfLen = conv.geometry.dimensions.length / 2;
+          const clampedX = Math.max(cx - halfLen, Math.min(cx + halfLen, px));
+          const dist = Math.hypot(px - clampedX, pz - cz);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = ci;
+          }
+        }
+      }
+      lineStageSets[bestIdx].add(st.id);
+      const assignedLineId = `line_cad_${bestIdx + 1}`;
+      for (const objId of st.assignedObjectIds) {
+        const obj = layoutObjects.find((o) => o.id === objId);
+        if (obj) obj.productionLineId = assignedLineId;
+      }
+    }
+
+    const lineCount = majorConveyors.length;
+    majorConveyors.forEach((conv, idx) => {
+      const lineId = `line_cad_${idx + 1}`;
+      conv.productionLineId = lineId;
+      const lineStages = lineStageSets[idx];
+      const lineWorkers = workers.filter((w) =>
+        (w.assignedStageIds || []).some((sid) => lineStages.has(sid))
+      );
+      const halfLen = conv.geometry.dimensions.length / 2;
+      const cx = conv.geometry.position.x;
+      const cz = conv.geometry.position.z;
+      const lineStationCount =
+        lineStages.size > 0
+          ? lineStages.size
+          : Math.max(0, Math.round(stages.length / lineCount));
+      const lineWorkerCount =
+        lineWorkers.length > 0
+          ? lineWorkers.length
+          : Math.max(0, Math.round(workers.length / lineCount));
+      // Keep stageById reference clear for potential future metadata extensions
+      void stageById;
+
+      productionLines.push({
+        id: lineId,
+        name: conv.name || `${name} Line ${String(idx + 1).padStart(2, '0')}`,
+        type: lineCount > 1 ? 'parallel' : 'straight',
+        totalLengthM: Number(Math.max(1, conv.geometry.dimensions.length).toFixed(2)),
+        totalWidthM: Number(Math.max(0.6, conv.geometry.dimensions.width).toFixed(2)),
+        conveyorHeightM: Number(Math.max(0.4, conv.geometry.dimensions.height || 0.85).toFixed(2)),
+        conveyorSpeedMps: Number((conv.operations.speedMps ?? 0.25).toFixed(2)),
+        direction: 'forward',
+        targetCapacityPerShift: Math.max(1, Math.round(product.targetQuantity / lineCount)),
+        workstationCount: lineStationCount,
+        workerCount: lineWorkerCount,
+        inputPoint: { x: Number(Math.max(0, cx - halfLen).toFixed(2)), y: 0, z: Number(cz.toFixed(2)) },
+        outputPoint: { x: Number(Math.min(hallLengthM, cx + halfLen).toFixed(2)), y: 0, z: Number(cz.toFixed(2)) },
+        productId: product.id,
+      });
+    });
+  } else if (stages.length > 0) {
+    const lineId = 'line_cad_1';
+    const stageObjs = layoutObjects.filter((o) => o.stageId || o.kind === 'conveyor');
+    let minX = hallLengthM;
+    let maxX = 0;
+    let minZ = hallWidthM;
+    let maxZ = 0;
+    for (const o of stageObjs) {
+      o.productionLineId = lineId;
+      const halfL = o.geometry.dimensions.length / 2;
+      const halfW = o.geometry.dimensions.width / 2;
+      minX = Math.min(minX, o.geometry.position.x - halfL);
+      maxX = Math.max(maxX, o.geometry.position.x + halfL);
+      minZ = Math.min(minZ, o.geometry.position.z - halfW);
+      maxZ = Math.max(maxZ, o.geometry.position.z + halfW);
+    }
+    const spanL = Number(Math.max(2, maxX > minX ? maxX - minX : hallLengthM * 0.6).toFixed(2));
+    const spanW = Number(Math.max(1.2, maxZ > minZ ? maxZ - minZ : 2.0).toFixed(2));
+    const midZ = Number(((minZ + maxZ) / 2 || hallWidthM / 2).toFixed(2));
+    productionLines.push({
+      id: lineId,
+      name: `${name} Line 01`,
+      type: 'straight',
+      totalLengthM: spanL,
+      totalWidthM: spanW,
+      conveyorHeightM: 0.85,
+      conveyorSpeedMps: conveyors[0]?.operations.speedMps ?? 0.25,
+      direction: 'forward',
+      targetCapacityPerShift: product.targetQuantity,
+      workstationCount: stages.length,
+      workerCount: workers.length,
+      inputPoint: { x: Number(Math.max(0, minX).toFixed(2)), y: 0, z: midZ },
+      outputPoint: { x: Number(Math.min(hallLengthM, maxX).toFixed(2)), y: 0, z: midZ },
+      productId: product.id,
+    });
+  }
+
   const rawProject: ProjectData = {
     ...base,
     id: uid('proj'),
@@ -1726,6 +1842,7 @@ export function buildProjectFromCadGeometry(params: {
       openings: hallOpenings,
       blueprintUnderlay: params.blueprintUnderlay,
     },
+    productionLines,
     simulationConfig: {
       ...base.simulationConfig,
       arrivalIntervalSec: 55,

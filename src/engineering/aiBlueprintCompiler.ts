@@ -50,6 +50,8 @@ export interface AiLineBlueprint {
   productDimensionsM: { length: number; width: number; height: number };
   productWeightKg: number;
   targetDailyUnits: number;
+  /** Explicit period for targetDailyUnits when stated by the user ('shift' vs 'day'). */
+  targetPeriod?: 'shift' | 'day';
   shiftDurationHours: number;
   breakDurationMin: number;
   totalLineScrapPct: number;
@@ -326,9 +328,9 @@ export function compileBlueprintToProject(raw: AiLineBlueprint): ProjectData {
     const requestedBeltLen = Math.max(10, Number(raw.sharedConveyorLengthM) || stations.length * 1.2);
     const perSideCount = dualSided ? Math.ceil(stations.length / 2) : stations.length;
     const pitchPerSide = requestedBeltLen / Math.max(1, perSideCount);
-    // Size stations compactly when dense (e.g., 39 stations along 40m => ~2.0m pitch per side => 1.15m station length + 0.25m clearance => zero collisions!)
-    const maxSafeStationLen = Math.max(0.75, Math.min(2.0, pitchPerSide - 0.65));
-    const stationClearance = pitchPerSide < 2.2 ? 0.2 : 0.35;
+    // Size stations compactly when dense (e.g., 39 stations along 40m or 60 stations along 80m => zero collisions & exact requested belt length!)
+    const stationClearance = pitchPerSide < 2.2 ? 0.2 : pitchPerSide < 2.9 ? 0.25 : 0.35;
+    const maxSafeStationLen = Math.max(0.75, Math.min(2.0, pitchPerSide - stationClearance * 2 - 0.15));
     const beltLen = Number(
       Math.max(requestedBeltLen, perSideCount * (maxSafeStationLen + stationClearance * 2 + 0.15)).toFixed(2)
     );
