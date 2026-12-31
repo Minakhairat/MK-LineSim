@@ -32,8 +32,8 @@ describe('Industrial 3D Fixes, Multi-Hangar Structures, Vehicle Rigs & Audio Eng
     assert.match(ws3d, /logarithmicDepthBuffer:\s*true/, 'WebGLRenderer should enable logarithmicDepthBuffer');
     assert.match(
       ws3d,
-      /isSoftwareGl\s*\?\s*visibleObjs\.length\s*>=\s*25\s*:\s*visibleObjs\.length\s*>=\s*300/,
-      'Hardware GPU LOD threshold should be >= 300 while keeping Software GL >= 25'
+      /isSoftwareGl\s*\?\s*visibleObjs\.length\s*>=\s*(?:25|60)\s*:\s*visibleObjs\.length\s*>=\s*300/,
+      'Hardware GPU LOD threshold should be >= 300 while keeping Software GL capped for massive scenes'
     );
 
     // Real geometric check on built Three.js hangar wall & open gate meshes

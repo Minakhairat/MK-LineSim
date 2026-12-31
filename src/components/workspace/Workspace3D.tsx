@@ -206,6 +206,7 @@ export const Workspace3D: React.FC = () => {
   const theme = useAppStore((s) => s.theme);
   const language = useAppStore((s) => s.language);
   const simSnapshot = useAppStore((s) => s.simSnapshot);
+  const customEquipment = useAppStore((s) => s.customEquipment);
   const t = getT(language);
   const isAr = language === 'ar';
 
@@ -270,7 +271,6 @@ export const Workspace3D: React.FC = () => {
   const [renderStudioOpen, setRenderStudioOpen] = useState(false);
   const [renderSettings, setRenderSettings] = useState<FactoryRenderSettings>(() => ({
     ...DEFAULT_RENDER_SETTINGS,
-    useRealGlbModels: !isSoftwareGl,
   }));
   const [photoOptions, setPhotoOptions] = useState<PhotoExportOptions>(() => ({ ...DEFAULT_PHOTO_OPTIONS }));
   const [isRenderingPhoto, setIsRenderingPhoto] = useState(false);
@@ -2320,16 +2320,14 @@ export const Workspace3D: React.FC = () => {
     }
     objectMeshMap.current.clear();
 
-    // Render full detailed 3D machine meshes (and real CC0 GLB models when enabled) on real GPUs;
-    // keep lightweight LOD fallback for headless software WebGL when GLB mode is off or 250+/300+ plants.
+    // Render real CC0 GLB models from EquipmentTemplate.modelFile (with procedural fallback while loading
+    // or when a template has no modelFile). Keep lightweight LOD only for massive scenes (60+ on Software GL, 300+ on GPU).
     const visibleObjs = project.layoutObjects.filter(
       (obj) => obj.rendering.visible && layersVisible[obj.rendering.layer]
     );
     const glbEnabled = renderSettings.useRealGlbModels && visualVariant !== 'engineering';
-    const useLightLod = glbEnabled
-      ? visibleObjs.length >= 250
-      : isSoftwareGl
-      ? visibleObjs.length >= 25
+    const useLightLod = isSoftwareGl
+      ? visibleObjs.length >= 60
       : visibleObjs.length >= 300;
     const sharedUnitBox = useLightLod ? new THREE.BoxGeometry(1, 1, 1) : null;
     const sharedBeaconGeo = useLightLod ? new THREE.SphereGeometry(0.11, 6, 6) : null;
@@ -2379,7 +2377,7 @@ export const Workspace3D: React.FC = () => {
         objectMeshMap.current.set(obj.id, { group: container, beacon: statusBeacon });
 
         if (glbEnabled) {
-          const glbSpec = getGlbSpecForEquipment(obj);
+          const glbSpec = getGlbSpecForEquipment(obj, customEquipment);
           if (glbSpec) {
             const url = resolveGlbModelUrl(glbSpec.file);
             void loadCachedGltf(url)
@@ -2392,7 +2390,7 @@ export const Workspace3D: React.FC = () => {
                   container.remove(oldSlot);
                   disposeThreeObject(oldSlot);
                 }
-                const glbVisual = buildGlbEquipmentVisual(obj, gltf, glbSpec);
+                const glbVisual = buildGlbEquipmentVisual(obj, gltf, glbSpec, isSoftwareGl);
                 container.add(glbVisual);
                 if (statusBeacon) {
                   const fittedH = Number(glbVisual.userData.fittedHeightM) || obj.geometry.dimensions.height;
@@ -2416,7 +2414,7 @@ export const Workspace3D: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [project.layoutObjects, visualVariant, layersVisible, renderSettings.useRealGlbModels]);
+  }, [project.layoutObjects, customEquipment, visualVariant, layersVisible, renderSettings.useRealGlbModels]);
 
   // Sync 3D Product Flow Direction Arrows (Conveyor belts & Stage-to-Stage Routing)
   useEffect(() => {
@@ -2551,7 +2549,10 @@ export const Workspace3D: React.FC = () => {
 
     if (!layersVisible.workers) return;
     let cancelled = false;
-    const glbWorkersEnabled = renderSettings.useRealGlbModels && visualVariant !== 'engineering';
+    const glbWorkersEnabled =
+      renderSettings.useRealGlbModels &&
+      visualVariant !== 'engineering' &&
+      (!isSoftwareGl || project.workers.length < 30);
 
     project.workers.forEach((w, idx) => {
       const container = new THREE.Group();
@@ -2579,7 +2580,7 @@ export const Workspace3D: React.FC = () => {
               container.remove(oldSlot);
               disposeThreeObject(oldSlot);
             }
-            const glbWorker = buildGlbWorkerVisual(gltf, wSpec, 1.75);
+            const glbWorker = buildGlbWorkerVisual(gltf, wSpec, 1.75, isSoftwareGl);
             container.add(glbWorker.visual);
 
             // Subtle floor status ring at y = 0.02 (never a floating halo above the head; hidden in Clean Photo/Video mode)
@@ -3206,7 +3207,7 @@ export const Workspace3D: React.FC = () => {
   };
 
   const handleResetRenderSettings = () => {
-    setRenderSettings({ ...DEFAULT_RENDER_SETTINGS, useRealGlbModels: !isSoftwareGl });
+    setRenderSettings({ ...DEFAULT_RENDER_SETTINGS });
     setFactoryEnvironment('industrial_hangar');
   };
 
