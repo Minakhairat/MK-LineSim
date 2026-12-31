@@ -1,6 +1,20 @@
 # CC0 industrial model library for MK LineSim
 
-548 models, 558.2 MB, 46 zip parts, all CC0 1.0, all glTF 2.0 binary with embedded materials and textures.
+615 models, 558.2 MB, 46 zip parts, all CC0 1.0, all glTF 2.0 binary with embedded materials and textures.
+
+
+## What this folder is
+
+`models/` holds every model as its own `.glb`, one file per model, grouped by category folder.
+Load them straight from the raw URL, there is nothing to unpack and nothing to install.
+
+`manifest.json` is the index the program should read. One entry per model with its path relative
+to this folder, name, category, subcategory, bounding box in metres, `min_y`, triangle count,
+scale status, licence and source URL. `manifest.md` and `manifest.csv` carry the same data in
+human-readable form.
+
+The zip archives of the same files are in the repository's release `model-library-archives`,
+for anyone who would rather download one file per category.
 
 ## Start here
 

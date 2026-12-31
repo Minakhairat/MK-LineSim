@@ -8,7 +8,7 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 
 ## Totals
 
-- Models: 548
+- Models: 615
 - Packed size: 558.2 MB across 46 zip parts
 - Validated: 468 of 468 pass (glTF magic, version 2, header length = file size, JSON chunk parses, BIN chunk present, no external URIs, triangle count and bounding box from the file itself)
 
@@ -17,13 +17,15 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | category | models | subcategories |
 |---|---|---|
 | building-structure | 79 | access (24), doors-and-gates (3), expansion (2), shells-and-rooms (38), structure (12) |
-| conveyors-and-robots | 9 | conveyors (2), robots (7) |
+| canteen-and-washroom | 22 | canteen (22) |
+| conveyors-and-robots | 11 | conveyors (4), robots (7) |
 | electrical | 27 | cable-management (1), controls (12), expansion (4), it (1), lighting (5), motors (1), panels-and-power (1), power (2) |
 | hand-tools | 61 | clamps-and-vises (4), cutting-and-shaping (4), expansion (17), hammers (10), measuring (2), pliers-and-cutters (9), pry-and-clamps (1), screwdrivers (3), tool-storage (3), wrenches (8) |
 | loading-dock-and-shipping | 73 | containers (13), dock-and-containers (28), dock-and-vehicles (18), expansion (3), vehicles (11) |
-| material-handling | 113 | bins (7), cranes-and-rigging (11), crates-and-containers (42), drums-and-cylinders (14), pallets (5), racking-and-shelving (9), storage (6), trucks-and-carts (16), vehicles (3) |
+| material-handling | 114 | bins (7), cranes-and-rigging (11), crates-and-containers (42), drums-and-cylinders (14), pallets (5), racking-and-shelving (9), storage (6), trucks-and-carts (17), vehicles (3) |
 | mechanical-components | 31 | actuators (1), bearings (1), drives (2), expansion (24), fasteners (3) |
-| people | 24 | animated-characters (12), workers (12) |
+| office-and-admin | 32 | office (32) |
+| people | 34 | animated-characters (12), workers (22) |
 | pipes-valves-fittings | 10 | instruments (1), pipes-and-fittings (5), pumps (2), valves (2) |
 | power-and-air-tools | 12 | air-tools (1), compressors (1), drills (4), fastening (1), grinders-and-sanders (1), heat-tools (4) |
 | process-equipment | 22 | cooling-and-air (2), expansion (1), filtration (2), heating (2), power-plants (5), process (10) |
@@ -118,12 +120,41 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | steel-rebar-bundle.glb | part-35_11-building-structure-4of4.zip | Steel Rebar Bundle | structure | 1.925 x 0.945 x 0.581 | -0.471 | 19000 | 2083.1 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/steel-rebar-bundle |
 | two-post-car-lift.glb | part-35_11-building-structure-4of4.zip | Two Post Car Lift | structure | 1.752 x 1.904 x 1.283 | -0.949 | 19890 | 1796.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/two-post-car-lift |
 
+## canteen-and-washroom
+
+| file | part | model | subcategory | bbox X x Y x Z (m) | min_y | tris | size KB | animated | clips | scale | licence | source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| black-microwave-oven.glb |  | Black Microwave Oven | canteen | 1.887 x 1.129 x 1.262 | -0.565 | 19998 | 1158.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/black-microwave-oven |
+| cafe-bistro-table.glb |  | Cafe Bistro Table | canteen | 1.796 x 1.906 x 1.793 | -0.959 | 18966 | 1203.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/cafe-bistro-table |
+| chrome-bathroom-faucet.glb |  | Chrome Bathroom Faucet | canteen | 1.313 x 1.899 x 1.595 | -0.95 | 19366 | 1236.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/chrome-bathroom-faucet |
+| counter-height-stool.glb |  | Counter Height Stool | canteen | 1.409 x 1.906 x 1.403 | -0.952 | 18868 | 1181.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/counter-height-stool |
+| dining-table-set.glb |  | Dining Table Set | canteen | 1.904 x 1.213 x 1.652 | -0.615 | 19422 | 1560.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/dining-table-set |
+| drip-coffee-maker.glb |  | Drip Coffee Maker | canteen | 1.604 x 1.905 x 1.730 | -0.96 | 18996 | 1285.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/drip-coffee-maker |
+| glass-shower-cabin.glb |  | Glass Shower Cabin | canteen | 0.952 x 1.876 x 0.913 | -0.933 | 19554 | 1076.7 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/glass-shower-cabin |
+| heated-towel-radiator.glb |  | Heated Towel Radiator | canteen | 0.999 x 1.912 x 0.322 | -0.954 | 19532 | 1939.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/heated-towel-radiator |
+| metal-folding-chair.glb |  | Metal Folding Chair | canteen | 1.155 x 1.900 x 1.227 | -0.948 | 19850 | 1371.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/metal-folding-chair |
+| mini-fridge.glb |  | Mini Fridge | canteen | 1.553 x 1.897 x 1.889 | -0.956 | 19546 | 1233.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/mini-fridge |
+| pedestal-bathroom-sink.glb |  | Pedestal Bathroom Sink | canteen | 1.192 x 1.901 x 0.813 | -0.954 | 18670 | 1109.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/pedestal-bathroom-sink |
+| plastic-stacking-chair.glb |  | Plastic Stacking Chair | canteen | 1.138 x 1.893 x 1.270 | -0.95 | 19968 | 1536.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/plastic-stacking-chair |
+| round-pedestal-table.glb |  | Round Pedestal Table | canteen | 1.399 x 1.005 x 1.399 | -0.001 | 8640 | 352.9 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/round-pedestal-table |
+| shower-stall.glb |  | Shower Stall | canteen | 0.976 x 1.900 x 1.010 | 0.0 | 810 | 37.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/shower-stall |
+| simple-wooden-table.glb |  | Simple Wooden Table | canteen | 1.134 x 0.799 x 0.706 | -0.0 | 196 | 208.5 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/simple-wooden-table |
+| stackable-cafe-chair.glb |  | Stackable Cafe Chair | canteen | 0.919 x 1.900 x 1.055 | -0.951 | 19622 | 1295.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/stackable-cafe-chair |
+| stainless-steel-kitchen-sink.glb |  | Stainless Steel Kitchen Sink | canteen | 1.897 x 1.263 x 1.119 | -0.629 | 19432 | 1248.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/stainless-steel-kitchen-sink |
+| tall-bathroom-storage-cabinet.glb |  | Tall Bathroom Storage Cabinet | canteen | 0.651 x 1.898 x 0.603 | -0.954 | 19314 | 1245.7 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/tall-bathroom-storage-cabinet |
+| wall-mounted-toilet.glb |  | Wall Mounted Toilet | canteen | 1.421 x 1.446 x 1.892 | -0.728 | 19252 | 1049.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wall-mounted-toilet |
+| wall-urinal.glb |  | Wall Urinal | canteen | 0.824 x 1.900 x 0.822 | -0.951 | 18706 | 1271.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wall-urinal |
+| white-porcelain-toilet.glb |  | White Porcelain Toilet | canteen | 0.928 x 1.908 x 1.664 | -0.956 | 18878 | 1111.5 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/white-porcelain-toilet |
+| wicker-laundry-basket.glb |  | Wicker Laundry Basket | canteen | 1.695 x 1.893 x 1.514 | -0.95 | 18622 | 2617.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wicker-laundry-basket |
+
 ## conveyors-and-robots
 
 | file | part | model | subcategory | bbox X x Y x Z (m) | min_y | tris | size KB | animated | clips | scale | licence | source |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | conveyor-belt.glb | part-04_02-conveyors-and-robots.zip | Conveyor Belt | conveyors | 1.903 x 0.759 x 0.636 | -0.378 | 19904 | 2483.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/conveyor-belt |
 | extras-assembly-conveyor.glb | part-04_02-conveyors-and-robots.zip | Assembly conveyor with belt, gear motor and legs | conveyors | 1.903 x 0.759 x 0.636 | -0.378 | 19904 | 2483.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/assembly-line |
+| innerscene-curved-roller-conveyor.glb |  | Curved roller conveyor, 90 degree tapered-roller curve | conveyors | 1.494 x 1.050 x 1.494 | 0.0 | 10312 | 2166.4 | no | - | unverified | CC0 1.0 | https://www.innerscene.com/tools/library/3d-parts/curved-roller-conveyor-5d3c280e |
+| innerscene-straight-roller-conveyor.glb |  | Straight powered roller conveyor, 600 mm between frames | conveyors | 3.000 x 1.101 x 0.809 | 0.0 | 18444 | 3341.5 | no | - | unverified | CC0 1.0 | https://www.innerscene.com/tools/library/3d-parts/straight-roller-conveyor-abc84c6f |
 | collaborative-robot-arm.glb | part-04_02-conveyors-and-robots.zip | Collaborative Robot Arm | robots | 1.022 x 1.901 x 1.542 | -0.953 | 18528 | 1565.0 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/collaborative-robot-arm |
 | extras-welding-robot-arm.glb | part-04_02-conveyors-and-robots.zip | 6-axis welding robot arm with torch (arm only, no fencing) | robots | 0.762 x 1.899 x 1.607 | -0.946 | 19186 | 1881.2 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/welding-robot-arm |
 | industrial-robot-arm.glb | part-04_02-conveyors-and-robots.zip | Industrial Robot Arm | robots | 1.896 x 1.845 x 1.731 | -0.921 | 19880 | 1986.4 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/industrial-robot-arm |
@@ -418,6 +449,7 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | hand-truck.glb | part-08_03-material-handling-4of9.zip | Hand Truck | trucks-and-carts | 0.593 x 1.403 x 0.693 | -0.0 | 13220 | 1124.2 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/hand-truck |
 | indian-street-food-cart.glb | part-09_03-material-handling-5of9.zip | Indian Street Food Cart | trucks-and-carts | 0.976 x 1.906 x 1.294 | -0.952 | 18882 | 2005.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/indian-street-food-cart |
 | industrial-storage-cart.glb | part-09_03-material-handling-5of9.zip | Industrial Storage Cart | trucks-and-carts | 1.603 x 1.377 x 1.103 | 0.002 | 18902 | 857.7 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/industrial-storage-cart |
+| innerscene-pallet-jack-agv.glb |  | Pallet jack AGV, counterbalance-free | trucks-and-carts | 0.763 x 1.486 x 1.830 | 0.0 | 4620 | 495.9 | no | - | real scale | CC0 1.0 | https://www.innerscene.com/tools/library/3d-parts/pallet-jack-agv-counterbalance-free-d3ac018c |
 | mine-cart.glb | part-10_03-material-handling-6of9.zip | Mine Cart | trucks-and-carts | 1.900 x 1.713 x 1.037 | -0.876 | 19180 | 2541.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/mine-cart |
 | street-food-cart.glb | part-12_03-material-handling-8of9.zip | Street Food Cart | trucks-and-carts | 0.853 x 1.899 x 1.728 | -0.949 | 18704 | 1656.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/street-food-cart |
 | stylized-cartoon-wrench.glb | part-12_03-material-handling-8of9.zip | Stylized Cartoon Wrench | trucks-and-carts | 0.291 x 1.905 x 0.927 | -0.949 | 19112 | 1479.5 | no | - | NOT real scale | CC0 1.0 | https://mint.gg/free-3d-models/stylized-cartoon-wrench |
@@ -462,6 +494,43 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | steel-bolt-and-nut.glb | part-42_14-mechanical-components-3of4.zip | Steel Bolt And Nut | fasteners | 0.804 x 1.892 x 0.807 | -0.947 | 19786 | 1486.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/steel-bolt-and-nut |
 | steel-wood-screw.glb | part-42_14-mechanical-components-3of4.zip | Steel Wood Screw | fasteners | 0.883 x 1.891 x 0.881 | -0.948 | 18724 | 1363.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/steel-wood-screw |
 
+## office-and-admin
+
+| file | part | model | subcategory | bbox X x Y x Z (m) | min_y | tris | size KB | animated | clips | scale | licence | source |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| chest-of-drawers.glb |  | Chest Of Drawers | office | 1.377 x 1.877 x 1.165 | -0.93 | 18514 | 1568.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/chest-of-drawers |
+| clamp-desk-lamp.glb |  | Clamp Desk Lamp | office | 0.202 x 0.893 x 0.614 | -0.088 | 19683 | 947.4 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/clamp-desk-lamp |
+| curved-gaming-monitor.glb |  | Curved Gaming Monitor | office | 1.897 x 1.150 x 0.594 | -0.584 | 18968 | 1062.5 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/curved-gaming-monitor |
+| desk-lamp.glb |  | Desk Lamp | office | 0.757 x 1.917 x 1.821 | -0.96 | 19094 | 1479.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/desk-lamp |
+| desktop-computer-monitor.glb |  | Desktop Computer Monitor | office | 1.904 x 1.691 x 0.687 | -0.849 | 18888 | 1129.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/desktop-computer-monitor |
+| desktop-computer-speakers.glb |  | Desktop Computer Speakers | office | 1.900 x 1.217 x 1.019 | -0.609 | 19016 | 1316.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/desktop-computer-speakers |
+| executive-leather-office-chair.glb |  | Executive Leather Office Chair | office | 1.213 x 1.902 x 1.185 | -0.952 | 19796 | 1323.1 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/executive-leather-office-chair |
+| executive-office-desk.glb |  | Executive Office Desk | office | 1.903 x 0.775 x 0.859 | -0.388 | 19396 | 1304.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/executive-office-desk |
+| gaming-pc-tower.glb |  | Gaming Pc Tower | office | 1.604 x 1.905 x 0.780 | -0.957 | 19894 | 1357.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/gaming-pc-tower |
+| hall-tree-bench.glb |  | Hall Tree Bench | office | 1.511 x 1.907 x 0.619 | -0.953 | 19456 | 1300.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/hall-tree-bench |
+| interactive-whiteboard-display.glb |  | Interactive Whiteboard Display | office | 1.737 x 1.899 x 0.831 | -0.948 | 19564 | 1433.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/interactive-whiteboard-display |
+| l-shaped-corner-desk.glb |  | L Shaped Corner Desk | office | 1.894 x 0.939 x 1.640 | -0.47 | 19770 | 1400.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/l-shaped-corner-desk |
+| low-poly-office-swivel-chair.glb |  | Low Poly Office Swivel Chair | office | 1.325 x 1.905 x 1.419 | -0.96 | 19624 | 1706.0 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/low-poly-office-swivel-chair |
+| mechanical-keyboard.glb |  | Mechanical Keyboard | office | 1.888 x 0.251 x 1.389 | -0.127 | 18916 | 1983.9 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/mechanical-keyboard |
+| metal-filing-cabinet.glb |  | Metal Filing Cabinet | office | 0.981 x 1.877 x 1.186 | -0.936 | 19688 | 1327.4 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/metal-filing-cabinet |
+| metal-office-desk.glb |  | Metal Office Desk | office | 2.000 x 0.787 x 0.947 | 0.0 | 6898 | 353.1 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/metal-office-desk |
+| metal-school-locker.glb |  | Metal School Locker | office | 0.597 x 1.895 x 0.831 | -0.955 | 18742 | 1272.1 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/metal-school-locker |
+| modern-drawer-cabinet.glb |  | Modern Drawer Cabinet | office | 1.141 x 1.881 x 0.488 | 0.0 | 19396 | 750.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/modern-drawer-cabinet |
+| office-desk-chair.glb |  | Office Desk Chair | office | 1.244 x 1.902 x 1.108 | -0.951 | 19374 | 1364.8 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/office-desk-chair |
+| office-desk-phone.glb |  | Office Desk Phone | office | 1.894 x 1.244 x 1.618 | -0.615 | 19174 | 1313.3 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/office-desk-phone |
+| office-filing-cabinet.glb |  | Office Filing Cabinet | office | 1.040 x 1.905 x 1.043 | -0.956 | 19260 | 1279.0 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/office-filing-cabinet |
+| open-laptop-computer.glb |  | Open Laptop Computer | office | 1.905 x 1.334 x 1.869 | -0.672 | 18510 | 1306.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/open-laptop-computer |
+| portable-projector-screen.glb |  | Portable Projector Screen | office | 1.094 x 1.800 x 0.916 | -0.0 | 8727 | 494.3 | no | - | unverified | CC0 1.0 | https://mint.gg/free-3d-models/portable-projector-screen |
+| reception-desk.glb |  | Reception Desk | office | 1.900 x 0.904 x 0.630 | -0.462 | 19574 | 1324.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/reception-desk |
+| rolling-whiteboard.glb |  | Rolling Whiteboard | office | 1.795 x 1.898 x 0.725 | -0.95 | 19528 | 1495.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/rolling-whiteboard |
+| standing-desk.glb |  | Standing Desk | office | 1.890 x 1.215 x 1.125 | -0.605 | 19496 | 1410.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/standing-desk |
+| wall-mounted-whiteboard.glb |  | Wall Mounted Whiteboard | office | 1.909 x 1.469 x 0.295 | -0.729 | 19396 | 1405.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wall-mounted-whiteboard |
+| webcam.glb |  | Webcam | office | 1.904 x 1.724 x 0.671 | -0.863 | 19094 | 1384.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/webcam |
+| wireless-computer-mouse.glb |  | Wireless Computer Mouse | office | 1.145 x 1.898 x 1.329 | -0.949 | 19564 | 996.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wireless-computer-mouse |
+| wooden-filing-cabinet.glb |  | Wooden Filing Cabinet | office | 1.715 x 1.091 x 1.007 | -0.001 | 5184 | 432.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-filing-cabinet |
+| wooden-office-desk.glb |  | Wooden Office Desk | office | 1.909 x 0.895 x 0.953 | -0.454 | 19078 | 1181.8 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-office-desk |
+| writing-desk-with-drawers.glb |  | Writing Desk With Drawers | office | 1.889 x 1.452 x 0.960 | -0.73 | 19632 | 1325.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/writing-desk-with-drawers |
+
 ## people
 
 | file | part | model | subcategory | bbox X x Y x Z (m) | min_y | tris | size KB | animated | clips | scale | licence | source |
@@ -479,7 +548,15 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | animated-corrywick-tea-host.glb | part-44_15-people-1of2.zip | Corrywick - Tea Host (animated) | animated-characters | 0.798 x 1.975 x 0.618 | 0.0 | 5962 | 680.7 | yes | Idle; Walk; Run; Jump; Wave; Talk; ServeTea; Bow | real scale | CC0 1.0 | https://getcarve.app/assets/corrywick-tea-host.glb |
 | animated-corrywick-treetop-guide.glb | part-44_15-people-1of2.zip | Corrywick - Treetop Guide (animated) | animated-characters | 0.820 x 1.861 x 0.786 | 0.0 | 5816 | 678.2 | yes | Idle; Walk; Run; Jump; Wave; Talk; LookFar; PointOut | real scale | CC0 1.0 | https://getcarve.app/assets/corrywick-treetop-guide.glb |
 | auto-mechanic-character.glb | part-44_15-people-1of2.zip | Auto Mechanic Character | workers | 0.902 x 1.907 x 0.397 | -0.957 | 19144 | 1269.9 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/auto-mechanic-character |
+| businessman-with-briefcase.glb |  | Businessman With Briefcase | workers | 0.708 x 1.899 x 0.880 | -0.948 | 19528 | 1314.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/businessman-with-briefcase |
 | female-mechanic.glb | part-44_15-people-1of2.zip | Female Mechanic | workers | 0.760 x 1.904 x 0.489 | -0.948 | 19512 | 1349.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/female-mechanic |
+| female-office-worker.glb |  | Female Office Worker | workers | 0.639 x 1.907 x 0.357 | -0.954 | 19726 | 1337.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/female-office-worker |
+| hazmat-suit-worker.glb |  | Hazmat Suit Worker | workers | 1.080 x 1.277 x 1.330 | 0.623 | 19458 | 769.8 | no | - | NOT real scale | CC0 1.0 | https://mint.gg/free-3d-models/hazmat-suit-worker |
+| indian-businessman-in-suit.glb |  | Indian Businessman In Suit | workers | 0.532 x 1.914 x 0.394 | -0.957 | 19514 | 1151.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/indian-businessman-in-suit |
+| man-in-black-suit.glb |  | Man In Black Suit | workers | 0.607 x 1.913 x 0.410 | -0.956 | 19798 | 1095.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/man-in-black-suit |
+| man-in-business-suit.glb |  | Man In Business Suit | workers | 0.628 x 1.907 x 0.386 | -0.954 | 19082 | 1169.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/man-in-business-suit |
+| man-in-gray-suit.glb |  | Man In Gray Suit | workers | 0.656 x 1.906 x 0.397 | -0.957 | 19306 | 1378.5 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/man-in-gray-suit |
+| office-worker-character.glb |  | Office Worker Character | workers | 0.755 x 1.909 x 0.505 | -0.956 | 18784 | 1347.2 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/office-worker-character |
 | person-businessman.glb | part-44_15-people-1of2.zip | Businessman (standing) | workers | 0.708 x 1.899 x 0.880 | -0.948 | 19528 | 1314.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/businessman |
 | person-engineer-character.glb | part-44_15-people-1of2.zip | Engineer Character (standing) | workers | 0.735 x 1.901 x 0.518 | -0.946 | 19420 | 1311.4 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/engineer-character |
 | person-factory-worker.glb | part-44_15-people-1of2.zip | Factory Worker (standing) | workers | 0.858 x 1.893 x 0.391 | -0.943 | 18640 | 1224.3 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/factory-worker |
@@ -490,6 +567,8 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | person-warehouse-worker.glb | part-45_15-people-2of2.zip | Warehouse Worker (standing) | workers | 0.746 x 1.898 x 0.507 | -0.947 | 19068 | 1375.7 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/warehouse-worker |
 | person-worker-character.glb | part-45_15-people-2of2.zip | Worker Character (standing) | workers | 0.748 x 1.909 x 0.352 | -0.958 | 18942 | 2178.9 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/worker-character |
 | pit-crew-mechanic.glb | part-45_15-people-2of2.zip | Pit Crew Mechanic | workers | 0.994 x 1.897 x 1.081 | -0.949 | 18320 | 1303.0 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/pit-crew-mechanic |
+| woman-in-business-suit.glb |  | Woman In Business Suit | workers | 0.579 x 1.906 x 0.390 | -0.956 | 19522 | 1720.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/woman-in-business-suit |
+| worker-in-hazmat-suit.glb |  | Worker In Hazmat Suit | workers | 0.807 x 1.910 x 0.386 | -0.957 | 18834 | 1369.4 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/worker-in-hazmat-suit |
 
 ## pipes-valves-fittings
 

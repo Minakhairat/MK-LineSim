@@ -3,7 +3,7 @@
  "units": "metres",
  "generated": "2026-12-31",
  "note": "Every model is a self-contained glTF 2.0 binary (.glb) with materials and textures embedded, released CC0 1.0. Load it with any GLTFLoader; no external texture or buffer files. path is relative to the model-library folder. dimensions_m is the world-space bounding box measured from the vertex data. min_y is the lowest vertex: 0 means it stands on the floor, a negative value means lift the model by that amount before placing it. scale_status says whether the model is at real size: real means measured and correct for its class; needs-scale means the geometry is right but the size is not, and scale_factor gives the uniform factor for all three axes where one could be established (null means no reference size was found, so measure it yourself); unverified means the box is measured but there is no reference size for that class. clips lists animation clip names for rigged characters; everything else is a static mesh.",
- "count": 551,
+ "count": 615,
  "models": [
   {
    "path": "models/01-production-machines/angle-grinder.glb",
@@ -10774,6 +10774,26 @@
    "file_size_kb": 1269.9
   },
   {
+   "path": "models/15-people/businessman-with-briefcase.glb",
+   "name": "Businessman With Briefcase",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.708,
+    "y": 1.899,
+    "z": 0.88
+   },
+   "min_y": -0.948,
+   "triangles": 19528,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/businessman-with-briefcase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1314.6
+  },
+  {
    "path": "models/15-people/female-mechanic.glb",
    "name": "Female Mechanic",
    "category": "people",
@@ -10792,6 +10812,146 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 1349.6
+  },
+  {
+   "path": "models/15-people/female-office-worker.glb",
+   "name": "Female Office Worker",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.639,
+    "y": 1.907,
+    "z": 0.357
+   },
+   "min_y": -0.954,
+   "triangles": 19726,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/female-office-worker",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1337.5
+  },
+  {
+   "path": "models/15-people/hazmat-suit-worker.glb",
+   "name": "Hazmat Suit Worker",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 1.08,
+    "y": 1.277,
+    "z": 1.33
+   },
+   "min_y": 0.623,
+   "triangles": 19458,
+   "scale_status": "needs-scale",
+   "scale_factor": 1.391,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/hazmat-suit-worker",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 769.8
+  },
+  {
+   "path": "models/15-people/indian-businessman-in-suit.glb",
+   "name": "Indian Businessman In Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.532,
+    "y": 1.914,
+    "z": 0.394
+   },
+   "min_y": -0.957,
+   "triangles": 19514,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/indian-businessman-in-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1151.5
+  },
+  {
+   "path": "models/15-people/man-in-black-suit.glb",
+   "name": "Man In Black Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.607,
+    "y": 1.913,
+    "z": 0.41
+   },
+   "min_y": -0.956,
+   "triangles": 19798,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/man-in-black-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1095.6
+  },
+  {
+   "path": "models/15-people/man-in-business-suit.glb",
+   "name": "Man In Business Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.628,
+    "y": 1.907,
+    "z": 0.386
+   },
+   "min_y": -0.954,
+   "triangles": 19082,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/man-in-business-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1169.9
+  },
+  {
+   "path": "models/15-people/man-in-gray-suit.glb",
+   "name": "Man In Gray Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.656,
+    "y": 1.906,
+    "z": 0.397
+   },
+   "min_y": -0.957,
+   "triangles": 19306,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/man-in-gray-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1378.5
+  },
+  {
+   "path": "models/15-people/office-worker-character.glb",
+   "name": "Office Worker Character",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.755,
+    "y": 1.909,
+    "z": 0.505
+   },
+   "min_y": -0.956,
+   "triangles": 18784,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/office-worker-character",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1347.2
   },
   {
    "path": "models/15-people/person-businessman.glb",
@@ -10994,6 +11154,46 @@
    "file_size_kb": 1303.0
   },
   {
+   "path": "models/15-people/woman-in-business-suit.glb",
+   "name": "Woman In Business Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.579,
+    "y": 1.906,
+    "z": 0.39
+   },
+   "min_y": -0.956,
+   "triangles": 19522,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/woman-in-business-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1720.0
+  },
+  {
+   "path": "models/15-people/worker-in-hazmat-suit.glb",
+   "name": "Worker In Hazmat Suit",
+   "category": "people",
+   "subcategory": "workers",
+   "dimensions_m": {
+    "x": 0.807,
+    "y": 1.91,
+    "z": 0.386
+   },
+   "min_y": -0.957,
+   "triangles": 18834,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/worker-in-hazmat-suit",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1369.4
+  },
+  {
    "path": "models/16-site-vehicles/asphalt-paver.glb",
    "name": "Asphalt Paver",
    "category": "site-vehicles",
@@ -11132,6 +11332,1086 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 1926.1
+  },
+  {
+   "path": "models/17-office-and-admin/chest-of-drawers.glb",
+   "name": "Chest Of Drawers",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.377,
+    "y": 1.877,
+    "z": 1.165
+   },
+   "min_y": -0.93,
+   "triangles": 18514,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/chest-of-drawers",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1568.6
+  },
+  {
+   "path": "models/17-office-and-admin/clamp-desk-lamp.glb",
+   "name": "Clamp Desk Lamp",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 0.202,
+    "y": 0.893,
+    "z": 0.614
+   },
+   "min_y": -0.088,
+   "triangles": 19683,
+   "scale_status": "unverified",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/clamp-desk-lamp",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 947.4
+  },
+  {
+   "path": "models/17-office-and-admin/curved-gaming-monitor.glb",
+   "name": "Curved Gaming Monitor",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.897,
+    "y": 1.15,
+    "z": 0.594
+   },
+   "min_y": -0.584,
+   "triangles": 18968,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/curved-gaming-monitor",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1062.5
+  },
+  {
+   "path": "models/17-office-and-admin/desk-lamp.glb",
+   "name": "Desk Lamp",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 0.757,
+    "y": 1.917,
+    "z": 1.821
+   },
+   "min_y": -0.96,
+   "triangles": 19094,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/desk-lamp",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1479.6
+  },
+  {
+   "path": "models/17-office-and-admin/desktop-computer-monitor.glb",
+   "name": "Desktop Computer Monitor",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.904,
+    "y": 1.691,
+    "z": 0.687
+   },
+   "min_y": -0.849,
+   "triangles": 18888,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/desktop-computer-monitor",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1129.8
+  },
+  {
+   "path": "models/17-office-and-admin/desktop-computer-speakers.glb",
+   "name": "Desktop Computer Speakers",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.9,
+    "y": 1.217,
+    "z": 1.019
+   },
+   "min_y": -0.609,
+   "triangles": 19016,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/desktop-computer-speakers",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1316.4
+  },
+  {
+   "path": "models/17-office-and-admin/executive-leather-office-chair.glb",
+   "name": "Executive Leather Office Chair",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.213,
+    "y": 1.902,
+    "z": 1.185
+   },
+   "min_y": -0.952,
+   "triangles": 19796,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/executive-leather-office-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1323.1
+  },
+  {
+   "path": "models/17-office-and-admin/executive-office-desk.glb",
+   "name": "Executive Office Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.903,
+    "y": 0.775,
+    "z": 0.859
+   },
+   "min_y": -0.388,
+   "triangles": 19396,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/executive-office-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1304.5
+  },
+  {
+   "path": "models/17-office-and-admin/gaming-pc-tower.glb",
+   "name": "Gaming Pc Tower",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.604,
+    "y": 1.905,
+    "z": 0.78
+   },
+   "min_y": -0.957,
+   "triangles": 19894,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/gaming-pc-tower",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1357.0
+  },
+  {
+   "path": "models/17-office-and-admin/hall-tree-bench.glb",
+   "name": "Hall Tree Bench",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.511,
+    "y": 1.907,
+    "z": 0.619
+   },
+   "min_y": -0.953,
+   "triangles": 19456,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/hall-tree-bench",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1300.0
+  },
+  {
+   "path": "models/17-office-and-admin/interactive-whiteboard-display.glb",
+   "name": "Interactive Whiteboard Display",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.737,
+    "y": 1.899,
+    "z": 0.831
+   },
+   "min_y": -0.948,
+   "triangles": 19564,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/interactive-whiteboard-display",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1433.4
+  },
+  {
+   "path": "models/17-office-and-admin/l-shaped-corner-desk.glb",
+   "name": "L Shaped Corner Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.894,
+    "y": 0.939,
+    "z": 1.64
+   },
+   "min_y": -0.47,
+   "triangles": 19770,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/l-shaped-corner-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1400.7
+  },
+  {
+   "path": "models/17-office-and-admin/low-poly-office-swivel-chair.glb",
+   "name": "Low Poly Office Swivel Chair",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.325,
+    "y": 1.905,
+    "z": 1.419
+   },
+   "min_y": -0.96,
+   "triangles": 19624,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/low-poly-office-swivel-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1706.0
+  },
+  {
+   "path": "models/17-office-and-admin/mechanical-keyboard.glb",
+   "name": "Mechanical Keyboard",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.888,
+    "y": 0.251,
+    "z": 1.389
+   },
+   "min_y": -0.127,
+   "triangles": 18916,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/mechanical-keyboard",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1983.9
+  },
+  {
+   "path": "models/17-office-and-admin/metal-filing-cabinet.glb",
+   "name": "Metal Filing Cabinet",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 0.981,
+    "y": 1.877,
+    "z": 1.186
+   },
+   "min_y": -0.936,
+   "triangles": 19688,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/metal-filing-cabinet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1327.4
+  },
+  {
+   "path": "models/17-office-and-admin/metal-office-desk.glb",
+   "name": "Metal Office Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 2.0,
+    "y": 0.787,
+    "z": 0.947
+   },
+   "min_y": 0.0,
+   "triangles": 6898,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/metal-office-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 353.1
+  },
+  {
+   "path": "models/17-office-and-admin/metal-school-locker.glb",
+   "name": "Metal School Locker",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 0.597,
+    "y": 1.895,
+    "z": 0.831
+   },
+   "min_y": -0.955,
+   "triangles": 18742,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/metal-school-locker",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1272.1
+  },
+  {
+   "path": "models/17-office-and-admin/modern-drawer-cabinet.glb",
+   "name": "Modern Drawer Cabinet",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.141,
+    "y": 1.881,
+    "z": 0.488
+   },
+   "min_y": 0.0,
+   "triangles": 19396,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/modern-drawer-cabinet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 750.5
+  },
+  {
+   "path": "models/17-office-and-admin/office-desk-chair.glb",
+   "name": "Office Desk Chair",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.244,
+    "y": 1.902,
+    "z": 1.108
+   },
+   "min_y": -0.951,
+   "triangles": 19374,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/office-desk-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1364.8
+  },
+  {
+   "path": "models/17-office-and-admin/office-desk-phone.glb",
+   "name": "Office Desk Phone",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.894,
+    "y": 1.244,
+    "z": 1.618
+   },
+   "min_y": -0.615,
+   "triangles": 19174,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/office-desk-phone",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1313.3
+  },
+  {
+   "path": "models/17-office-and-admin/office-filing-cabinet.glb",
+   "name": "Office Filing Cabinet",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.04,
+    "y": 1.905,
+    "z": 1.043
+   },
+   "min_y": -0.956,
+   "triangles": 19260,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/office-filing-cabinet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1279.0
+  },
+  {
+   "path": "models/17-office-and-admin/open-laptop-computer.glb",
+   "name": "Open Laptop Computer",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.905,
+    "y": 1.334,
+    "z": 1.869
+   },
+   "min_y": -0.672,
+   "triangles": 18510,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/open-laptop-computer",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1306.6
+  },
+  {
+   "path": "models/17-office-and-admin/portable-projector-screen.glb",
+   "name": "Portable Projector Screen",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.094,
+    "y": 1.8,
+    "z": 0.916
+   },
+   "min_y": -0.0,
+   "triangles": 8727,
+   "scale_status": "unverified",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/portable-projector-screen",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 494.3
+  },
+  {
+   "path": "models/17-office-and-admin/reception-desk.glb",
+   "name": "Reception Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.9,
+    "y": 0.904,
+    "z": 0.63
+   },
+   "min_y": -0.462,
+   "triangles": 19574,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/reception-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1324.3
+  },
+  {
+   "path": "models/17-office-and-admin/rolling-whiteboard.glb",
+   "name": "Rolling Whiteboard",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.795,
+    "y": 1.898,
+    "z": 0.725
+   },
+   "min_y": -0.95,
+   "triangles": 19528,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/rolling-whiteboard",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1495.2
+  },
+  {
+   "path": "models/17-office-and-admin/standing-desk.glb",
+   "name": "Standing Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.89,
+    "y": 1.215,
+    "z": 1.125
+   },
+   "min_y": -0.605,
+   "triangles": 19496,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/standing-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1410.2
+  },
+  {
+   "path": "models/17-office-and-admin/wall-mounted-whiteboard.glb",
+   "name": "Wall Mounted Whiteboard",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.909,
+    "y": 1.469,
+    "z": 0.295
+   },
+   "min_y": -0.729,
+   "triangles": 19396,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wall-mounted-whiteboard",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1405.4
+  },
+  {
+   "path": "models/17-office-and-admin/webcam.glb",
+   "name": "Webcam",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.904,
+    "y": 1.724,
+    "z": 0.671
+   },
+   "min_y": -0.863,
+   "triangles": 19094,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/webcam",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1384.0
+  },
+  {
+   "path": "models/17-office-and-admin/wireless-computer-mouse.glb",
+   "name": "Wireless Computer Mouse",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.145,
+    "y": 1.898,
+    "z": 1.329
+   },
+   "min_y": -0.949,
+   "triangles": 19564,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wireless-computer-mouse",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 996.8
+  },
+  {
+   "path": "models/17-office-and-admin/wooden-filing-cabinet.glb",
+   "name": "Wooden Filing Cabinet",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.715,
+    "y": 1.091,
+    "z": 1.007
+   },
+   "min_y": -0.001,
+   "triangles": 5184,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-filing-cabinet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 432.6
+  },
+  {
+   "path": "models/17-office-and-admin/wooden-office-desk.glb",
+   "name": "Wooden Office Desk",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.909,
+    "y": 0.895,
+    "z": 0.953
+   },
+   "min_y": -0.454,
+   "triangles": 19078,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-office-desk",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1181.8
+  },
+  {
+   "path": "models/17-office-and-admin/writing-desk-with-drawers.glb",
+   "name": "Writing Desk With Drawers",
+   "category": "office-and-admin",
+   "subcategory": "office",
+   "dimensions_m": {
+    "x": 1.889,
+    "y": 1.452,
+    "z": 0.96
+   },
+   "min_y": -0.73,
+   "triangles": 19632,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/writing-desk-with-drawers",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1325.4
+  },
+  {
+   "path": "models/18-canteen-and-washroom/black-microwave-oven.glb",
+   "name": "Black Microwave Oven",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.887,
+    "y": 1.129,
+    "z": 1.262
+   },
+   "min_y": -0.565,
+   "triangles": 19998,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/black-microwave-oven",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1158.8
+  },
+  {
+   "path": "models/18-canteen-and-washroom/cafe-bistro-table.glb",
+   "name": "Cafe Bistro Table",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.796,
+    "y": 1.906,
+    "z": 1.793
+   },
+   "min_y": -0.959,
+   "triangles": 18966,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/cafe-bistro-table",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1203.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/chrome-bathroom-faucet.glb",
+   "name": "Chrome Bathroom Faucet",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.313,
+    "y": 1.899,
+    "z": 1.595
+   },
+   "min_y": -0.95,
+   "triangles": 19366,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/chrome-bathroom-faucet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1236.3
+  },
+  {
+   "path": "models/18-canteen-and-washroom/counter-height-stool.glb",
+   "name": "Counter Height Stool",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.409,
+    "y": 1.906,
+    "z": 1.403
+   },
+   "min_y": -0.952,
+   "triangles": 18868,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/counter-height-stool",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1181.2
+  },
+  {
+   "path": "models/18-canteen-and-washroom/dining-table-set.glb",
+   "name": "Dining Table Set",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.904,
+    "y": 1.213,
+    "z": 1.652
+   },
+   "min_y": -0.615,
+   "triangles": 19422,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/dining-table-set",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1560.6
+  },
+  {
+   "path": "models/18-canteen-and-washroom/drip-coffee-maker.glb",
+   "name": "Drip Coffee Maker",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.604,
+    "y": 1.905,
+    "z": 1.73
+   },
+   "min_y": -0.96,
+   "triangles": 18996,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/drip-coffee-maker",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1285.6
+  },
+  {
+   "path": "models/18-canteen-and-washroom/glass-shower-cabin.glb",
+   "name": "Glass Shower Cabin",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.952,
+    "y": 1.876,
+    "z": 0.913
+   },
+   "min_y": -0.933,
+   "triangles": 19554,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/glass-shower-cabin",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1076.7
+  },
+  {
+   "path": "models/18-canteen-and-washroom/heated-towel-radiator.glb",
+   "name": "Heated Towel Radiator",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.999,
+    "y": 1.912,
+    "z": 0.322
+   },
+   "min_y": -0.954,
+   "triangles": 19532,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/heated-towel-radiator",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1939.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/metal-folding-chair.glb",
+   "name": "Metal Folding Chair",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.155,
+    "y": 1.9,
+    "z": 1.227
+   },
+   "min_y": -0.948,
+   "triangles": 19850,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/metal-folding-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1371.7
+  },
+  {
+   "path": "models/18-canteen-and-washroom/mini-fridge.glb",
+   "name": "Mini Fridge",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.553,
+    "y": 1.897,
+    "z": 1.889
+   },
+   "min_y": -0.956,
+   "triangles": 19546,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/mini-fridge",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1233.3
+  },
+  {
+   "path": "models/18-canteen-and-washroom/pedestal-bathroom-sink.glb",
+   "name": "Pedestal Bathroom Sink",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.192,
+    "y": 1.901,
+    "z": 0.813
+   },
+   "min_y": -0.954,
+   "triangles": 18670,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/pedestal-bathroom-sink",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1109.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/plastic-stacking-chair.glb",
+   "name": "Plastic Stacking Chair",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.138,
+    "y": 1.893,
+    "z": 1.27
+   },
+   "min_y": -0.95,
+   "triangles": 19968,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/plastic-stacking-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1536.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/round-pedestal-table.glb",
+   "name": "Round Pedestal Table",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.399,
+    "y": 1.005,
+    "z": 1.399
+   },
+   "min_y": -0.001,
+   "triangles": 8640,
+   "scale_status": "unverified",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/round-pedestal-table",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 352.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/shower-stall.glb",
+   "name": "Shower Stall",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.976,
+    "y": 1.9,
+    "z": 1.01
+   },
+   "min_y": 0.0,
+   "triangles": 810,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/shower-stall",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 37.6
+  },
+  {
+   "path": "models/18-canteen-and-washroom/simple-wooden-table.glb",
+   "name": "Simple Wooden Table",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.134,
+    "y": 0.799,
+    "z": 0.706
+   },
+   "min_y": -0.0,
+   "triangles": 196,
+   "scale_status": "unverified",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/simple-wooden-table",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 208.5
+  },
+  {
+   "path": "models/18-canteen-and-washroom/stackable-cafe-chair.glb",
+   "name": "Stackable Cafe Chair",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.919,
+    "y": 1.9,
+    "z": 1.055
+   },
+   "min_y": -0.951,
+   "triangles": 19622,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/stackable-cafe-chair",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1295.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/stainless-steel-kitchen-sink.glb",
+   "name": "Stainless Steel Kitchen Sink",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.897,
+    "y": 1.263,
+    "z": 1.119
+   },
+   "min_y": -0.629,
+   "triangles": 19432,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/stainless-steel-kitchen-sink",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1248.9
+  },
+  {
+   "path": "models/18-canteen-and-washroom/tall-bathroom-storage-cabinet.glb",
+   "name": "Tall Bathroom Storage Cabinet",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.651,
+    "y": 1.898,
+    "z": 0.603
+   },
+   "min_y": -0.954,
+   "triangles": 19314,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/tall-bathroom-storage-cabinet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1245.7
+  },
+  {
+   "path": "models/18-canteen-and-washroom/wall-mounted-toilet.glb",
+   "name": "Wall Mounted Toilet",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.421,
+    "y": 1.446,
+    "z": 1.892
+   },
+   "min_y": -0.728,
+   "triangles": 19252,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wall-mounted-toilet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1049.4
+  },
+  {
+   "path": "models/18-canteen-and-washroom/wall-urinal.glb",
+   "name": "Wall Urinal",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.824,
+    "y": 1.9,
+    "z": 0.822
+   },
+   "min_y": -0.951,
+   "triangles": 18706,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wall-urinal",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1271.7
+  },
+  {
+   "path": "models/18-canteen-and-washroom/white-porcelain-toilet.glb",
+   "name": "White Porcelain Toilet",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 0.928,
+    "y": 1.908,
+    "z": 1.664
+   },
+   "min_y": -0.956,
+   "triangles": 18878,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/white-porcelain-toilet",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1111.5
+  },
+  {
+   "path": "models/18-canteen-and-washroom/wicker-laundry-basket.glb",
+   "name": "Wicker Laundry Basket",
+   "category": "canteen-and-washroom",
+   "subcategory": "canteen",
+   "dimensions_m": {
+    "x": 1.695,
+    "y": 1.893,
+    "z": 1.514
+   },
+   "min_y": -0.95,
+   "triangles": 18622,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wicker-laundry-basket",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2617.8
   }
  ]
 }
