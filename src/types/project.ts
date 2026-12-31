@@ -323,10 +323,14 @@ export interface LayoutObject {
 }
 
 export interface EquipmentModelManifestMeta {
-  /** Source path inside branch `model-library/manifest.json` */
+  /** Exact deployed asset path from `public/models/manifest.json` (e.g. `models/injection-moulding-250t.glb`) */
   manifestPath: string;
+  /** Original upstream path in branch `model-library/manifest.json` for provenance */
+  upstreamManifestPath?: string;
   category: string;
   subcategory: string;
+  /** Scale status from manifest.json (`real` = true real-world meters; never shrink to fit a narrow slot) */
+  scaleStatus?: 'real' | 'needs-scale' | 'unverified';
   /** Uniform scale factor from manifest.json (`null` when model is already real-world or fitted to layout dims) */
   scaleFactor: number | null;
   /** Lowest vertex Y from manifest.json (negative values require lifting by `-minY`) */
@@ -346,9 +350,9 @@ export interface EquipmentTemplate {
   defaultClearanceM: number;
   defaultOperations: OperationalProps;
   defaultColor: string;
-  /** Optional CC0 glTF 2.0 binary (.glb) filename in `public/models/` (pure 3D visual layer; never changes footprint/collision) */
+  /** Optional CC0 glTF 2.0 binary (.glb) filename/path in `public/models/` (pure 3D visual layer; never changes footprint/collision) */
   modelFile?: string;
-  /** Optional manifest.json metadata (`scale_factor`, `min_y`, `category/subcategory`) for floor-aligned 3D rendering */
+  /** Optional manifest.json metadata (`manifestPath`, `scale_status`, `scale_factor`, `min_y`, `category/subcategory`) for floor-aligned 3D rendering */
   modelManifest?: EquipmentModelManifestMeta;
 }
 

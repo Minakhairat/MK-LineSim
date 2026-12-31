@@ -312,7 +312,7 @@ test('EquipmentTemplate.modelFile: manifest bindings, 14m injection moulder sizi
   assert.ok(rackTpl, 'tpl_storage_rack missing');
   assert.equal(rackTpl.modelFile, 'warehouse-pallet-rack.glb');
   assert.equal(rackTpl.modelManifest?.category, 'material-handling');
-  assert.equal(rackTpl.modelManifest?.subcategory, 'racking-and-shelving');
+  assert.equal(rackTpl.modelManifest?.subcategory, 'pallets');
   assert.equal(rackTpl.modelManifest?.scaleFactor, 0.602);
   assert.equal(rackTpl.modelManifest?.minY, -0.968);
 
@@ -366,12 +366,63 @@ test('EquipmentTemplate.modelFile: manifest bindings, 14m injection moulder sizi
   assert.ok(rackFit.fittedLengthM <= rackTpl.defaultDimensions.length + 1e-6);
   assert.ok(rackFit.fittedWidthM <= rackTpl.defaultDimensions.width + 1e-6);
 
-  // Every template with a modelFile points to an existing verified GLB in public/models/
+  // Every template with a modelFile/modelManifest points to an existing verified GLB via manifest.json path (zero 404s)
+  const publicManifestPath = path.join(MODELS_DIR, 'manifest.json');
+  const srcManifestPath = path.join(REPO_ROOT, 'src', 'data', 'modelsManifest.json');
+  assert.ok(fs.existsSync(publicManifestPath), 'public/models/manifest.json must exist');
+  assert.equal(
+    fs.readFileSync(publicManifestPath, 'utf8'),
+    fs.readFileSync(srcManifestPath, 'utf8'),
+    'public/models/manifest.json and src/data/modelsManifest.json must stay identical'
+  );
+  const manifestData = JSON.parse(fs.readFileSync(publicManifestPath, 'utf8')) as {
+    models: Array<{ id: string; path: string }>;
+  };
+  for (const entry of manifestData.models) {
+    assert.ok(
+      entry.path.startsWith('models/') && !entry.path.includes('01-production-machines'),
+      `Manifest path must be deployed relative path under models/, got: ${entry.path}`
+    );
+    const onDisk = path.join(REPO_ROOT, 'public', entry.path);
+    assert.ok(fs.existsSync(onDisk), `Manifest entry points to missing file (would 404): ${entry.path}`);
+    assert.equal(resolveGlbModelUrl(entry.path, '/MK-LineSim/'), `/MK-LineSim/${entry.path}`);
+  }
+
   for (const tpl of BUILTIN_EQUIPMENT_TEMPLATES) {
     if (!tpl.modelFile) continue;
+    assert.ok(tpl.modelManifest?.manifestPath, `${tpl.id} must have modelManifest.manifestPath`);
+    const resolvedDisk = path.join(REPO_ROOT, 'public', tpl.modelManifest.manifestPath);
     assert.ok(
-      fs.existsSync(path.join(MODELS_DIR, tpl.modelFile)),
-      `Template ${tpl.id} references missing modelFile: ${tpl.modelFile}`
+      fs.existsSync(resolvedDisk),
+      `Template ${tpl.id} manifestPath would 404 on deploy: ${tpl.modelManifest.manifestPath}`
     );
   }
+
+  // Real-size machine fit: a 250t injection moulder (8.70 × 2.702 × 3.61m, scale_status='real')
+  // inside a narrow 14m × 1.8m slot MUST keep its real 8.70m footprint & 3.61m height (NEVER shrink to 5.8m)
+  const narrowSlotFit = computeUniformFloorFit(
+    { x: -4.35, y: 0, z: -1.351 },
+    { x: 4.35, y: 3.61, z: 1.351 },
+    { length: 14.0, width: 1.8, height: 2.1 },
+    {
+      scaleStatus: injSpec?.scaleStatus,
+      manifestScaleFactor: injSpec?.scaleFactor,
+      manifestMinY: injSpec?.manifestMinY,
+    }
+  );
+  assert.ok(
+    narrowSlotFit.fittedLengthM >= 8.69 && narrowSlotFit.fittedHeightM >= 3.6,
+    `Real-scale 250t machine must never shrink to fit a narrow slot (got ${narrowSlotFit.fittedLengthM.toFixed(2)}m × ${narrowSlotFit.fittedHeightM.toFixed(2)}m)`
+  );
+  assert.ok(Math.abs(0 * narrowSlotFit.scale + narrowSlotFit.offsetY) < 1e-9, 'Machine must anchor to y=0');
+
+  // Verify Workspace3D logs GLB errors and attaches visible fallback markers instead of swallowing errors
+  const w3dSrc = fs.readFileSync(
+    path.join(REPO_ROOT, 'src', 'components', 'workspace', 'Workspace3D.tsx'),
+    'utf8'
+  );
+  assert.ok(w3dSrc.includes('resolveGlbModelUrl(glbSpec.manifestPath)'), 'Equipment loader must use manifestPath');
+  assert.ok(w3dSrc.includes('resolveGlbModelUrl(wSpec.manifestPath)'), 'Worker loader must use manifestPath');
+  assert.ok(w3dSrc.includes('buildGlbFallbackMarker'), 'Failed GLB loads must attach visible fallback marker');
+  assert.ok(w3dSrc.includes('glb-load-failure-badge'), 'Failed GLB loads must surface visible warning badge');
 });

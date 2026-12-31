@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { BUILTIN_EQUIPMENT_TEMPLATES } from '../data/equipmentCatalog';
+import modelsManifest from '../data/modelsManifest.json';
 import type {
   Dimensions3D,
   EquipmentCategory,
@@ -16,36 +17,41 @@ import type {
  * STRICT DATA SAFETY CONTRACT:
  * - Pure rendering layer only: NEVER mutates `ProjectData`, `LayoutObject`, `WorkerDefinition`,
  *   footprint dimensions, clearance, collision data, or persisted storage schemas.
- * - Equipment GLB bindings are derived directly from `EquipmentTemplate.modelFile` and
- *   `EquipmentTemplate.modelManifest` (`manifest.json` on branch `model-library`).
+ * - Equipment & worker GLB URLs are derived directly from `modelsManifest.json` (`public/models/manifest.json`)
+ *   via `EquipmentTemplate.modelManifest.manifestPath` — never hardcoded category subfolders.
  * - Templates without a `modelFile` return `null` and render procedurally unchanged.
- * - Models are scaled UNIFORMLY (honoring `scale_factor` & layout dimensions), lifted by `min_y`
- *   so their lowest vertex stands at `y = 0.000m`, and cached once per file URL across all instances.
+ * - Real-scale machines sit at their true real-world footprint and height, anchored at `y = 0.000m`,
+ *   and are NEVER shrunk below real size to squeeze into an undersized slot.
+ * - Every `.glb` is fetched and parsed strictly once per URL and shared across all instances.
  */
 
 export interface GlbAssetSpec {
-  /** Filename inside `public/models/` */
+  /** Bare filename inside `public/models/` (kept for diagnostics and compatibility) */
   file: string;
+  /** Exact deployed relative path recorded in `public/models/manifest.json` (source of truth for URL resolution) */
+  manifestPath: string;
   /** Human-readable asset label for diagnostics */
   label: string;
   /** Source collection / license attribution (all CC0 1.0 Public Domain) */
   license: 'CC0-1.0';
-  /** 'single' fits once inside L×W×H; 'tile_x' repeats uniformly along conveyor length X */
+  /** 'single' fits once at real size; 'tile_x' repeats uniformly along conveyor/rack length X */
   tilingMode: 'single' | 'tile_x';
   /** Optional extra base Y-rotation in degrees before auto-axis alignment */
   baseYawDeg?: number;
-  /** Maximum conveyor length (m) for GLB tiling before falling back to procedural belt */
+  /** Maximum length (m) for GLB tiling before falling back to procedural mesh */
   maxTileLengthM?: number;
-  /** Optional manifest metadata from `model-library/manifest.json` */
-  manifestPath?: string;
+  /** Manifest metadata from `public/models/manifest.json` */
   manifestCategory?: string;
   manifestSubcategory?: string;
+  scaleStatus?: 'real' | 'needs-scale' | 'unverified';
   scaleFactor?: number | null;
   manifestMinY?: number;
 }
 
 export interface WorkerGlbSpec {
   file: string;
+  /** Exact deployed relative path recorded in `public/models/manifest.json` */
+  manifestPath: string;
   label: string;
   license: 'CC0-1.0';
   /** Base Y-rotation in degrees so a worker at rotationDeg=0 faces their machine (-Z instead of +Z camera) */
@@ -55,18 +61,39 @@ export interface WorkerGlbSpec {
   workClip?: string;
 }
 
+interface ManifestFileEntry {
+  id: string;
+  path: string;
+}
+
+const DEPLOYED_MANIFEST_BY_ID = new Map<string, ManifestFileEntry>(
+  (modelsManifest.models as ManifestFileEntry[]).map((m) => [m.id, m])
+);
+
+function manifestPathForId(id: string): string {
+  const entry = DEPLOYED_MANIFEST_BY_ID.get(id);
+  if (!entry) {
+    throw new Error(`[MK-LineSim] Missing worker/asset manifest entry "${id}" in modelsManifest.json`);
+  }
+  return entry.path;
+}
+
 function specFromTemplate(tpl: EquipmentTemplate): GlbAssetSpec | null {
-  if (!tpl.modelFile) return null;
+  if (!tpl.modelFile && !tpl.modelManifest?.manifestPath) return null;
+  const manifestPath = tpl.modelManifest?.manifestPath || `models/${tpl.modelFile!.replace(/^\/+/, '').replace(/^models\//, '')}`;
+  const bareFile = (tpl.modelFile || manifestPath).replace(/^\/+/, '').replace(/^models\//, '');
   const isConveyor = tpl.kind === 'conveyor';
+  const isRack = tpl.category === 'storage_rack';
   return {
-    file: tpl.modelFile,
+    file: bareFile,
+    manifestPath,
     label: tpl.name,
     license: 'CC0-1.0',
-    tilingMode: isConveyor ? 'tile_x' : 'single',
-    maxTileLengthM: isConveyor ? 18 : undefined,
-    manifestPath: tpl.modelManifest?.manifestPath,
+    tilingMode: isConveyor || isRack ? 'tile_x' : 'single',
+    maxTileLengthM: isConveyor ? 18 : isRack ? 40 : undefined,
     manifestCategory: tpl.modelManifest?.category,
     manifestSubcategory: tpl.modelManifest?.subcategory,
+    scaleStatus: tpl.modelManifest?.scaleStatus,
     scaleFactor: tpl.modelManifest?.scaleFactor ?? null,
     manifestMinY: tpl.modelManifest?.minY,
   };
@@ -74,7 +101,7 @@ function specFromTemplate(tpl: EquipmentTemplate): GlbAssetSpec | null {
 
 /**
  * Equipment GLB catalog derived directly from `BUILTIN_EQUIPMENT_TEMPLATES` (`equipmentCatalog.ts`)
- * so `EquipmentTemplate.modelFile` is the single source of truth.
+ * so `EquipmentTemplate.modelManifest.manifestPath` / `modelFile` is the single source of truth.
  */
 export const EQUIPMENT_GLB_CATALOG: Partial<Record<EquipmentCategory, GlbAssetSpec>> = (() => {
   const map: Partial<Record<EquipmentCategory, GlbAssetSpec>> = {};
@@ -95,38 +122,42 @@ const BUILTIN_TEMPLATE_BY_CATEGORY = new Map<EquipmentCategory, EquipmentTemplat
 );
 
 /**
- * Curated realistic PBR-textured CC0 1.0 industrial worker characters (`models/15-people`).
+ * Curated realistic PBR-textured CC0 1.0 industrial worker characters (`models/manifest.json`).
  * Each model is authored facing +Z, so `baseYawDeg: 180` rotates workers to face -Z (toward their
  * assigned machine/line rather than away toward the south camera) when `rotationDeg === 0`.
  */
 export const WORKER_GLB_CATALOG: readonly WorkerGlbSpec[] = [
   {
     file: 'person-factory-worker.glb',
+    manifestPath: manifestPathForId('person-factory-worker'),
     label: 'Factory Line Operator',
     license: 'CC0-1.0',
     baseYawDeg: 180,
   },
   {
     file: 'person-line-worker.glb',
+    manifestPath: manifestPathForId('person-line-worker'),
     label: 'Maintenance & Line Worker',
     license: 'CC0-1.0',
     baseYawDeg: 180,
   },
   {
     file: 'person-warehouse-worker.glb',
+    manifestPath: manifestPathForId('person-warehouse-worker'),
     label: 'Warehouse & Assembly Technician',
     license: 'CC0-1.0',
     baseYawDeg: 180,
   },
   {
     file: 'person-engineer-character.glb',
+    manifestPath: manifestPathForId('person-engineer-character'),
     label: 'Industrial Engineer / Marshaller',
     license: 'CC0-1.0',
     baseYawDeg: 180,
   },
 ];
 
-/** Complete deduplicated list of all curated `.glb` assets expected in `public/models/`. */
+/** Complete deduplicated list of all curated `.glb` filenames expected in `public/models/`. */
 export const ALL_CURATED_GLB_FILES: readonly string[] = Array.from(
   new Set([
     ...BUILTIN_EQUIPMENT_TEMPLATES.map((t) => t.modelFile).filter((f): f is string => Boolean(f)),
@@ -135,16 +166,20 @@ export const ALL_CURATED_GLB_FILES: readonly string[] = Array.from(
 ).sort();
 
 /**
- * Resolves a `.glb` asset URL safely across Vite dev (`/`), GitHub Pages (`/MK-LineSim/`),
- * and Node unit tests (where `import.meta.env` may be undefined).
+ * Resolves a `.glb` asset URL directly from its recorded manifest `path` (e.g.
+ * `models/injection-moulding-250t.glb`) or bare filename safely across Vite dev (`/`),
+ * GitHub Pages (`/MK-LineSim/`), and Node unit tests. Never prepends hardcoded category folders.
  */
-export function resolveGlbModelUrl(filename: string, baseUrl?: string): string {
-  const cleanFile = filename.replace(/^\/+/, '');
+export function resolveGlbModelUrl(manifestPathOrFile: string, baseUrl?: string): string {
+  const clean = manifestPathOrFile.replace(/^\/+/, '');
   const envBase =
     baseUrl ??
     ((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? '/');
   const normalizedBase = envBase.endsWith('/') ? envBase : `${envBase}/`;
-  return `${normalizedBase}models/${cleanFile}`;
+  if (clean.startsWith('models/')) {
+    return `${normalizedBase}${clean}`;
+  }
+  return `${normalizedBase}models/${clean}`;
 }
 
 /**
@@ -168,8 +203,8 @@ export function resolveTemplateForObject(
 }
 
 /**
- * Returns the GLB asset spec for a `LayoutObject` from its `EquipmentTemplate.modelFile`, or `null`
- * when procedural/custom rendering must be used:
+ * Returns the GLB asset spec for a `LayoutObject` from its `EquipmentTemplate.modelManifest` / `modelFile`,
+ * or `null` when procedural/custom rendering must be used:
  * - Objects with a user-created Photo-to-3D `customModel` ALWAYS keep their custom model.
  * - Templates with no `modelFile` ALWAYS render procedurally unchanged.
  * - Ultra-long conveyors (`length > maxTileLengthM`, default 18m) keep crisp procedural belts.
@@ -182,7 +217,7 @@ export function getGlbSpecForEquipment(
     return null;
   }
   const tpl = resolveTemplateForObject(obj, customTemplates);
-  if (!tpl?.modelFile) return null;
+  if (!tpl?.modelFile && !tpl?.modelManifest?.manifestPath) return null;
   const spec = specFromTemplate(tpl);
   if (!spec) return null;
   if (spec.tilingMode === 'tile_x') {
@@ -222,7 +257,7 @@ export interface UniformFloorFitResult {
   fittedWidthM: number;
   /** Fitted height in meters after uniform scaling (used to position status beacons above roof). */
   fittedHeightM: number;
-  /** Number of end-to-end tiles along X (1 for standard machines; >=1 for tiled conveyors). */
+  /** Number of end-to-end tiles along X (1 for standard machines; >=1 for tiled conveyors/racks). */
   tileCount: number;
   /** Distance in meters between consecutive tile centers along local X. */
   tileStepX: number;
@@ -233,9 +268,14 @@ export interface UniformFloorFitResult {
  * horizontal centering, exact `min_y` floor-lift (`y_min = 0.000m`), and optional end-to-end X tiling
  * for any GLB bounding box against target `Dimensions3D` (`length` along X, `width` along Z, `height` along Y).
  *
- * Honors `manifestScaleFactor` when provided: applies `scale_factor` to normalize raw model units
- * first, then scales uniformly to fit the layout footprint `L × W` so large equipment (such as a
- * 14 m injection moulding machine) renders at its true layout size while standing cleanly on `y = 0`.
+ * REAL-SIZE PRINCIPLE:
+ * - Applies `manifestScaleFactor` first so raw geometry is in real-world meters.
+ * - A machine NEVER scales DOWN below its real-world size (`fitScale >= 1.0`) just to squeeze into
+ *   an undersized layout slot (e.g., an 8.70 m × 2.70 m × 3.61 m 250 t injection moulding machine
+ *   inside a narrow 14 m × 1.8 m slot keeps its real 8.70 m footprint & 3.61 m height rather than
+ *   shrinking to 5.8 m). If the slot is genuinely larger on both horizontal axes (e.g. a 14 m × 4.5 m
+ *   heavy tonnage press), it scales uniformly up to match the larger machine class.
+ * - Always anchors the lowest vertex (`min_y`) cleanly to `y = 0.000m`.
  */
 export function computeUniformFloorFit(
   rawMin: Vec3Like,
@@ -244,6 +284,7 @@ export function computeUniformFloorFit(
   opts?: {
     tileAlongX?: boolean;
     maxTiles?: number;
+    scaleStatus?: 'real' | 'needs-scale' | 'unverified';
     manifestScaleFactor?: number | null;
     manifestMinY?: number;
   }
@@ -295,14 +336,13 @@ export function computeUniformFloorFit(
   let tileStepX = 0;
 
   if (opts?.tileAlongX) {
-    // Conveyor tiling: scale uniformly to match belt width & height, then tile end-to-end along length L
+    // Conveyor / multi-bay rack tiling: scale uniformly to cross-section W & H, then tile end-to-end along L
     const maxTiles = opts.maxTiles ?? 8;
     const crossScale = Math.min(targetW / alignedZ, targetH / rawY);
     const singleTileLen = alignedX * crossScale;
     if (singleTileLen > 0.05 && targetL > singleTileLen * 1.25) {
       tileCount = Math.max(1, Math.min(maxTiles, Math.round(targetL / singleTileLen)));
       const perTileBudgetL = targetL / tileCount;
-      // Keep uniform scale so tiles fit cleanly inside L without overlapping or stretching
       fitScale = Math.min(crossScale, perTileBudgetL / alignedX);
       tileStepX = alignedX * fitScale;
     } else {
@@ -310,14 +350,18 @@ export function computeUniformFloorFit(
       tileCount = 1;
       tileStepX = 0;
     }
+  } else if (opts?.scaleStatus === 'needs-scale' && !(opts?.manifestScaleFactor && opts.manifestScaleFactor > 0)) {
+    // Uncalibrated small mesh (e.g. hydraulic press raw 0.98m × 0.59m × 1.90m): scale uniformly UP to
+    // match industrial slot height/footprint, never shrinking below 1.0.
+    const heightScale = targetH / rawY;
+    const footprintMaxScale = Math.max(targetL / alignedX, targetW / alignedZ);
+    fitScale = Math.max(1.0, Math.min(heightScale, footprintMaxScale));
   } else {
-    // Fit strictly within the layout L × W footprint so machines never spill into aisles or clearance,
-    // while giving tall industrial hoppers/presses a proportional height budget so long machines
-    // (e.g. a 14 m injection moulder) keep their full layout length.
-    const footprintScale = Math.min(targetL / alignedX, targetW / alignedZ);
-    const heightBudget = Math.max(targetH * 1.45, Math.min(targetL, targetW) * 1.5);
-    const heightCapScale = heightBudget / rawY;
-    fitScale = Math.min(footprintScale, heightCapScale);
+    // Real-scale machine (scale_status === 'real' or already calibrated by manifest scale_factor):
+    // Sit at true real-world footprint & height (>= 1.0) — NEVER scale down to squeeze into a narrow slot.
+    // Only scale uniformly UP when the layout footprint is larger on BOTH horizontal axes (e.g. 14m × 4.5m heavy press).
+    const slotUpScale = Math.min(targetL / alignedX, targetW / alignedZ);
+    fitScale = Math.max(1.0, slotUpScale);
   }
 
   // Final uniform scale applied directly to raw GLB vertices = sf * fitScale
@@ -336,6 +380,35 @@ export function computeUniformFloorFit(
     tileCount,
     tileStepX,
   };
+}
+
+/**
+ * Builds an unmistakable visible fallback marker attached to a 3D object whenever its configured
+ * `.glb` asset fails to load, ensuring broken model URLs are never silently hidden behind a box.
+ */
+export function buildGlbFallbackMarker(dims: Dimensions3D, failedUrl: string): THREE.Group {
+  const marker = new THREE.Group();
+  marker.name = '__glb_fallback_marker';
+  marker.userData.isGlbFallbackMarker = true;
+  marker.userData.failedUrl = failedUrl;
+
+  const L = Math.max(0.4, dims.length || 1);
+  const W = Math.max(0.4, dims.width || 1);
+  const H = Math.max(0.4, dims.height || 1);
+
+  const wireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(L + 0.08, H + 0.08, W + 0.08));
+  const wireMat = new THREE.LineBasicMaterial({ color: 0xf43f5e });
+  const wire = new THREE.LineSegments(wireGeo, wireMat);
+  wire.position.y = H * 0.5 + 0.04;
+  marker.add(wire);
+
+  const beaconGeo = new THREE.OctahedronGeometry(Math.max(0.22, Math.min(0.45, Math.min(L, W) * 0.2)), 0);
+  const beaconMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e, wireframe: false });
+  const beacon = new THREE.Mesh(beaconGeo, beaconMat);
+  beacon.position.y = H + 0.55;
+  marker.add(beacon);
+
+  return marker;
 }
 
 // ─── Runtime GLTF Singleton Loader & Per-File Cache ───────────────────────────
@@ -456,7 +529,8 @@ export function buildGlbEquipmentVisual(
 
   const fit = computeUniformFloorFit(rawBox.min, rawBox.max, obj.geometry.dimensions, {
     tileAlongX: spec.tilingMode === 'tile_x',
-    maxTiles: isSoftwareGl ? 3 : 8,
+    maxTiles: isSoftwareGl ? 2 : 8,
+    scaleStatus: spec.scaleStatus,
     manifestScaleFactor: spec.scaleFactor,
     manifestMinY: spec.manifestMinY,
   });
@@ -488,6 +562,7 @@ export function buildGlbEquipmentVisual(
   root.userData.fittedWidthM = fit.fittedWidthM;
   root.userData.fittedHeightM = fit.fittedHeightM;
   root.userData.glbFile = spec.file;
+  root.userData.glbManifestPath = spec.manifestPath;
   root.userData.isGlbAsset = true;
   return root;
 }

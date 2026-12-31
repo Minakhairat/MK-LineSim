@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CaptureLightingMode,
   DEFAULT_RENDER_SETTINGS,
   FactoryRenderSettings,
   FloorFinishMode,
@@ -542,6 +543,32 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
               </label>
             </div>
 
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] text-neutral-400 font-semibold">
+                {isAr ? 'إضاءة الريندر (تطابق 4K والفيديو)' : 'Render Lighting Preset (Matches Video)'}
+              </span>
+              <select
+                data-testid="photo-lighting-select"
+                value={photoOptions.lightingMode}
+                onChange={(e) =>
+                  onChangePhotoOptions({ lightingMode: e.target.value as CaptureLightingMode })
+                }
+                className="rounded-lg bg-neutral-900 border border-white/15 px-2.5 py-2 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none"
+              >
+                <option value="clean_studio">
+                  {isAr ? '✨ ستوديو 4K نظيف (بدون توهّج أبيض)' : '✨ Clean Studio 4K Preset (Recommended)'}
+                </option>
+                <option value="current_viewport">
+                  {isAr ? 'نفس إضاءة العرض الحالية' : 'Current Viewport Lighting'}
+                </option>
+                {presetList.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isAr ? p.nameAr : p.nameEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <div className="space-y-1.5">
               <label className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 min-h-[44px] sm:min-h-0 cursor-pointer">
                 <span className="text-[11px] text-neutral-200">
@@ -746,6 +773,33 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
                 </select>
               </label>
             </div>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[10px] text-neutral-400 font-semibold">
+                {isAr ? 'إضاءة التصوير (نفس إعداد صور 4K)' : 'Video Render Lighting (Matches 4K Still)'}
+              </span>
+              <select
+                data-testid="video-lighting-select"
+                disabled={isRecordingVideo}
+                value={videoOptions.lightingMode}
+                onChange={(e) =>
+                  onChangeVideoOptions({ lightingMode: e.target.value as CaptureLightingMode })
+                }
+                className="rounded-lg bg-neutral-900 border border-white/15 px-2.5 py-2 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none disabled:opacity-50"
+              >
+                <option value="clean_studio">
+                  {isAr ? '✨ ستوديو 4K نظيف (نفس لقطات 4K)' : '✨ Clean Studio 4K Preset (Matches 4K Still)'}
+                </option>
+                <option value="current_viewport">
+                  {isAr ? 'نفس إضاءة العرض الحالية' : 'Current Viewport Lighting'}
+                </option>
+                {presetList.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {isAr ? p.nameAr : p.nameEn}
+                  </option>
+                ))}
+              </select>
+            </label>
 
             <div className="space-y-1.5">
               <label className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 min-h-[44px] sm:min-h-0 cursor-pointer">
