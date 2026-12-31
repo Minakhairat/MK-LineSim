@@ -47,6 +47,8 @@ export interface FactoryRenderSettings {
   focalLengthMm: number;
   /** Hide floor metric grid & translucent zone tinting for pure photorealistic shots */
   cleanPhotoMode: boolean;
+  /** Render real CC0 1.0 GLB 3D machine & animated worker models (pure visual layer) */
+  useRealGlbModels: boolean;
 }
 
 export interface LightingPresetMeta {
@@ -55,7 +57,7 @@ export interface LightingPresetMeta {
   nameAr: string;
   descEn: string;
   descAr: string;
-  settings: Omit<FactoryRenderSettings, 'preset' | 'quality' | 'cleanPhotoMode'>;
+  settings: Omit<FactoryRenderSettings, 'preset' | 'quality' | 'cleanPhotoMode' | 'useRealGlbModels'>;
 }
 
 export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetMeta> = {
@@ -215,6 +217,7 @@ export const DEFAULT_RENDER_SETTINGS: FactoryRenderSettings = {
   preset: 'daylight_factory',
   quality: 'realistic',
   cleanPhotoMode: false,
+  useRealGlbModels: true,
   ...LIGHTING_PRESETS.daylight_factory.settings,
 };
 

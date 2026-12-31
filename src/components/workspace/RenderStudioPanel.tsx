@@ -442,6 +442,20 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
               <div className="flex flex-col gap-1.5 pt-1">
                 <label className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 min-h-[44px] sm:min-h-0 cursor-pointer">
                   <span className="text-[11px] text-neutral-200">
+                    {isAr
+                      ? 'موديلات الماكينات والعمال الواقعية (GLB 3D)'
+                      : 'Real 3D Machine & Worker Models (GLB)'}
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-real-glb-models"
+                    checked={settings.useRealGlbModels}
+                    onChange={(e) => onChangeSettings({ useRealGlbModels: e.target.checked })}
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-2 rounded-lg bg-white/5 px-2.5 py-2 min-h-[44px] sm:min-h-0 cursor-pointer">
+                  <span className="text-[11px] text-neutral-200">
                     {isAr ? 'حزم إضاءة هوائية (God-Rays)' : 'Volumetric High-Bay Light Shafts'}
                   </span>
                   <input

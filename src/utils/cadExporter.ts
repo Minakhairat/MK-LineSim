@@ -511,7 +511,7 @@ export function generate3DFactoryObj(project: ProjectData): string {
   try {
     const out: string[] = [
       '# MK Tech — MK LineSim 3D CAD Assembly Export (Wavefront OBJ, Units: Meters, Z-up)',
-      '# Copyright (c) 2026 Eng. Mina Khairat',
+      '# Copyright (c) 2027 Eng. Mina Khairat',
       `# Project: ${sanitizeCadName(project.name)}`,
       `# ${BETA_LIMITS_EN}`,
       `# ${BETA_LIMITS_AR}`,

@@ -1974,11 +1974,15 @@ export function disposeThreeObject(root: THREE.Object3D): void {
   root.traverse((child) => {
     const anyChild = child as THREE.Mesh | THREE.Line;
     if ((anyChild as THREE.Mesh).isMesh || (anyChild as THREE.Line).isLine) {
-      anyChild.geometry?.dispose();
+      if (!anyChild.geometry?.userData?.sharedGlbAsset) {
+        anyChild.geometry?.dispose();
+      }
       if (Array.isArray(anyChild.material)) {
-        anyChild.material.forEach((m) => m.dispose());
-      } else {
-        anyChild.material?.dispose();
+        anyChild.material.forEach((m) => {
+          if (!m.userData?.sharedGlbAsset) m.dispose();
+        });
+      } else if (anyChild.material && !anyChild.material.userData?.sharedGlbAsset) {
+        anyChild.material.dispose();
       }
     }
   });
