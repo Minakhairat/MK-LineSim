@@ -1,6 +1,6 @@
 # CC0 industrial model library for MK LineSim
 
-534 models, 536.2 MB, 45 zip parts, all CC0 1.0, all glTF 2.0 binary with embedded materials and textures.
+548 models, 558.2 MB, 46 zip parts, all CC0 1.0, all glTF 2.0 binary with embedded materials and textures.
 
 ## Start here
 
@@ -20,12 +20,12 @@
 | part-05_03-material-handling-1of9.zip | 03-material-handling | 13 | 15.3 MB |
 | part-06_03-material-handling-2of9.zip | 03-material-handling | 12 | 13.8 MB |
 | part-07_03-material-handling-3of9.zip | 03-material-handling | 11 | 14.8 MB |
-| part-08_03-material-handling-4of9.zip | 03-material-handling | 10 | 15.5 MB |
-| part-09_03-material-handling-5of9.zip | 03-material-handling | 23 | 12.9 MB |
-| part-10_03-material-handling-6of9.zip | 03-material-handling | 11 | 15.2 MB |
-| part-11_03-material-handling-7of9.zip | 03-material-handling | 14 | 14.2 MB |
-| part-12_03-material-handling-8of9.zip | 03-material-handling | 12 | 15.1 MB |
-| part-13_03-material-handling-9of9.zip | 03-material-handling | 4 | 5.6 MB |
+| part-08_03-material-handling-4of9.zip | 03-material-handling | 9 | 14.2 MB |
+| part-09_03-material-handling-5of9.zip | 03-material-handling | 24 | 14.6 MB |
+| part-10_03-material-handling-6of9.zip | 03-material-handling | 11 | 14.3 MB |
+| part-11_03-material-handling-7of9.zip | 03-material-handling | 13 | 13.7 MB |
+| part-12_03-material-handling-8of9.zip | 03-material-handling | 11 | 14.7 MB |
+| part-13_03-material-handling-9of9.zip | 03-material-handling | 9 | 11.9 MB |
 | part-14_04-hand-tools-1of5.zip | 04-hand-tools | 13 | 14.6 MB |
 | part-15_04-hand-tools-2of5.zip | 04-hand-tools | 15 | 14.7 MB |
 | part-16_04-hand-tools-3of5.zip | 04-hand-tools | 16 | 14.6 MB |
@@ -39,25 +39,26 @@
 | part-24_08-electrical-2of2.zip | 08-electrical | 4 | 5.4 MB |
 | part-25_09-safety-and-signage-1of2.zip | 09-safety-and-signage | 16 | 14.8 MB |
 | part-26_09-safety-and-signage-2of2.zip | 09-safety-and-signage | 3 | 4.5 MB |
-| part-27_10-loading-dock-and-shipping-1of4.zip | 10-loading-dock-and-shipping | 35 | 13.8 MB |
-| part-28_10-loading-dock-and-shipping-2of4.zip | 10-loading-dock-and-shipping | 15 | 15.2 MB |
-| part-29_10-loading-dock-and-shipping-3of4.zip | 10-loading-dock-and-shipping | 10 | 14.8 MB |
-| part-30_10-loading-dock-and-shipping-4of4.zip | 10-loading-dock-and-shipping | 2 | 3.9 MB |
-| part-31_11-building-structure-1of4.zip | 11-building-structure | 17 | 15.6 MB |
-| part-32_11-building-structure-2of4.zip | 11-building-structure | 41 | 13.6 MB |
-| part-33_11-building-structure-3of4.zip | 11-building-structure | 11 | 14.6 MB |
-| part-34_11-building-structure-4of4.zip | 11-building-structure | 10 | 12.2 MB |
-| part-35_12-workbenches-and-storage.zip | 12-workbenches-and-storage | 4 | 4.2 MB |
-| part-36_13-process-equipment-1of3.zip | 13-process-equipment | 10 | 15.4 MB |
-| part-37_13-process-equipment-2of3.zip | 13-process-equipment | 8 | 14.5 MB |
-| part-38_13-process-equipment-3of3.zip | 13-process-equipment | 4 | 8.5 MB |
-| part-39_14-mechanical-components-1of4.zip | 14-mechanical-components | 8 | 14.5 MB |
-| part-40_14-mechanical-components-2of4.zip | 14-mechanical-components | 10 | 14.3 MB |
-| part-41_14-mechanical-components-3of4.zip | 14-mechanical-components | 11 | 14.9 MB |
-| part-42_14-mechanical-components-4of4.zip | 14-mechanical-components | 2 | 3.6 MB |
-| part-43_15-people-1of2.zip | 15-people | 19 | 8.9 MB |
-| part-44_15-people-2of2.zip | 15-people | 5 | 6.1 MB |
-| part-45_16-site-vehicles.zip | 16-site-vehicles | 7 | 11.4 MB |
+| part-27_10-loading-dock-and-shipping-1of5.zip | 10-loading-dock-and-shipping | 35 | 13.7 MB |
+| part-28_10-loading-dock-and-shipping-2of5.zip | 10-loading-dock-and-shipping | 12 | 14.8 MB |
+| part-29_10-loading-dock-and-shipping-3of5.zip | 10-loading-dock-and-shipping | 13 | 14.4 MB |
+| part-30_10-loading-dock-and-shipping-4of5.zip | 10-loading-dock-and-shipping | 8 | 14.4 MB |
+| part-31_10-loading-dock-and-shipping-5of5.zip | 10-loading-dock-and-shipping | 5 | 7.5 MB |
+| part-32_11-building-structure-1of4.zip | 11-building-structure | 17 | 15.6 MB |
+| part-33_11-building-structure-2of4.zip | 11-building-structure | 41 | 13.6 MB |
+| part-34_11-building-structure-3of4.zip | 11-building-structure | 11 | 14.6 MB |
+| part-35_11-building-structure-4of4.zip | 11-building-structure | 10 | 12.2 MB |
+| part-36_12-workbenches-and-storage.zip | 12-workbenches-and-storage | 4 | 4.2 MB |
+| part-37_13-process-equipment-1of3.zip | 13-process-equipment | 10 | 15.4 MB |
+| part-38_13-process-equipment-2of3.zip | 13-process-equipment | 8 | 14.5 MB |
+| part-39_13-process-equipment-3of3.zip | 13-process-equipment | 4 | 8.5 MB |
+| part-40_14-mechanical-components-1of4.zip | 14-mechanical-components | 8 | 14.5 MB |
+| part-41_14-mechanical-components-2of4.zip | 14-mechanical-components | 10 | 14.3 MB |
+| part-42_14-mechanical-components-3of4.zip | 14-mechanical-components | 11 | 14.9 MB |
+| part-43_14-mechanical-components-4of4.zip | 14-mechanical-components | 2 | 3.6 MB |
+| part-44_15-people-1of2.zip | 15-people | 19 | 8.9 MB |
+| part-45_15-people-2of2.zip | 15-people | 5 | 6.1 MB |
+| part-46_16-site-vehicles.zip | 16-site-vehicles | 7 | 11.4 MB |
 
 
 ## Before you place anything
