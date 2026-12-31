@@ -4,7 +4,7 @@ export type PhotoResolutionId = 'hd_1080p' | 'qhd_2k' | 'uhd_4k';
 export type PhotoAspectRatioId = 'viewport' | '16:9' | '21:9' | '4:3' | '1:1';
 export type PhotoFormatId = 'png' | 'jpeg';
 
-export type VideoResolutionId = 'hd_720p' | 'fhd_1080p' | 'qhd_2k';
+export type VideoResolutionId = 'hd_720p' | 'fhd_1080p' | 'qhd_2k' | 'uhd_4k';
 export type VideoFpsOption = 30 | 60;
 export type VideoDirectorShotId =
   | 'manual'
@@ -39,7 +39,7 @@ export const DEFAULT_PHOTO_OPTIONS: PhotoExportOptions = {
   aspectRatio: '16:9',
   format: 'png',
   cinemaLetterbox: false,
-  includeWatermark: true,
+  includeWatermark: false,
   hideGridAndZones: true,
 };
 
@@ -48,9 +48,9 @@ export const DEFAULT_VIDEO_OPTIONS: VideoExportOptions = {
   resolution: 'fhd_1080p',
   fps: 30,
   durationSec: 10,
-  bitrateMbps: 16,
-  cinemaLetterbox: true,
-  includeWatermark: true,
+  bitrateMbps: 30,
+  cinemaLetterbox: false,
+  includeWatermark: false,
   autoRunSimulation: true,
   hideGridAndZones: true,
 };
@@ -65,7 +65,69 @@ export const VIDEO_RESOLUTION_BASE: Record<VideoResolutionId, { width: number; h
   hd_720p: { width: 1280, height: 720, label: 'HD 720p (1280×720)' },
   fhd_1080p: { width: 1920, height: 1080, label: 'Full HD 1080p (1920×1080)' },
   qhd_2k: { width: 2560, height: 1440, label: 'QHD 2K (2560×1440)' },
+  uhd_4k: { width: 3840, height: 2160, label: 'Ultra HD 4K (3840×2160)' },
 };
+
+/** Recommended high-bitrate defaults per resolution (1080p30 floor: 30 Mbps; 4K30 target: 60–80 Mbps). */
+export const RECOMMENDED_VIDEO_BITRATE_MBPS: Record<VideoResolutionId, number> = {
+  hd_720p: 18,
+  fhd_1080p: 30,
+  qhd_2k: 48,
+  uhd_4k: 70,
+};
+
+/**
+ * Resolves MediaRecorder `videoBitsPerSecond`, enforcing broadcast-grade bitrate floors
+ * (30 Mbps floor at 1080p, 60–80 Mbps target at 4K) while capping safely at 80 Mbps.
+ */
+export function resolveVideoBitrateBps(
+  resolution: VideoResolutionId,
+  requestedMbps?: number
+): number {
+  const rec = RECOMMENDED_VIDEO_BITRATE_MBPS[resolution] ?? 30;
+  const floorMbps = resolution === 'uhd_4k' ? 60 : resolution === 'qhd_2k' ? 40 : resolution === 'fhd_1080p' ? 30 : 12;
+  const chosen = Number.isFinite(requestedMbps) ? (requestedMbps as number) : rec;
+  const clamped = Math.max(floorMbps, Math.min(80, chosen));
+  return Math.round(clamped * 1_000_000);
+}
+
+export interface VideoCaptureTelemetry {
+  width: number;
+  height: number;
+  targetFps: number;
+  bitrateBps: number;
+  framesDrawn: number;
+  durationSec: number;
+  effectiveFps: number;
+  meanIntervalMs: number;
+  intervalVariancePct: number;
+}
+
+/**
+ * Computes frame-timing stability statistics (coefficient of variation % of inter-frame intervals)
+ * for captured video verification.
+ */
+export function computeFrameIntervalStats(
+  frameTimestampsMs: readonly number[]
+): { meanIntervalMs: number; intervalVariancePct: number } {
+  if (frameTimestampsMs.length < 2) {
+    return { meanIntervalMs: 0, intervalVariancePct: 0 };
+  }
+  const diffs: number[] = [];
+  for (let i = 1; i < frameTimestampsMs.length; i++) {
+    const dt = frameTimestampsMs[i] - frameTimestampsMs[i - 1];
+    if (dt >= 0) diffs.push(dt);
+  }
+  if (diffs.length === 0) return { meanIntervalMs: 0, intervalVariancePct: 0 };
+  const mean = diffs.reduce((s, d) => s + d, 0) / diffs.length;
+  if (mean <= 1e-6) return { meanIntervalMs: 0, intervalVariancePct: 0 };
+  const variance = diffs.reduce((s, d) => s + (d - mean) * (d - mean), 0) / diffs.length;
+  const stdDev = Math.sqrt(variance);
+  return {
+    meanIntervalMs: Number(mean.toFixed(2)),
+    intervalVariancePct: Number(((stdDev / mean) * 100).toFixed(2)),
+  };
+}
 
 /**
  * Computes exact even-pixel output dimensions honoring target resolution, aspect ratio,
@@ -231,18 +293,18 @@ export function evaluateDirectorCameraPose(
 }
 
 /**
- * Selects the highest-quality MediaRecorder MIME type supported by the current browser.
+ * Selects the highest-quality video-only MediaRecorder MIME type capable of 1080p/4K at 30–80 Mbps.
+ * Never requests an audio codec on video-only canvas streams, and avoids H.264 Level 3.0/3.1 caps.
  */
 export function pickBestVideoMimeType(): { mimeType: string; ext: 'mp4' | 'webm' } {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
     return { mimeType: 'video/webm', ext: 'webm' };
   }
   const candidates: Array<{ mimeType: string; ext: 'mp4' | 'webm' }> = [
-    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
-    { mimeType: 'video/mp4;codecs=avc1.4D401F', ext: 'mp4' },
-    { mimeType: 'video/mp4', ext: 'mp4' },
     { mimeType: 'video/webm;codecs=vp9', ext: 'webm' },
     { mimeType: 'video/webm;codecs=vp8', ext: 'webm' },
+    { mimeType: 'video/mp4;codecs=avc1.640033', ext: 'mp4' },
+    { mimeType: 'video/mp4', ext: 'mp4' },
     { mimeType: 'video/webm', ext: 'webm' },
   ];
   for (const c of candidates) {

@@ -68,6 +68,8 @@ import {
 } from '../../three/vehicleDrivePhysics';
 import {
   CINEMA_GRADE_SHADER,
+  DEFAULT_BLOOM_RADIUS,
+  DEFAULT_BLOOM_THRESHOLD,
   DEFAULT_RENDER_SETTINGS,
   FactoryRenderSettings,
   FloorPbrTextureSet,
@@ -96,14 +98,17 @@ import {
   DEFAULT_VIDEO_OPTIONS,
   PhotoExportOptions,
   VIDEO_RESOLUTION_BASE,
+  VideoCaptureTelemetry,
   VideoDirectorShotId,
   VideoExportOptions,
   buildProjectOverlayMeta,
   compositeCinemaFrame,
+  computeFrameIntervalStats,
   downloadMediaFile,
   evaluateDirectorCameraPose,
   pickBestVideoMimeType,
   resolvePhotoDimensions,
+  resolveVideoBitrateBps,
 } from '../../three/cinemaRecorder';
 import {
   RenderStudioPanel,
@@ -296,6 +301,7 @@ export const Workspace3D: React.FC = () => {
   const floorTexturesRef = useRef<FloorPbrTextureSet | null>(null);
   const gridHelperRef = useRef<THREE.GridHelper | null>(null);
   const zoneMeshesRef = useRef<THREE.Mesh[]>([]);
+  const workerBadgesRef = useRef<THREE.Mesh[]>([]);
   const audioRef = useRef<FactoryAudioEngine | null>(null);
   const adminSpecsRef = useRef<AdminBuildingSpec[]>([]);
 
@@ -307,8 +313,13 @@ export const Workspace3D: React.FC = () => {
     compCtx: CanvasRenderingContext2D;
     targetW: number;
     targetH: number;
+    targetFps: number;
+    bitrateBps: number;
     startTimeMs: number;
     lastHudMs: number;
+    frameTimer: number;
+    framesDrawn: number;
+    frameTimestampsMs: number[];
     directorShot: VideoDirectorShotId;
     durationSec: number;
     cinemaLetterbox: boolean;
@@ -462,7 +473,7 @@ export const Workspace3D: React.FC = () => {
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 0.96;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
@@ -484,11 +495,11 @@ export const Workspace3D: React.FC = () => {
     }
 
     // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.85);
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.78);
     scene.add(hemi);
     hemiLightRef.current = hemi;
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.75);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.45);
     const initShadowHalf = Math.min(200, Math.max(35, initSpan * 0.75));
     keyLight.position.set(fL * 0.8 + initSpan * 0.35, Math.max(40, initSpan * 0.55), fW * 0.15 - initSpan * 0.3);
     keyLight.target.position.set(fL / 2, 0, fW / 2);
@@ -506,7 +517,7 @@ export const Workspace3D: React.FC = () => {
     scene.add(keyLight.target);
     keyLightRef.current = keyLight;
 
-    const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.62);
+    const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.52);
     rimLight.position.set(-18, 18, -15);
     scene.add(rimLight);
     rimLightRef.current = rimLight;
@@ -522,8 +533,8 @@ export const Workspace3D: React.FC = () => {
         const bloomPass = new UnrealBloomPass(
           new THREE.Vector2(width, height),
           renderSettingsRef.current.bloomStrength,
-          0.42,
-          0.86
+          DEFAULT_BLOOM_RADIUS,
+          DEFAULT_BLOOM_THRESHOLD
         );
         const gradePass = new ShaderPass(CINEMA_GRADE_SHADER);
         const outputPass = new OutputPass();
@@ -1367,11 +1378,11 @@ export const Workspace3D: React.FC = () => {
         controls.update();
       }
 
-      // Automated Cinema Director override (when shooting Drone Orbit / Line Dolly / Walkthrough / Crane Hero video)
+      // Automated Cinema Director camera pose stays strictly elapsed-time driven
       const vidSess = videoSessionRef.current;
       if (vidSess && vidSess.active && vidSess.directorShot !== 'manual') {
         const elapsedSec = (performance.now() - vidSess.startTimeMs) / 1000;
-        const progress = Math.min(1, elapsedSec / Math.max(1, vidSess.durationSec));
+        const progress = Math.min(1, elapsedSec / Math.max(0.1, vidSess.durationSec));
         const pose = evaluateDirectorCameraPose(
           vidSess.directorShot,
           progress,
@@ -1397,28 +1408,6 @@ export const Workspace3D: React.FC = () => {
         renderer.render(scene, camera);
       }
 
-      // Composite live frame into active Cinema Video recorder stream (with letterbox + title plate)
-      if (vidSess && vidSess.active) {
-        const nowMs = performance.now();
-        const elapsedSec = (nowMs - vidSess.startTimeMs) / 1000;
-        const overlayMeta = buildProjectOverlayMeta(st.project, st.language === 'ar');
-        compositeCinemaFrame(renderer.domElement, vidSess.compCtx, vidSess.targetW, vidSess.targetH, {
-          ...overlayMeta,
-          cinemaLetterbox: vidSess.cinemaLetterbox,
-          includeWatermark: vidSess.includeWatermark,
-        });
-        if (nowMs - vidSess.lastHudMs >= 120) {
-          vidSess.lastHudMs = nowMs;
-          setRecordingElapsedSec(elapsedSec);
-          if (vidSess.directorShot !== 'manual') {
-            setRecordingProgressPct(Math.min(100, (elapsedSec / Math.max(1, vidSess.durationSec)) * 100));
-          }
-        }
-        if (vidSess.directorShot !== 'manual' && elapsedSec >= vidSess.durationSec) {
-          vidSess.stopNow();
-        }
-      }
-
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
     }
@@ -1442,6 +1431,7 @@ export const Workspace3D: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       if (videoSessionRef.current?.active) {
+        window.clearInterval(videoSessionRef.current.frameTimer);
         try {
           videoSessionRef.current.recorder.stop();
         } catch {
@@ -1585,6 +1575,8 @@ export const Workspace3D: React.FC = () => {
     // Update GPU post-processing uniforms
     if (bloomPassRef.current) {
       bloomPassRef.current.strength = renderSettings.bloomStrength;
+      bloomPassRef.current.threshold = DEFAULT_BLOOM_THRESHOLD;
+      bloomPassRef.current.radius = DEFAULT_BLOOM_RADIUS;
     }
     if (gradePassRef.current) {
       gradePassRef.current.uniforms.uContrast.value = renderSettings.contrast;
@@ -2304,13 +2296,16 @@ export const Workspace3D: React.FC = () => {
     renderSettings.floorFinish,
   ]);
 
-  // Instant clean-photo toggle (hides/shows grid & translucent floor zones without rebuilding geometry)
+  // Instant clean-photo toggle (hides/shows grid, floor zones & worker status floor rings without rebuilding geometry)
   useEffect(() => {
     if (gridHelperRef.current) {
       gridHelperRef.current.visible = !renderSettings.cleanPhotoMode;
     }
     for (const zm of zoneMeshesRef.current) {
       zm.visible = !renderSettings.cleanPhotoMode;
+    }
+    for (const wb of workerBadgesRef.current) {
+      wb.visible = !renderSettings.cleanPhotoMode;
     }
   }, [renderSettings.cleanPhotoMode]);
 
@@ -2552,6 +2547,7 @@ export const Workspace3D: React.FC = () => {
       disposeThreeObject(c);
     }
     workerMeshMap.current.clear();
+    workerBadgesRef.current = [];
 
     if (!layersVisible.workers) return;
     let cancelled = false;
@@ -2586,27 +2582,33 @@ export const Workspace3D: React.FC = () => {
             const glbWorker = buildGlbWorkerVisual(gltf, wSpec, 1.75);
             container.add(glbWorker.visual);
 
-            // Compact overhead status ring so live worker status color remains visible on GLB characters
+            // Subtle floor status ring at y = 0.02 (never a floating halo above the head; hidden in Clean Photo/Video mode)
             const badgeMesh = new THREE.Mesh(
-              new THREE.TorusGeometry(0.14, 0.024, 8, 18),
+              new THREE.TorusGeometry(0.36, 0.016, 6, 20),
               new THREE.MeshStandardMaterial({
                 color: new THREE.Color(w.color || '#1D4ED8'),
-                roughness: 0.35,
-                metalness: 0.25,
+                roughness: 0.55,
+                metalness: 0.15,
+                transparent: true,
+                opacity: 0.55,
               })
             );
             badgeMesh.rotation.x = Math.PI / 2;
-            badgeMesh.position.y = 1.92;
+            badgeMesh.position.y = 0.02;
+            badgeMesh.visible = !renderSettingsRef.current.cleanPhotoMode;
             container.add(badgeMesh);
+            workerBadgesRef.current.push(badgeMesh);
             current.vest = badgeMesh;
 
-            workerMixersRef.current.set(w.id, {
-              mixer: glbWorker.mixer,
-              setState: glbWorker.setState,
-            });
-            const liveSnap = storeRef.current.simSnapshot;
-            const liveW = liveSnap.workers[w.id];
-            glbWorker.setState(liveW && liveSnap.clockSec > 0 ? liveW.status : 'idle');
+            if (glbWorker.mixer) {
+              workerMixersRef.current.set(w.id, {
+                mixer: glbWorker.mixer,
+                setState: glbWorker.setState,
+              });
+              const liveSnap = storeRef.current.simSnapshot;
+              const liveW = liveSnap.workers[w.id];
+              glbWorker.setState(liveW && liveSnap.clockSec > 0 ? liveW.status : 'idle');
+            }
             if (rendererRef.current) {
               rendererRef.current.shadowMap.needsUpdate = true;
             }
@@ -3340,9 +3342,10 @@ export const Workspace3D: React.FC = () => {
 
   const handleStartVideoRecording = () => {
     const renderer = rendererRef.current;
+    const scene = sceneRef.current;
     const camera = cameraRef.current;
     const controls = controlsRef.current;
-    if (!renderer || !camera || !controls) return;
+    if (!renderer || !scene || !camera || !controls) return;
     if (typeof MediaRecorder === 'undefined') {
       setToast(
         isAr
@@ -3355,10 +3358,15 @@ export const Workspace3D: React.FC = () => {
     if (videoSessionRef.current?.active) return;
 
     const resMeta = VIDEO_RESOLUTION_BASE[videoOptions.resolution] || VIDEO_RESOLUTION_BASE.fhd_1080p;
+    const targetW = resMeta.width;
+    const targetH = resMeta.height;
+    const targetFps = Math.max(15, Math.min(60, Math.round(videoOptions.fps || 30)));
+    const bitrateBps = resolveVideoBitrateBps(videoOptions.resolution, videoOptions.bitrateMbps);
+
     const compCanvas = document.createElement('canvas');
-    compCanvas.width = resMeta.width;
-    compCanvas.height = resMeta.height;
-    const compCtx = compCanvas.getContext('2d');
+    compCanvas.width = targetW;
+    compCanvas.height = targetH;
+    const compCtx = compCanvas.getContext('2d', { alpha: false });
     if (!compCtx) return;
 
     if (typeof compCanvas.captureStream !== 'function') {
@@ -3370,12 +3378,22 @@ export const Workspace3D: React.FC = () => {
     }
 
     const { mimeType, ext } = pickBestVideoMimeType();
-    const stream = compCanvas.captureStream(videoOptions.fps);
+
+    // Prefer manual frame push via captureStream(0) + videoTrack.requestFrame() driven by a fixed timer
+    type TrackWithRequestFrame = MediaStreamTrack & { requestFrame?: () => void };
+    let stream = compCanvas.captureStream(0);
+    let videoTrack = (stream.getVideoTracks()[0] as TrackWithRequestFrame | undefined) ?? null;
+    if (!videoTrack || typeof videoTrack.requestFrame !== 'function') {
+      stream.getTracks().forEach((tr) => tr.stop());
+      stream = compCanvas.captureStream(targetFps);
+      videoTrack = null;
+    }
+
     let recorder: MediaRecorder;
     try {
       recorder = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: Math.max(4, Math.min(40, videoOptions.bitrateMbps)) * 1_000_000,
+        videoBitsPerSecond: bitrateBps,
       });
     } catch {
       recorder = new MediaRecorder(stream);
@@ -3384,9 +3402,12 @@ export const Workspace3D: React.FC = () => {
     const prevCleanPhotoMode = renderSettingsRef.current.cleanPhotoMode;
     if (videoOptions.hideGridAndZones && !prevCleanPhotoMode) {
       setRenderSettings((prev) => ({ ...prev, cleanPhotoMode: true }));
+      if (gridHelperRef.current) gridHelperRef.current.visible = false;
+      for (const zm of zoneMeshesRef.current) zm.visible = false;
+      for (const wb of workerBadgesRef.current) wb.visible = false;
     }
 
-    // Auto-start live DES playback so machinery, conveyors & products move dynamically in the video!
+    // Auto-start live DES playback so machinery, conveyors & products move dynamically in the video
     if (videoOptions.autoRunSimulation && storeRef.current.simSnapshot.status !== 'running') {
       try {
         storeRef.current.startSimulation();
@@ -3395,21 +3416,122 @@ export const Workspace3D: React.FC = () => {
       }
     }
 
+    // Match WebGL aspect ratio cleanly to capture resolution (real GPUs render full native up to 4K 3840px;
+    // Software GL caps WebGL raster at 640px so CPU rasterization still holds steady 30 fps onto the 1080p/4K canvas)
+    const origW = renderer.domElement.clientWidth || 800;
+    const origH = renderer.domElement.clientHeight || 500;
+    const origPr = renderer.getPixelRatio();
+    const origAspect = camera.aspect;
+    const maxRenderW = isSoftwareGl ? Math.min(targetW, 640) : Math.min(targetW, 3840);
+    const maxRenderH = Math.max(240, Math.round((maxRenderW * targetH) / targetW));
+    const renderW = maxRenderW - (maxRenderW % 2);
+    const renderH = maxRenderH - (maxRenderH % 2);
+    renderer.setPixelRatio(1);
+    renderer.setSize(renderW, renderH, false);
+    if (composerRef.current) {
+      composerRef.current.setPixelRatio(1);
+      composerRef.current.setSize(renderW, renderH);
+    }
+    camera.aspect = targetW / targetH;
+    camera.updateProjectionMatrix();
+
     const savedCamPos = camera.position.clone();
     const savedTarget = controls.target.clone();
     const chunks: BlobPart[] = [];
+    const frameTimestampsMs: number[] = [];
     const startTimeMs = performance.now();
+    const shotMode = videoOptions.directorShot;
+    const durationSec = Math.max(1, videoOptions.durationSec);
+    const cinemaLetterbox = videoOptions.cinemaLetterbox;
+    const includeWatermark = videoOptions.includeWatermark;
+    const hideGridAndZones = videoOptions.hideGridAndZones;
+
+    const renderCurrentWebglFrame = (elapsedSec: number) => {
+      const st = storeRef.current;
+      if (shotMode !== 'manual') {
+        const progress = Math.min(1, elapsedSec / durationSec);
+        const pose = evaluateDirectorCameraPose(
+          shotMode,
+          progress,
+          st.project.factory,
+          st.project.layoutObjects
+        );
+        camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+        camera.lookAt(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
+        camera.updateMatrixWorld();
+      }
+      if (!isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance') {
+        composerRef.current.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    };
+
+    const drawAndPushFrame = (forceRender = false) => {
+      const s = videoSessionRef.current;
+      if (!s || !s.active) return;
+      const nowMs = performance.now();
+      const elapsedSec = Math.max(0, (nowMs - startTimeMs) / 1000);
+      const st = storeRef.current;
+
+      if (forceRender) {
+        renderCurrentWebglFrame(elapsedSec);
+      }
+
+      const overlayMeta = buildProjectOverlayMeta(st.project, st.language === 'ar');
+      compositeCinemaFrame(renderer.domElement, compCtx, targetW, targetH, {
+        ...overlayMeta,
+        cinemaLetterbox,
+        includeWatermark,
+      });
+
+      if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+        videoTrack.requestFrame();
+      }
+
+      s.framesDrawn++;
+      frameTimestampsMs.push(performance.now());
+
+      if (nowMs - s.lastHudMs >= 120) {
+        s.lastHudMs = nowMs;
+        setRecordingElapsedSec(elapsedSec);
+        if (shotMode !== 'manual') {
+          setRecordingProgressPct(Math.min(100, (elapsedSec / durationSec) * 100));
+        }
+      }
+
+      if (shotMode !== 'manual' && elapsedSec >= durationSec && s.framesDrawn >= 1) {
+        s.stopNow();
+      }
+    };
 
     const stopNow = () => {
       const s = videoSessionRef.current;
       if (!s || !s.active) return;
-      s.active = false;
-      try {
-        if (s.recorder.state !== 'inactive') s.recorder.stop();
-      } catch {
-        // ignore
+
+      // Guarantee at least one real frame has been rendered & pushed before stopping MediaRecorder
+      if (s.framesDrawn === 0) {
+        drawAndPushFrame(true);
       }
-      stream.getTracks().forEach((tr) => tr.stop());
+
+      s.active = false;
+      window.clearInterval(s.frameTimer);
+
+      const finishRecorder = () => {
+        try {
+          if (typeof s.recorder.requestData === 'function' && s.recorder.state === 'recording') {
+            s.recorder.requestData();
+          }
+          if (s.recorder.state !== 'inactive') {
+            s.recorder.stop();
+          }
+        } catch {
+          // ignore
+        }
+      };
+
+      // Allow the final pushed frame a brief tick to enter MediaRecorder before closing
+      window.setTimeout(finishRecorder, 40);
     };
 
     recorder.ondataavailable = (ev) => {
@@ -3417,13 +3539,42 @@ export const Workspace3D: React.FC = () => {
     };
 
     recorder.onstop = () => {
-      const elapsedSec = Math.max(0.2, (performance.now() - startTimeMs) / 1000);
+      const s = videoSessionRef.current;
+      const framesDrawn = s?.framesDrawn ?? frameTimestampsMs.length;
+      const elapsedSec = Math.max(0.1, (performance.now() - startTimeMs) / 1000);
+      const { meanIntervalMs, intervalVariancePct } = computeFrameIntervalStats(frameTimestampsMs);
+      const telemetry: VideoCaptureTelemetry = {
+        width: targetW,
+        height: targetH,
+        targetFps,
+        bitrateBps,
+        framesDrawn,
+        durationSec: Number(elapsedSec.toFixed(3)),
+        effectiveFps: Number((framesDrawn / elapsedSec).toFixed(2)),
+        meanIntervalMs,
+        intervalVariancePct,
+      };
+      (window as unknown as { __mkLineSimLastVideoStats?: VideoCaptureTelemetry }).__mkLineSimLastVideoStats =
+        telemetry;
+
+      stream.getTracks().forEach((tr) => tr.stop());
+
+      // Restore original viewport renderer size & aspect seamlessly
+      camera.aspect = origAspect;
+      camera.updateProjectionMatrix();
+      renderer.setPixelRatio(origPr);
+      renderer.setSize(origW, origH, false);
+      if (composerRef.current) {
+        composerRef.current.setPixelRatio(origPr);
+        composerRef.current.setSize(origW, origH);
+      }
+
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
       const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
       const safeSlug = (storeRef.current.project.name || 'mk-linesim')
         .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
         .slice(0, 40);
-      const filename = `${safeSlug}_${videoOptions.directorShot}_${resMeta.width}x${resMeta.height}.${ext}`;
+      const filename = `${safeSlug}_${shotMode}_${targetW}x${targetH}.${ext}`;
       downloadMediaFile(blob, filename);
 
       setLastRenderedVideo((prev) => {
@@ -3437,10 +3588,10 @@ export const Workspace3D: React.FC = () => {
         };
       });
 
-      if (videoOptions.hideGridAndZones && !prevCleanPhotoMode) {
+      if (hideGridAndZones && !prevCleanPhotoMode) {
         setRenderSettings((prev) => ({ ...prev, cleanPhotoMode: false }));
       }
-      if (videoOptions.directorShot !== 'manual') {
+      if (shotMode !== 'manual') {
         camera.position.copy(savedCamPos);
         controls.target.copy(savedTarget);
         controls.update();
@@ -3452,8 +3603,8 @@ export const Workspace3D: React.FC = () => {
       setRecordingProgressPct(0);
       setToast(
         isAr
-          ? `تم تصوير وحفظ الفيديو السينمائي (${elapsedSec.toFixed(1)}ث · ${sizeMb} MB)!`
-          : `Cinema video saved (${elapsedSec.toFixed(1)}s · ${sizeMb} MB)!`,
+          ? `تم تصوير وحفظ الفيديو السينمائي (${targetW}×${targetH} · ${elapsedSec.toFixed(1)}ث · ${framesDrawn} إطار · ${sizeMb} MB)!`
+          : `Cinema video saved (${targetW}×${targetH} · ${elapsedSec.toFixed(1)}s · ${framesDrawn} frames · ${sizeMb} MB)!`,
         'success'
       );
     };
@@ -3464,14 +3615,19 @@ export const Workspace3D: React.FC = () => {
       chunks,
       compCanvas,
       compCtx,
-      targetW: resMeta.width,
-      targetH: resMeta.height,
+      targetW,
+      targetH,
+      targetFps,
+      bitrateBps,
       startTimeMs,
       lastHudMs: 0,
-      directorShot: videoOptions.directorShot,
-      durationSec: videoOptions.durationSec,
-      cinemaLetterbox: videoOptions.cinemaLetterbox,
-      includeWatermark: videoOptions.includeWatermark,
+      frameTimer: 0,
+      framesDrawn: 0,
+      frameTimestampsMs,
+      directorShot: shotMode,
+      durationSec,
+      cinemaLetterbox,
+      includeWatermark,
       prevCleanPhotoMode,
       savedCamPos,
       savedTarget,
@@ -3485,8 +3641,17 @@ export const Workspace3D: React.FC = () => {
     setRecordingProgressPct(0);
     recorder.start(250);
 
-    // If user chose an automated cinema shot, auto-collapse the panel slightly so they watch the full cinematic view!
-    if (videoOptions.directorShot !== 'manual') {
+    // Render & push frame #0 synchronously so MediaRecorder always starts with a real keyframe
+    drawAndPushFrame(true);
+
+    // Fixed-interval capture timer decoupled from 3D render budget & requestAnimationFrame
+    const periodMs = 1000 / targetFps;
+    videoSessionRef.current.frameTimer = window.setInterval(() => {
+      drawAndPushFrame(false);
+    }, periodMs);
+
+    // Auto-collapse Render Studio panel for automated cinema shots so the viewport stays unobstructed
+    if (shotMode !== 'manual') {
       setRenderStudioOpen(false);
     }
   };
