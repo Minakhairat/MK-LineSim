@@ -2,6 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   ArrowDown,
   ArrowUp,
@@ -20,6 +25,7 @@ import {
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Sun,
   Timer,
@@ -60,6 +66,42 @@ import {
   stepForkliftDrive,
   stepSemiTrailerDrive,
 } from '../../three/vehicleDrivePhysics';
+import {
+  CINEMA_GRADE_SHADER,
+  DEFAULT_RENDER_SETTINGS,
+  FactoryRenderSettings,
+  FloorPbrTextureSet,
+  HighBayLightingRig,
+  LIGHTING_PRESETS,
+  LightingPresetId,
+  buildHighBayLightingRig,
+  buildProceduralSkyDome,
+  computeSkyPalette,
+  computeSunPosition,
+  createFactoryFloorPbrTextures,
+  focalLengthMmToFovDeg,
+  kelvinToRgbHex,
+  resolveThreeToneMapping,
+} from '../../three/factoryRenderStudio';
+import {
+  DEFAULT_PHOTO_OPTIONS,
+  DEFAULT_VIDEO_OPTIONS,
+  PhotoExportOptions,
+  VIDEO_RESOLUTION_BASE,
+  VideoDirectorShotId,
+  VideoExportOptions,
+  buildProjectOverlayMeta,
+  compositeCinemaFrame,
+  downloadMediaFile,
+  evaluateDirectorCameraPose,
+  pickBestVideoMimeType,
+  resolvePhotoDimensions,
+} from '../../three/cinemaRecorder';
+import {
+  RenderStudioPanel,
+  RenderedPhotoPreview,
+  RenderedVideoPreview,
+} from './RenderStudioPanel';
 import {
   CameraPreset,
   FactoryEnvironmentTheme,
@@ -211,14 +253,64 @@ export const Workspace3D: React.FC = () => {
     nearestDockLabel: null,
   });
 
+  // Render, Lighting & Cinema Photo/Video Studio State
+  const [renderStudioOpen, setRenderStudioOpen] = useState(false);
+  const [renderSettings, setRenderSettings] = useState<FactoryRenderSettings>(() => ({
+    ...DEFAULT_RENDER_SETTINGS,
+  }));
+  const [photoOptions, setPhotoOptions] = useState<PhotoExportOptions>(() => ({ ...DEFAULT_PHOTO_OPTIONS }));
+  const [isRenderingPhoto, setIsRenderingPhoto] = useState(false);
+  const [lastRenderedPhoto, setLastRenderedPhoto] = useState<RenderedPhotoPreview | null>(null);
+  const [videoOptions, setVideoOptions] = useState<VideoExportOptions>(() => ({ ...DEFAULT_VIDEO_OPTIONS }));
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
+  const [recordingProgressPct, setRecordingProgressPct] = useState(0);
+  const [lastRenderedVideo, setLastRenderedVideo] = useState<RenderedVideoPreview | null>(null);
+
+  const renderSettingsRef = useRef<FactoryRenderSettings>(renderSettings);
+  renderSettingsRef.current = renderSettings;
+
   // Refs for stable WebGL loop
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
+  const rimLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
+  const bloomPassRef = useRef<UnrealBloomPass | null>(null);
+  const gradePassRef = useRef<ShaderPass | null>(null);
+  const lightingGroupRef = useRef<THREE.Group | null>(null);
+  const skyDomeRef = useRef<THREE.Mesh | null>(null);
+  const highBayRigRef = useRef<HighBayLightingRig | null>(null);
+  const floorTexturesRef = useRef<FloorPbrTextureSet | null>(null);
+  const gridHelperRef = useRef<THREE.GridHelper | null>(null);
+  const zoneMeshesRef = useRef<THREE.Mesh[]>([]);
   const audioRef = useRef<FactoryAudioEngine | null>(null);
   const adminSpecsRef = useRef<AdminBuildingSpec[]>([]);
+
+  const videoSessionRef = useRef<{
+    active: boolean;
+    recorder: MediaRecorder;
+    chunks: BlobPart[];
+    compCanvas: HTMLCanvasElement;
+    compCtx: CanvasRenderingContext2D;
+    targetW: number;
+    targetH: number;
+    startTimeMs: number;
+    lastHudMs: number;
+    directorShot: VideoDirectorShotId;
+    durationSec: number;
+    cinemaLetterbox: boolean;
+    includeWatermark: boolean;
+    prevCleanPhotoMode: boolean;
+    savedCamPos: THREE.Vector3;
+    savedTarget: THREE.Vector3;
+    mimeType: string;
+    ext: 'mp4' | 'webm';
+    stopNow: () => void;
+  } | null>(null);
 
   const factoryGroupRef = useRef<THREE.Group | null>(null);
   const objectsGroupRef = useRef<THREE.Group | null>(null);
@@ -380,10 +472,11 @@ export const Workspace3D: React.FC = () => {
     }
 
     // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.72);
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.85);
     scene.add(hemi);
+    hemiLightRef.current = hemi;
 
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.5);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.75);
     const initShadowHalf = Math.min(200, Math.max(35, initSpan * 0.75));
     keyLight.position.set(fL * 0.8 + initSpan * 0.35, Math.max(40, initSpan * 0.55), fW * 0.15 - initSpan * 0.3);
     keyLight.target.position.set(fL / 2, 0, fW / 2);
@@ -396,14 +489,43 @@ export const Workspace3D: React.FC = () => {
     keyLight.shadow.camera.bottom = -initShadowHalf;
     keyLight.shadow.camera.far = Math.max(300, initSpan * 3.2);
     keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
     scene.add(keyLight.target);
     keyLightRef.current = keyLight;
 
-    const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xbfdbfe, 0.62);
     rimLight.position.set(-18, 18, -15);
     scene.add(rimLight);
+    rimLightRef.current = rimLight;
+
+    // GPU Post-Processing Pipeline (Bloom + Filmic Color Grade + Vignette + Output) — bypassed on Software GL so headless tests keep peak FPS
+    let composer: EffectComposer | null = null;
+    if (!isSoftwareGl) {
+      try {
+        composer = new EffectComposer(renderer);
+        composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+        composer.setSize(width, height);
+        const renderPass = new RenderPass(scene, camera);
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(width, height),
+          renderSettingsRef.current.bloomStrength,
+          0.42,
+          0.86
+        );
+        const gradePass = new ShaderPass(CINEMA_GRADE_SHADER);
+        const outputPass = new OutputPass();
+        composer.addPass(renderPass);
+        composer.addPass(bloomPass);
+        composer.addPass(gradePass);
+        composer.addPass(outputPass);
+        composerRef.current = composer;
+        bloomPassRef.current = bloomPass;
+        gradePassRef.current = gradePass;
+      } catch {
+        composer = null;
+      }
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
@@ -419,6 +541,7 @@ export const Workspace3D: React.FC = () => {
       targetOrbitCenter.current = null;
     });
 
+    const lightingGroup = new THREE.Group();
     const factoryGroup = new THREE.Group();
     const objectsGroup = new THREE.Group();
     const workersGroup = new THREE.Group();
@@ -448,7 +571,7 @@ export const Workspace3D: React.FC = () => {
     laserDot.visible = false;
     scene.add(laserDot);
 
-    scene.add(factoryGroup, objectsGroup, workersGroup, productsGroup, flowGroup, laserGroup);
+    scene.add(lightingGroup, factoryGroup, objectsGroup, workersGroup, productsGroup, flowGroup, laserGroup);
 
     const audio = new FactoryAudioEngine();
     audioRef.current = audio;
@@ -457,6 +580,7 @@ export const Workspace3D: React.FC = () => {
     cameraRef.current = camera;
     rendererRef.current = renderer;
     controlsRef.current = controls;
+    lightingGroupRef.current = lightingGroup;
     factoryGroupRef.current = factoryGroup;
     objectsGroupRef.current = objectsGroup;
     workersGroupRef.current = workersGroup;
@@ -468,9 +592,13 @@ export const Workspace3D: React.FC = () => {
     laserGroupRef.current = laserGroup;
     laserDotRef.current = laserDot;
 
-    // Register 3D PNG capture hook
+    // Register 3D PNG capture hook (uses post-processing pipeline when active)
     storeRef.current.register3DCapture(() => {
-      renderer.render(scene, camera);
+      if (!isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance') {
+        composerRef.current.render();
+      } else {
+        renderer.render(scene, camera);
+      }
       return renderer.domElement.toDataURL('image/png');
     });
 
@@ -836,6 +964,9 @@ export const Workspace3D: React.FC = () => {
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       renderer.setSize(cw, ch);
+      if (composerRef.current) {
+        composerRef.current.setSize(cw, ch);
+      }
     });
     ro.observe(container);
 
@@ -1224,7 +1355,49 @@ export const Workspace3D: React.FC = () => {
         controls.update();
       }
 
-      renderer.render(scene, camera);
+      // Automated Cinema Director override (when shooting Drone Orbit / Line Dolly / Walkthrough / Crane Hero video)
+      const vidSess = videoSessionRef.current;
+      if (vidSess && vidSess.active && vidSess.directorShot !== 'manual') {
+        const elapsedSec = (performance.now() - vidSess.startTimeMs) / 1000;
+        const progress = Math.min(1, elapsedSec / Math.max(1, vidSess.durationSec));
+        const pose = evaluateDirectorCameraPose(
+          vidSess.directorShot,
+          progress,
+          st.project.factory,
+          st.project.layoutObjects
+        );
+        camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+        camera.lookAt(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
+        camera.updateMatrixWorld();
+      }
+
+      if (!isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance') {
+        composerRef.current.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      // Composite live frame into active Cinema Video recorder stream (with letterbox + title plate)
+      if (vidSess && vidSess.active) {
+        const nowMs = performance.now();
+        const elapsedSec = (nowMs - vidSess.startTimeMs) / 1000;
+        const overlayMeta = buildProjectOverlayMeta(st.project, st.language === 'ar');
+        compositeCinemaFrame(renderer.domElement, vidSess.compCtx, vidSess.targetW, vidSess.targetH, {
+          ...overlayMeta,
+          cinemaLetterbox: vidSess.cinemaLetterbox,
+          includeWatermark: vidSess.includeWatermark,
+        });
+        if (nowMs - vidSess.lastHudMs >= 120) {
+          vidSess.lastHudMs = nowMs;
+          setRecordingElapsedSec(elapsedSec);
+          if (vidSess.directorShot !== 'manual') {
+            setRecordingProgressPct(Math.min(100, (elapsedSec / Math.max(1, vidSess.durationSec)) * 100));
+          }
+        }
+        if (vidSess.directorShot !== 'manual' && elapsedSec >= vidSess.durationSec) {
+          vidSess.stopNow();
+        }
+      }
 
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
@@ -1244,9 +1417,23 @@ export const Workspace3D: React.FC = () => {
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      if (videoSessionRef.current?.active) {
+        try {
+          videoSessionRef.current.recorder.stop();
+        } catch {
+          // ignore
+        }
+        videoSessionRef.current.active = false;
+      }
       audio.dispose();
       storeRef.current.register3DCapture(null);
 
+      floorTexturesRef.current?.dispose();
+      floorTexturesRef.current = null;
+      composerRef.current?.dispose();
+      composerRef.current = null;
+      bloomPassRef.current = null;
+      gradePassRef.current = null;
       disposeThreeObject(scene);
       timer.dispose();
       envTex?.dispose();
@@ -1258,58 +1445,176 @@ export const Workspace3D: React.FC = () => {
     };
   }, []);
 
-  // Theme, Factory Environment sky/fog, and Mega-Factory camera/shadow scaling sync
+  // Live Lighting, Sky Dome, High-Bay LEDs, Fog, Lens FOV, Shadows & Post-FX sync (60fps responsive!)
   useEffect(() => {
     const scene = sceneRef.current;
     const camera = cameraRef.current;
+    const renderer = rendererRef.current;
     const controls = controlsRef.current;
     const keyLight = keyLightRef.current;
+    const hemi = hemiLightRef.current;
+    const rim = rimLightRef.current;
+    const lg = lightingGroupRef.current;
     if (!scene) return;
 
     const L = Math.max(4, Math.min(600, Number.isFinite(project.factory.lengthM) ? project.factory.lengthM : 30));
     const W = Math.max(4, Math.min(400, Number.isFinite(project.factory.widthM) ? project.factory.widthM : 20));
+    const H = Math.max(2.5, Math.min(35, Number.isFinite(project.factory.heightM) ? project.factory.heightM : 6));
     const span = Math.max(L, W);
 
-    // Bright daylight blue sky in daytime themes so walking outside the hangar reveals the sun & blue sky!
-    const bgHex =
-      factoryEnvironment === 'night_shift'
-        ? 0x050914
-        : factoryEnvironment === 'open_daylight'
-        ? 0x7dd3fc
-        : factoryEnvironment === 'modern_cleanroom'
-        ? theme === 'dark' && !walkMode3D
-          ? 0x111827
-          : 0xbae6fd
-        : theme === 'dark' && !walkMode3D
-        ? 0x0b0f17
-        : 0x93c5fd;
-    scene.background = new THREE.Color(bgHex);
-    const fogDensity =
-      factoryEnvironment === 'night_shift'
-        ? Math.min(0.0055, 0.42 / Math.max(45, span))
-        : Math.min(0.0022, 0.24 / Math.max(45, span));
-    scene.fog = new THREE.FogExp2(bgHex, fogDensity);
+    const isNight =
+      factoryEnvironment === 'night_shift' || renderSettings.preset === 'night_shift_led';
+    const skyPalette = computeSkyPalette(
+      renderSettings.sunElevationDeg,
+      isNight,
+      theme === 'dark',
+      walkMode3D
+    );
+
+    scene.background = new THREE.Color(skyPalette.fogHex);
+    scene.environmentIntensity = renderSettings.ambientIntensity;
+
+    const baseFogDensity = isNight
+      ? Math.min(0.0048, 0.36 / Math.max(45, span))
+      : Math.min(0.002, 0.22 / Math.max(45, span));
+    const effFog = baseFogDensity * Math.max(0, renderSettings.fogMultiplier);
+    scene.fog = effFog > 0.00002 ? new THREE.FogExp2(skyPalette.fogHex, effFog) : null;
 
     if (camera) {
-      camera.far = Math.max(1200, span * 6);
+      camera.fov = focalLengthMmToFovDeg(renderSettings.focalLengthMm);
+      camera.far = Math.max(1400, span * 7);
       camera.updateProjectionMatrix();
     }
     if (controls) {
       controls.maxDistance = Math.max(200, span * 2.6);
     }
+    if (renderer) {
+      renderer.toneMapping = resolveThreeToneMapping(renderSettings.toneMapping);
+      renderer.toneMappingExposure = renderSettings.exposure;
+      const targetPr = isSoftwareGl
+        ? 1
+        : renderSettings.quality === 'ultra_cinema'
+        ? Math.min(window.devicePixelRatio, 2)
+        : renderSettings.quality === 'realistic'
+        ? Math.min(window.devicePixelRatio, 1.5)
+        : 1;
+      renderer.setPixelRatio(targetPr);
+      if (composerRef.current) {
+        composerRef.current.setPixelRatio(targetPr);
+      }
+      renderer.shadowMap.enabled = !isSoftwareGl && renderSettings.quality !== 'performance';
+    }
+
+    // Update Sun Key Light position, color temperature, intensity & shadow map size
     if (keyLight) {
-      const half = Math.min(220, Math.max(35, span * 0.75));
-      keyLight.position.set(L * 0.8 + span * 0.35, Math.max(42, span * 0.55), W * 0.15 - span * 0.3);
+      const sunRadius = Math.max(55, span * 0.95);
+      const sunPos = computeSunPosition(
+        L * 0.5,
+        W * 0.5,
+        sunRadius,
+        renderSettings.sunElevationDeg,
+        renderSettings.sunAzimuthDeg
+      );
+      keyLight.position.set(sunPos.x, sunPos.y, sunPos.z);
       keyLight.target.position.set(L / 2, 0, W / 2);
       keyLight.target.updateMatrixWorld();
+
+      const sunKelvin = isNight
+        ? 7500
+        : renderSettings.sunElevationDeg <= 18
+        ? 3100
+        : renderSettings.sunElevationDeg <= 32
+        ? 4400
+        : 5600;
+      keyLight.color.setHex(kelvinToRgbHex(sunKelvin));
+      keyLight.intensity = renderSettings.sunIntensity;
+
+      const wantShadows = !isSoftwareGl && renderSettings.quality !== 'performance';
+      keyLight.castShadow = wantShadows;
+      const wantMapSize = renderSettings.quality === 'ultra_cinema' ? 4096 : 2048;
+      if (wantShadows && keyLight.shadow.mapSize.width !== wantMapSize) {
+        keyLight.shadow.mapSize.width = wantMapSize;
+        keyLight.shadow.mapSize.height = wantMapSize;
+        keyLight.shadow.map?.dispose();
+        keyLight.shadow.map = null;
+      }
+
+      const half = Math.min(220, Math.max(35, span * 0.75));
       keyLight.shadow.camera.left = -half;
       keyLight.shadow.camera.right = half;
       keyLight.shadow.camera.top = half;
       keyLight.shadow.camera.bottom = -half;
-      keyLight.shadow.camera.far = Math.max(320, span * 3.5);
+      keyLight.shadow.camera.far = Math.max(360, span * 3.8);
       keyLight.shadow.camera.updateProjectionMatrix();
     }
-  }, [theme, factoryEnvironment, walkMode3D, project.factory.lengthM, project.factory.widthM]);
+
+    if (hemi) {
+      hemi.color.set(skyPalette.horizon);
+      hemi.groundColor.setHex(isNight ? 0x0f172a : 0x334155);
+      hemi.intensity = Math.max(0.12, renderSettings.ambientIntensity * (isNight ? 0.45 : 0.85));
+    }
+    if (rim) {
+      rim.color.setHex(kelvinToRgbHex(Math.min(8500, renderSettings.lightTempKelvin + 900)));
+      rim.intensity = Math.max(0.1, renderSettings.ambientIntensity * 0.55);
+    }
+
+    // Update GPU post-processing uniforms
+    if (bloomPassRef.current) {
+      bloomPassRef.current.strength = renderSettings.bloomStrength;
+    }
+    if (gradePassRef.current) {
+      gradePassRef.current.uniforms.uContrast.value = renderSettings.contrast;
+      gradePassRef.current.uniforms.uSaturation.value = renderSettings.saturation;
+      gradePassRef.current.uniforms.uWarmth.value = Math.max(
+        -0.6,
+        Math.min(0.6, (5200 - renderSettings.lightTempKelvin) / 3000)
+      );
+      gradePassRef.current.uniforms.uVignette.value = renderSettings.vignette;
+    }
+
+    // Rebuild lightweight procedural Sky Dome & Industrial High-Bay LED fixtures inside lightingGroup
+    if (lg) {
+      while (lg.children.length > 0) {
+        const c = lg.children[0];
+        lg.remove(c);
+        disposeThreeObject(c);
+      }
+      skyDomeRef.current = null;
+      highBayRigRef.current = null;
+
+      if (!isSoftwareGl) {
+        const dome = buildProceduralSkyDome(
+          Math.max(460, span * 2.8),
+          renderSettings.sunElevationDeg,
+          renderSettings.sunAzimuthDeg,
+          isNight,
+          theme === 'dark',
+          walkMode3D
+        );
+        dome.position.set(L * 0.5, 0, W * 0.5);
+        lg.add(dome);
+        skyDomeRef.current = dome;
+      }
+
+      if (factoryEnvironment !== 'open_daylight' && renderSettings.highBayIntensity > 0.02) {
+        const rig = buildHighBayLightingRig(L, W, H, renderSettings, isSoftwareGl);
+        lg.add(rig.group);
+        highBayRigRef.current = rig;
+      }
+    }
+
+    if (renderer) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  }, [
+    theme,
+    factoryEnvironment,
+    walkMode3D,
+    project.factory.lengthM,
+    project.factory.widthM,
+    project.factory.heightM,
+    renderSettings,
+  ]);
 
   // Factory Ambient Audio lifecycle
   useEffect(() => {
@@ -1787,27 +2092,70 @@ export const Workspace3D: React.FC = () => {
 
     const { lengthM: L, widthM: W, heightM: H, columns, zones, openings, structures } = project.factory;
 
-    // Concrete factory slab (centered at L/2, W/2 so 0..L and 0..W align 1:1 with 2D!)
+    // Photorealistic Factory Floor Slab (Polished Epoxy / Brushed Concrete / Cleanroom ESD with PBR normal+roughness maps)
+    floorTexturesRef.current?.dispose();
+    floorTexturesRef.current = null;
     const floorGeo = new THREE.BoxGeometry(L, 0.16, W);
-    const floorMat = new THREE.MeshStandardMaterial({
-      color: theme === 'dark' ? 0x1e293b : 0xcbd5e1,
-      roughness: 0.85,
-      metalness: 0.05,
-    });
+    let floorMat: THREE.Material;
+    if (!isSoftwareGl) {
+      const pbr = createFactoryFloorPbrTextures(renderSettings.floorFinish, theme === 'dark', L, W);
+      floorTexturesRef.current = pbr;
+      floorMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        map: pbr?.map ?? null,
+        roughnessMap: pbr?.roughnessMap ?? null,
+        bumpMap: pbr?.bumpMap ?? null,
+        bumpScale: renderSettings.floorFinish === 'raw_concrete' ? 0.025 : 0.012,
+        roughness:
+          renderSettings.floorFinish === 'cleanroom_white'
+            ? 0.24
+            : renderSettings.floorFinish === 'polished_epoxy'
+            ? 0.34
+            : 0.88,
+        metalness: renderSettings.floorFinish === 'raw_concrete' ? 0.04 : 0.12,
+        clearcoat:
+          renderSettings.floorFinish === 'cleanroom_white'
+            ? 0.72
+            : renderSettings.floorFinish === 'polished_epoxy'
+            ? 0.56
+            : 0.05,
+        clearcoatRoughness:
+          renderSettings.floorFinish === 'cleanroom_white'
+            ? 0.12
+            : renderSettings.floorFinish === 'polished_epoxy'
+            ? 0.22
+            : 0.65,
+        envMapIntensity: renderSettings.floorFinish === 'raw_concrete' ? 0.65 : 1.3,
+      });
+    } else {
+      floorMat = new THREE.MeshStandardMaterial({
+        color:
+          renderSettings.floorFinish === 'cleanroom_white'
+            ? 0xe2e8f0
+            : theme === 'dark'
+            ? 0x1e293b
+            : 0xcbd5e1,
+        roughness: renderSettings.floorFinish === 'raw_concrete' ? 0.9 : 0.55,
+        metalness: 0.06,
+      });
+    }
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.position.set(L / 2, -0.08, W / 2);
     floor.receiveShadow = true;
     fg.add(floor);
 
     // Metric grid overlay
+    gridHelperRef.current = null;
     if (layersVisible.grid !== false) {
       const span = Math.max(L, W);
       const divisions = Math.max(4, Math.min(200, Math.round(span / Math.max(0.2, project.factory.gridSizeM || 1))));
       const gridHelper = new THREE.GridHelper(span, divisions, 0x64748b, 0x94a3b8);
       gridHelper.position.set(L / 2, 0.005, W / 2);
       (gridHelper.material as THREE.Material).transparent = true;
-      (gridHelper.material as THREE.Material).opacity = 0.25;
+      (gridHelper.material as THREE.Material).opacity = 0.22;
+      gridHelper.visible = !renderSettings.cleanPhotoMode;
       fg.add(gridHelper);
+      gridHelperRef.current = gridHelper;
     }
 
     // Full Factory Building Shell (Industrial Hangar with Steel Trusses, Open Gates aligned 1:1 with openings, Sun, Outdoor Yard & Admin Buildings)
@@ -1818,13 +2166,15 @@ export const Workspace3D: React.FC = () => {
     }
 
     // Windows (translucent panes) & open-daylight doorway frames (never block walkable doors with a solid slab!)
-    const windowMat = new THREE.MeshStandardMaterial({
+    const windowMat = new THREE.MeshPhysicalMaterial({
       color: 0x7dd3fc,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.2,
+      emissiveIntensity: 0.22,
       transparent: true,
-      opacity: 0.45,
-      roughness: 0.15,
+      opacity: 0.42,
+      roughness: 0.1,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.08,
     });
     const openFrameMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.25 });
     for (const op of openings) {
@@ -1875,7 +2225,7 @@ export const Workspace3D: React.FC = () => {
     if (layersVisible.columns && columns.length > 0) {
       const colMat = isSoftwareGl
         ? new THREE.MeshLambertMaterial({ color: 0x475569 })
-        : new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.5, metalness: 0.6 });
+        : new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.65 });
       const unitColGeo = new THREE.BoxGeometry(1, 1, 1);
       const inst = new THREE.InstancedMesh(unitColGeo, colMat, columns.length);
       inst.castShadow = !isSoftwareGl;
@@ -1895,6 +2245,7 @@ export const Workspace3D: React.FC = () => {
     }
 
     // Floor Zones
+    zoneMeshesRef.current = [];
     if (layersVisible.zones) {
       for (const z of zones) {
         if (!z.visible) continue;
@@ -1912,11 +2263,32 @@ export const Workspace3D: React.FC = () => {
         zMesh.rotation.x = -Math.PI / 2;
         zMesh.rotation.z = -(z.rotationDeg * Math.PI) / 180;
         zMesh.position.set(z.position.x, 0.015, z.position.z);
+        zMesh.visible = !renderSettings.cleanPhotoMode;
         fg.add(zMesh);
+        zoneMeshesRef.current.push(zMesh);
       }
     }
     if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
-  }, [project.factory, layersVisible.columns, layersVisible.zones, layersVisible.grid, theme, factoryEnvironment, walkMode3D]);
+  }, [
+    project.factory,
+    layersVisible.columns,
+    layersVisible.zones,
+    layersVisible.grid,
+    theme,
+    factoryEnvironment,
+    walkMode3D,
+    renderSettings.floorFinish,
+  ]);
+
+  // Instant clean-photo toggle (hides/shows grid & translucent floor zones without rebuilding geometry)
+  useEffect(() => {
+    if (gridHelperRef.current) {
+      gridHelperRef.current.visible = !renderSettings.cleanPhotoMode;
+    }
+    for (const zm of zoneMeshesRef.current) {
+      zm.visible = !renderSettings.cleanPhotoMode;
+    }
+  }, [renderSettings.cleanPhotoMode]);
 
   // Sync Layout Objects (Machines, Conveyors, Workstations, Racks, Forklifts)
   useEffect(() => {
@@ -2670,6 +3042,312 @@ export const Workspace3D: React.FC = () => {
     (o) => o.category === 'hydraulic_press' || o.category === 'welding_machine' || /weld|press|مكبس|بنط/i.test(o.name)
   );
 
+  // ─── Render, Lighting & Cinema Photo/Video Studio Handlers ────────────────
+  const handleApplyLightingPreset = (presetId: LightingPresetId) => {
+    const preset = LIGHTING_PRESETS[presetId];
+    if (!preset) return;
+    setRenderSettings((prev) => ({
+      ...prev,
+      preset: presetId,
+      ...preset.settings,
+    }));
+    if (presetId === 'night_shift_led') {
+      setFactoryEnvironment('night_shift');
+    } else if (presetId === 'cleanroom_bright') {
+      setFactoryEnvironment('modern_cleanroom');
+    } else if (factoryEnvironment === 'night_shift') {
+      setFactoryEnvironment('industrial_hangar');
+    }
+  };
+
+  const handleResetRenderSettings = () => {
+    setRenderSettings({ ...DEFAULT_RENDER_SETTINGS });
+    setFactoryEnvironment('industrial_hangar');
+  };
+
+  const handleRenderPhoto = async () => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const container = mountRef.current;
+    if (!renderer || !scene || !camera || !container) return;
+
+    setIsRenderingPhoto(true);
+    try {
+      const gl = renderer.getContext();
+      const maxDim = Math.min(
+        4096,
+        Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) || 4096)
+      );
+      const origW = Math.max(100, container.clientWidth);
+      const origH = Math.max(100, container.clientHeight);
+      const origPr = renderer.getPixelRatio();
+      const origAspect = camera.aspect;
+      const prevGridVis = gridHelperRef.current?.visible ?? true;
+      const prevZoneVis = zoneMeshesRef.current.map((z) => z.visible);
+
+      const { width: targetW, height: targetH } = resolvePhotoDimensions(
+        photoOptions.resolution,
+        photoOptions.aspectRatio,
+        origW,
+        origH,
+        maxDim
+      );
+
+      if (photoOptions.hideGridAndZones) {
+        if (gridHelperRef.current) gridHelperRef.current.visible = false;
+        zoneMeshesRef.current.forEach((z) => {
+          z.visible = false;
+        });
+      }
+
+      try {
+        camera.aspect = targetW / targetH;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(1);
+        renderer.setSize(targetW, targetH, false);
+        if (composerRef.current) {
+          composerRef.current.setPixelRatio(1);
+          composerRef.current.setSize(targetW, targetH);
+        }
+        renderer.shadowMap.needsUpdate = true;
+
+        // Render two frames so shadow map & post-processing bloom settle crisply at target resolution
+        const useComposer =
+          !isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance';
+        if (useComposer && composerRef.current) {
+          composerRef.current.render();
+          composerRef.current.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = targetW;
+        outCanvas.height = targetH;
+        const outCtx = outCanvas.getContext('2d');
+        if (!outCtx) throw new Error('2D canvas unavailable');
+
+        const overlayMeta = buildProjectOverlayMeta(project, isAr);
+        compositeCinemaFrame(renderer.domElement, outCtx, targetW, targetH, {
+          ...overlayMeta,
+          cinemaLetterbox: photoOptions.cinemaLetterbox,
+          includeWatermark: photoOptions.includeWatermark,
+        });
+
+        const mime = photoOptions.format === 'jpeg' ? 'image/jpeg' : 'image/png';
+        const dataUrl =
+          photoOptions.format === 'jpeg'
+            ? outCanvas.toDataURL(mime, 0.95)
+            : outCanvas.toDataURL(mime);
+        const safeSlug = (project.name || 'mk-linesim')
+          .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
+          .slice(0, 40);
+        const filename = `${safeSlug}_render_${targetW}x${targetH}.${photoOptions.format === 'jpeg' ? 'jpg' : 'png'}`;
+
+        downloadMediaFile(dataUrl, filename);
+        setLastRenderedPhoto({
+          dataUrl,
+          filename,
+          width: targetW,
+          height: targetH,
+          format: photoOptions.format,
+        });
+        setToast(
+          isAr
+            ? `تم ريندر وتحميل الصورة بدقة ${targetW}×${targetH} بنجاح!`
+            : `Rendered & saved ${targetW}×${targetH} studio photograph!`,
+          'success'
+        );
+      } finally {
+        // Restore exact viewport state seamlessly
+        if (photoOptions.hideGridAndZones) {
+          if (gridHelperRef.current) gridHelperRef.current.visible = prevGridVis;
+          zoneMeshesRef.current.forEach((z, idx) => {
+            z.visible = prevZoneVis[idx] ?? true;
+          });
+        }
+        camera.aspect = origAspect;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(origPr);
+        renderer.setSize(origW, origH, false);
+        if (composerRef.current) {
+          composerRef.current.setPixelRatio(origPr);
+          composerRef.current.setSize(origW, origH);
+        }
+      }
+    } catch (err) {
+      setToast(
+        isAr
+          ? `تعذر ريندر الصورة: ${err instanceof Error ? err.message : 'خطأ غير متوقع'}`
+          : `Photo render failed: ${err instanceof Error ? err.message : 'Unexpected error'}`,
+        'error'
+      );
+    } finally {
+      setIsRenderingPhoto(false);
+    }
+  };
+
+  const handleStopVideoRecording = () => {
+    const sess = videoSessionRef.current;
+    if (sess && sess.active) {
+      sess.stopNow();
+    }
+  };
+
+  const handleStartVideoRecording = () => {
+    const renderer = rendererRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!renderer || !camera || !controls) return;
+    if (typeof MediaRecorder === 'undefined') {
+      setToast(
+        isAr
+          ? 'المتصفح الحالي لا يدعم تسجيل الفيديو المباشر (MediaRecorder).'
+          : 'This browser does not support MediaRecorder video capture.',
+        'error'
+      );
+      return;
+    }
+    if (videoSessionRef.current?.active) return;
+
+    const resMeta = VIDEO_RESOLUTION_BASE[videoOptions.resolution] || VIDEO_RESOLUTION_BASE.fhd_1080p;
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = resMeta.width;
+    compCanvas.height = resMeta.height;
+    const compCtx = compCanvas.getContext('2d');
+    if (!compCtx) return;
+
+    if (typeof compCanvas.captureStream !== 'function') {
+      setToast(
+        isAr ? 'ميزة captureStream غير مدعومة في هذا المتصفح.' : 'Canvas captureStream is not supported here.',
+        'error'
+      );
+      return;
+    }
+
+    const { mimeType, ext } = pickBestVideoMimeType();
+    const stream = compCanvas.captureStream(videoOptions.fps);
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream, {
+        mimeType,
+        videoBitsPerSecond: Math.max(4, Math.min(40, videoOptions.bitrateMbps)) * 1_000_000,
+      });
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+
+    const prevCleanPhotoMode = renderSettingsRef.current.cleanPhotoMode;
+    if (videoOptions.hideGridAndZones && !prevCleanPhotoMode) {
+      setRenderSettings((prev) => ({ ...prev, cleanPhotoMode: true }));
+    }
+
+    // Auto-start live DES playback so machinery, conveyors & products move dynamically in the video!
+    if (videoOptions.autoRunSimulation && storeRef.current.simSnapshot.status !== 'running') {
+      try {
+        storeRef.current.startSimulation();
+      } catch {
+        // non-fatal if simulation cannot start (e.g. blank factory)
+      }
+    }
+
+    const savedCamPos = camera.position.clone();
+    const savedTarget = controls.target.clone();
+    const chunks: BlobPart[] = [];
+    const startTimeMs = performance.now();
+
+    const stopNow = () => {
+      const s = videoSessionRef.current;
+      if (!s || !s.active) return;
+      s.active = false;
+      try {
+        if (s.recorder.state !== 'inactive') s.recorder.stop();
+      } catch {
+        // ignore
+      }
+      stream.getTracks().forEach((tr) => tr.stop());
+    };
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+
+    recorder.onstop = () => {
+      const elapsedSec = Math.max(0.2, (performance.now() - startTimeMs) / 1000);
+      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+      const safeSlug = (storeRef.current.project.name || 'mk-linesim')
+        .replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '_')
+        .slice(0, 40);
+      const filename = `${safeSlug}_${videoOptions.directorShot}_${resMeta.width}x${resMeta.height}.${ext}`;
+      downloadMediaFile(blob, filename);
+
+      setLastRenderedVideo((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return {
+          url: URL.createObjectURL(blob),
+          filename,
+          durationSec: elapsedSec,
+          sizeMb,
+          mimeType,
+        };
+      });
+
+      if (videoOptions.hideGridAndZones && !prevCleanPhotoMode) {
+        setRenderSettings((prev) => ({ ...prev, cleanPhotoMode: false }));
+      }
+      if (videoOptions.directorShot !== 'manual') {
+        camera.position.copy(savedCamPos);
+        controls.target.copy(savedTarget);
+        controls.update();
+      }
+
+      videoSessionRef.current = null;
+      setIsRecordingVideo(false);
+      setRecordingElapsedSec(0);
+      setRecordingProgressPct(0);
+      setToast(
+        isAr
+          ? `تم تصوير وحفظ الفيديو السينمائي (${elapsedSec.toFixed(1)}ث · ${sizeMb} MB)!`
+          : `Cinema video saved (${elapsedSec.toFixed(1)}s · ${sizeMb} MB)!`,
+        'success'
+      );
+    };
+
+    videoSessionRef.current = {
+      active: true,
+      recorder,
+      chunks,
+      compCanvas,
+      compCtx,
+      targetW: resMeta.width,
+      targetH: resMeta.height,
+      startTimeMs,
+      lastHudMs: 0,
+      directorShot: videoOptions.directorShot,
+      durationSec: videoOptions.durationSec,
+      cinemaLetterbox: videoOptions.cinemaLetterbox,
+      includeWatermark: videoOptions.includeWatermark,
+      prevCleanPhotoMode,
+      savedCamPos,
+      savedTarget,
+      mimeType,
+      ext,
+      stopNow,
+    };
+
+    setIsRecordingVideo(true);
+    setRecordingElapsedSec(0);
+    setRecordingProgressPct(0);
+    recorder.start(250);
+
+    // If user chose an automated cinema shot, auto-collapse the panel slightly so they watch the full cinematic view!
+    if (videoOptions.directorShot !== 'manual') {
+      setRenderStudioOpen(false);
+    }
+  };
+
   return (
     <div
       ref={rootContainerRef}
@@ -2685,6 +3363,29 @@ export const Workspace3D: React.FC = () => {
         className={`w-full h-full touch-none ${walkMode3D ? 'cursor-crosshair' : ''}`}
       />
 
+      {/* FLOATING LIVE RECORDING INDICATOR (visible even when Studio panel is closed!) */}
+      {isRecordingVideo && (
+        <div
+          data-testid="live-recording-pill"
+          dir="ltr"
+          className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-rose-400/70 bg-neutral-950/90 px-3.5 py-1.5 text-xs font-mono-tabular text-white shadow-2xl backdrop-blur-md"
+        >
+          <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-pulse" />
+          <span className="font-bold text-rose-300">
+            REC {recordingElapsedSec.toFixed(1)}s
+            {videoOptions.directorShot !== 'manual' ? ` / ${videoOptions.durationSec}s` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={handleStopVideoRecording}
+            className="flex items-center gap-1 rounded-full bg-rose-600 hover:bg-rose-500 px-2.5 py-1 min-h-[44px] sm:min-h-0 text-[11px] font-bold text-white"
+          >
+            <Square className="w-3 h-3 fill-current" />
+            <span>{isAr ? 'إيقاف' : 'Stop'}</span>
+          </button>
+        </div>
+      )}
+
       {/* NORMAL 3D MODE OVERLAYS (hidden when inside immersive Walk Mode) */}
       {!walkMode3D && (
         <>
@@ -2695,6 +3396,21 @@ export const Workspace3D: React.FC = () => {
           </div>
 
           <div className="absolute top-3 right-3 z-20 flex flex-wrap items-center justify-end gap-1.5 max-w-[65%]">
+            <button
+              type="button"
+              data-testid="toggle-render-studio"
+              onClick={() => setRenderStudioOpen((v) => !v)}
+              title={isAr ? 'استوديو الريندر والإضاءة وتصوير صور 4K وفيديو' : 'Render, Lighting & Cinema Photo/Video Studio'}
+              className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 min-h-[44px] sm:min-h-0 text-xs font-semibold shadow-md transition-all ${
+                renderStudioOpen
+                  ? 'bg-amber-500 border-amber-300 text-neutral-950'
+                  : 'bg-neutral-900/90 border-amber-400/50 text-amber-300 hover:bg-neutral-800'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{isAr ? 'الريندر والتصوير' : 'Render Studio'}</span>
+            </button>
+
             <div className="flex items-center gap-1 rounded-md bg-neutral-900/85 border border-neutral-700 px-2 py-1 text-[11px] text-neutral-100 shadow">
               <Building2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <select
@@ -2886,12 +3602,32 @@ export const Workspace3D: React.FC = () => {
               )}
             </div>
 
-            {/* Top-Right: 3 compact icon buttons (Tools Menu, 100% Fullscreen, Exit) */}
+            {/* Top-Right: compact icon buttons (Render Studio, Tools Menu, 100% Fullscreen, Exit) */}
             <div className="pointer-events-auto flex items-center gap-1.5">
               <button
                 type="button"
+                data-testid="walk-btn-render-studio"
+                onClick={() => {
+                  setWalkMenuOpen(false);
+                  setRenderStudioOpen((v) => !v);
+                }}
+                title={isAr ? 'استوديو الريندر والإضاءة والتصوير' : 'Render, Lighting & Cinema Studio'}
+                className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-sm transition-colors ${
+                  renderStudioOpen
+                    ? 'bg-amber-500 border-amber-200 text-neutral-950'
+                    : 'bg-black/45 border-amber-400/50 text-amber-300 hover:bg-black/70'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
                 data-testid="walk-btn-tools-menu"
-                onClick={() => setWalkMenuOpen((v) => !v)}
+                onClick={() => {
+                  setRenderStudioOpen(false);
+                  setWalkMenuOpen((v) => !v);
+                }}
                 title={isAr ? 'إعدادات الجولة والمبنى والأصوات' : 'Walk Settings, Building & Teleports'}
                 className={`flex h-9 w-9 items-center justify-center rounded-full border backdrop-blur-sm transition-colors ${
                   walkMenuOpen
@@ -3433,6 +4169,35 @@ export const Workspace3D: React.FC = () => {
           ))}
         </div>
       )}
+      {/* RENDER, LIGHTING & CINEMA PHOTO/VIDEO STUDIO PANEL */}
+      <RenderStudioPanel
+        isAr={isAr}
+        open={renderStudioOpen}
+        onClose={() => setRenderStudioOpen(false)}
+        settings={renderSettings}
+        onChangeSettings={(patch) => setRenderSettings((prev) => ({ ...prev, ...patch }))}
+        onApplyPreset={handleApplyLightingPreset}
+        onResetSettings={handleResetRenderSettings}
+        photoOptions={photoOptions}
+        onChangePhotoOptions={(patch) => setPhotoOptions((prev) => ({ ...prev, ...patch }))}
+        isRenderingPhoto={isRenderingPhoto}
+        lastPhoto={lastRenderedPhoto}
+        onRenderPhoto={() => void handleRenderPhoto()}
+        onDownloadLastPhoto={() => {
+          if (lastRenderedPhoto) downloadMediaFile(lastRenderedPhoto.dataUrl, lastRenderedPhoto.filename);
+        }}
+        videoOptions={videoOptions}
+        onChangeVideoOptions={(patch) => setVideoOptions((prev) => ({ ...prev, ...patch }))}
+        isRecordingVideo={isRecordingVideo}
+        recordingElapsedSec={recordingElapsedSec}
+        recordingProgressPct={recordingProgressPct}
+        lastVideo={lastRenderedVideo}
+        onStartVideo={handleStartVideoRecording}
+        onStopVideo={handleStopVideoRecording}
+        onDownloadLastVideo={() => {
+          if (lastRenderedVideo) downloadMediaFile(lastRenderedVideo.url, lastRenderedVideo.filename);
+        }}
+      />
     </div>
   );
 };
