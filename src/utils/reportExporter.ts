@@ -108,8 +108,8 @@ function drawReportChrome(
   ctx.font = `600 16px ${FONT_STACK}`;
   ctx.textAlign = isAr ? 'right' : 'left';
   const copyrightText = isAr
-    ? '© 2026 MK Tech — MK LineSim. جميع الحقوق محفوظة — المهندس مينا خيرت  |  01200224513'
-    : '© 2026 MK Tech — MK LineSim. Eng. Mina Khairat. All Rights Reserved.  |  01200224513';
+    ? '© 2027 MK Tech — MK LineSim. جميع الحقوق محفوظة — المهندس مينا خيرت  |  01200224513'
+    : '© 2027 MK Tech — MK LineSim. Eng. Mina Khairat. All Rights Reserved.  |  01200224513';
   ctx.fillText(copyrightText, titleX, h - 26);
 
   ctx.textAlign = isAr ? 'left' : 'right';

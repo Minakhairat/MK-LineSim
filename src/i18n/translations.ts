@@ -4,7 +4,7 @@ export const TRANSLATIONS = {
   en: {
     brand: 'MK Tech',
     appName: 'MK LineSim',
-    copyright: '© 2026 MK Tech — MK LineSim. Eng. Mina Khairat. All Rights Reserved.',
+    copyright: '© 2027 MK Tech — MK LineSim. Eng. Mina Khairat. All Rights Reserved.',
     phoneLabel: 'Developer Support',
     phoneNumber: '01200224513',
     modules: {
@@ -759,7 +759,7 @@ export const TRANSLATIONS = {
   ar: {
     brand: 'MK Tech',
     appName: 'MK LineSim',
-    copyright: '© 2026 MK Tech — MK LineSim. جميع الحقوق محفوظة — المهندس مينا خيرت.',
+    copyright: '© 2027 MK Tech — MK LineSim. جميع الحقوق محفوظة — المهندس مينا خيرت.',
     phoneLabel: 'تواصل ودعم فني',
     phoneNumber: '01200224513',
     modules: {

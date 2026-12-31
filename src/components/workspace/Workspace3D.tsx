@@ -84,6 +84,14 @@ import {
   resolveThreeToneMapping,
 } from '../../three/factoryRenderStudio';
 import {
+  buildGlbEquipmentVisual,
+  buildGlbWorkerVisual,
+  getGlbSpecForEquipment,
+  getGlbSpecForWorkerIndex,
+  loadCachedGltf,
+  resolveGlbModelUrl,
+} from '../../three/glbModelRegistry';
+import {
   DEFAULT_PHOTO_OPTIONS,
   DEFAULT_VIDEO_OPTIONS,
   PhotoExportOptions,
@@ -257,6 +265,7 @@ export const Workspace3D: React.FC = () => {
   const [renderStudioOpen, setRenderStudioOpen] = useState(false);
   const [renderSettings, setRenderSettings] = useState<FactoryRenderSettings>(() => ({
     ...DEFAULT_RENDER_SETTINGS,
+    useRealGlbModels: !isSoftwareGl,
   }));
   const [photoOptions, setPhotoOptions] = useState<PhotoExportOptions>(() => ({ ...DEFAULT_PHOTO_OPTIONS }));
   const [isRenderingPhoto, setIsRenderingPhoto] = useState(false);
@@ -343,6 +352,9 @@ export const Workspace3D: React.FC = () => {
     Map<string, { group: THREE.Group; beacon?: THREE.Mesh; heatmapPad?: THREE.Mesh }>
   >(new Map());
   const workerMeshMap = useRef<Map<string, { group: THREE.Group; vest: THREE.Mesh }>>(new Map());
+  const workerMixersRef = useRef<
+    Map<string, { mixer: THREE.AnimationMixer; setState: (status: WorkerRuntimeStatus) => void }>
+  >(new Map());
   const productMeshMap = useRef<Map<string, THREE.Group>>(new Map());
 
   const targetCamPos = useRef<THREE.Vector3 | null>(null);
@@ -1371,6 +1383,14 @@ export const Workspace3D: React.FC = () => {
         camera.updateMatrixWorld();
       }
 
+      // Advance skeletal animations for real GLB workers
+      if (workerMixersRef.current.size > 0) {
+        const animDt = Math.min(delta, 0.1);
+        for (const entry of workerMixersRef.current.values()) {
+          entry.mixer.update(animDt);
+        }
+      }
+
       if (!isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance') {
         composerRef.current.render();
       } else {
@@ -1409,6 +1429,10 @@ export const Workspace3D: React.FC = () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      for (const entry of workerMixersRef.current.values()) {
+        entry.mixer.stopAllAction();
+      }
+      workerMixersRef.current.clear();
       ro.disconnect();
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -2301,15 +2325,20 @@ export const Workspace3D: React.FC = () => {
     }
     objectMeshMap.current.clear();
 
-    // Render full detailed procedural 3D machine meshes on real GPUs up to 300 objects
-    // (covers the 121-object Reference Mega-Factory with real presses, welders, racks & conveyors);
-    // keep lightweight LOD fallback only for headless software WebGL (SwiftShader) or ultra-massive 300+ plants.
+    // Render full detailed 3D machine meshes (and real CC0 GLB models when enabled) on real GPUs;
+    // keep lightweight LOD fallback for headless software WebGL when GLB mode is off or 250+/300+ plants.
     const visibleObjs = project.layoutObjects.filter(
       (obj) => obj.rendering.visible && layersVisible[obj.rendering.layer]
     );
-    const useLightLod = isSoftwareGl ? visibleObjs.length >= 25 : visibleObjs.length >= 300;
+    const glbEnabled = renderSettings.useRealGlbModels && visualVariant !== 'engineering';
+    const useLightLod = glbEnabled
+      ? visibleObjs.length >= 250
+      : isSoftwareGl
+      ? visibleObjs.length >= 25
+      : visibleObjs.length >= 300;
     const sharedUnitBox = useLightLod ? new THREE.BoxGeometry(1, 1, 1) : null;
     const sharedBeaconGeo = useLightLod ? new THREE.SphereGeometry(0.11, 6, 6) : null;
+    let cancelled = false;
 
     for (const obj of visibleObjs) {
       if (useLightLod && sharedUnitBox && sharedBeaconGeo) {
@@ -2337,16 +2366,62 @@ export const Workspace3D: React.FC = () => {
         og.add(group);
         objectMeshMap.current.set(obj.id, { group, beacon: statusBeacon });
       } else {
-        const { group, statusBeacon } = buildEquipmentGroup(obj, visualVariant);
-        group.position.set(obj.geometry.position.x, obj.geometry.position.y, obj.geometry.position.z);
-        group.rotation.y = (-obj.geometry.rotationDeg * Math.PI) / 180;
-        group.userData = { entityKind: 'object', entityId: obj.id };
-        og.add(group);
-        objectMeshMap.current.set(obj.id, { group, beacon: statusBeacon });
+        // Outer container holds exact object transform, userData & live status beacon.
+        // Inner visual slot renders procedural fallback immediately and upgrades in-place to CC0 GLB.
+        const container = new THREE.Group();
+        container.position.set(obj.geometry.position.x, obj.geometry.position.y, obj.geometry.position.z);
+        container.rotation.y = (-obj.geometry.rotationDeg * Math.PI) / 180;
+        container.userData = { entityKind: 'object', entityId: obj.id };
+
+        const { group: procVisual, statusBeacon } = buildEquipmentGroup(obj, visualVariant);
+        if (statusBeacon) {
+          procVisual.remove(statusBeacon);
+          container.add(statusBeacon);
+        }
+        procVisual.name = '__visual_slot';
+        container.add(procVisual);
+        og.add(container);
+        objectMeshMap.current.set(obj.id, { group: container, beacon: statusBeacon });
+
+        if (glbEnabled) {
+          const glbSpec = getGlbSpecForEquipment(obj);
+          if (glbSpec) {
+            const url = resolveGlbModelUrl(glbSpec.file);
+            void loadCachedGltf(url)
+              .then((gltf) => {
+                if (cancelled) return;
+                const entry = objectMeshMap.current.get(obj.id);
+                if (!entry || entry.group !== container) return;
+                const oldSlot = container.getObjectByName('__visual_slot');
+                if (oldSlot) {
+                  container.remove(oldSlot);
+                  disposeThreeObject(oldSlot);
+                }
+                const glbVisual = buildGlbEquipmentVisual(obj, gltf, glbSpec);
+                container.add(glbVisual);
+                if (statusBeacon) {
+                  const fittedH = Number(glbVisual.userData.fittedHeightM) || obj.geometry.dimensions.height;
+                  statusBeacon.position.y = Math.max(0.4, fittedH) + 0.18;
+                }
+                if (selectionBoxRef.current) {
+                  selectionBoxRef.current.update();
+                }
+                if (rendererRef.current) {
+                  rendererRef.current.shadowMap.needsUpdate = true;
+                }
+              })
+              .catch(() => {
+                // Keep procedural visual fallback intact if a GLB asset fails to fetch
+              });
+          }
+        }
       }
     }
     if (rendererRef.current) rendererRef.current.shadowMap.needsUpdate = true;
-  }, [project.layoutObjects, visualVariant, layersVisible]);
+    return () => {
+      cancelled = true;
+    };
+  }, [project.layoutObjects, visualVariant, layersVisible, renderSettings.useRealGlbModels]);
 
   // Sync 3D Product Flow Direction Arrows (Conveyor belts & Stage-to-Stage Routing)
   useEffect(() => {
@@ -2463,10 +2538,14 @@ export const Workspace3D: React.FC = () => {
     }
   }, [project.layoutObjects, project.stages, project.products, layersVisible.flowArrows]);
 
-  // Sync Workers
+  // Sync Workers (procedural fallback upgraded in-place to rigged animated CC0 GLB workers)
   useEffect(() => {
     const wg = workersGroupRef.current;
     if (!wg) return;
+    for (const entry of workerMixersRef.current.values()) {
+      entry.mixer.stopAllAction();
+    }
+    workerMixersRef.current.clear();
     while (wg.children.length > 0) {
       const c = wg.children[0];
       wg.remove(c);
@@ -2475,15 +2554,77 @@ export const Workspace3D: React.FC = () => {
     workerMeshMap.current.clear();
 
     if (!layersVisible.workers) return;
-    for (const w of project.workers) {
-      const { group, vestMesh } = buildWorkerGroup(w.color);
-      group.position.set(w.position.x, 0, w.position.z);
-      group.rotation.y = (-((w.rotation ?? w.rotationDeg ?? 0)) * Math.PI) / 180;
-      group.userData = { entityKind: 'worker', entityId: w.id };
-      wg.add(group);
-      workerMeshMap.current.set(w.id, { group, vest: vestMesh });
-    }
-  }, [project.workers, layersVisible.workers]);
+    let cancelled = false;
+    const glbWorkersEnabled = renderSettings.useRealGlbModels && visualVariant !== 'engineering';
+
+    project.workers.forEach((w, idx) => {
+      const container = new THREE.Group();
+      container.position.set(w.position.x, 0, w.position.z);
+      container.rotation.y = (-((w.rotation ?? w.rotationDeg ?? 0)) * Math.PI) / 180;
+      container.userData = { entityKind: 'worker', entityId: w.id };
+
+      const { group: procVisual, vestMesh } = buildWorkerGroup(w.color);
+      procVisual.name = '__visual_slot';
+      container.add(procVisual);
+      wg.add(container);
+      const mapEntry = { group: container, vest: vestMesh };
+      workerMeshMap.current.set(w.id, mapEntry);
+
+      if (glbWorkersEnabled) {
+        const wSpec = getGlbSpecForWorkerIndex(idx);
+        const url = resolveGlbModelUrl(wSpec.file);
+        void loadCachedGltf(url)
+          .then((gltf) => {
+            if (cancelled) return;
+            const current = workerMeshMap.current.get(w.id);
+            if (!current || current.group !== container) return;
+            const oldSlot = container.getObjectByName('__visual_slot');
+            if (oldSlot) {
+              container.remove(oldSlot);
+              disposeThreeObject(oldSlot);
+            }
+            const glbWorker = buildGlbWorkerVisual(gltf, wSpec, 1.75);
+            container.add(glbWorker.visual);
+
+            // Compact overhead status ring so live worker status color remains visible on GLB characters
+            const badgeMesh = new THREE.Mesh(
+              new THREE.TorusGeometry(0.14, 0.024, 8, 18),
+              new THREE.MeshStandardMaterial({
+                color: new THREE.Color(w.color || '#1D4ED8'),
+                roughness: 0.35,
+                metalness: 0.25,
+              })
+            );
+            badgeMesh.rotation.x = Math.PI / 2;
+            badgeMesh.position.y = 1.92;
+            container.add(badgeMesh);
+            current.vest = badgeMesh;
+
+            workerMixersRef.current.set(w.id, {
+              mixer: glbWorker.mixer,
+              setState: glbWorker.setState,
+            });
+            const liveSnap = storeRef.current.simSnapshot;
+            const liveW = liveSnap.workers[w.id];
+            glbWorker.setState(liveW && liveSnap.clockSec > 0 ? liveW.status : 'idle');
+            if (rendererRef.current) {
+              rendererRef.current.shadowMap.needsUpdate = true;
+            }
+          })
+          .catch(() => {
+            // Keep procedural worker fallback intact if GLB fails to fetch
+          });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      for (const entry of workerMixersRef.current.values()) {
+        entry.mixer.stopAllAction();
+      }
+      workerMixersRef.current.clear();
+    };
+  }, [project.workers, layersVisible.workers, renderSettings.useRealGlbModels, visualVariant]);
 
   // Sync Selection Bounding Box Highlight
   useEffect(() => {
@@ -2528,7 +2669,7 @@ export const Workspace3D: React.FC = () => {
       }
     }
 
-    // Update worker positions & vest status colors
+    // Update worker positions, vest/badge status colors & skeletal GLB animations
     for (const [wid, entry] of workerMeshMap.current.entries()) {
       const rt = simSnapshot.workers[wid];
       const mat = entry.vest.material as THREE.Material & { color?: THREE.Color };
@@ -2539,9 +2680,11 @@ export const Workspace3D: React.FC = () => {
       if (rt && simSnapshot.clockSec > 0) {
         entry.group.position.set(rt.position.x, 0, rt.position.z);
         mat.color?.setHex(WORKER_STATUS_COLORS[rt.status] ?? 0x1d4ed8);
+        workerMixersRef.current.get(wid)?.setState(rt.status);
       } else if (def) {
         entry.group.position.set(def.position.x, 0, def.position.z);
         mat.color?.set(def.color || '#1D4ED8');
+        workerMixersRef.current.get(wid)?.setState('idle');
       }
     }
 
@@ -3061,7 +3204,7 @@ export const Workspace3D: React.FC = () => {
   };
 
   const handleResetRenderSettings = () => {
-    setRenderSettings({ ...DEFAULT_RENDER_SETTINGS });
+    setRenderSettings({ ...DEFAULT_RENDER_SETTINGS, useRealGlbModels: !isSoftwareGl });
     setFactoryEnvironment('industrial_hangar');
   };
 
