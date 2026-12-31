@@ -60,42 +60,56 @@ export function buildEquipmentGroup(
   const baseColor = new THREE.Color(obj.rendering.color || '#334155');
   const isEng = variant === 'engineering';
 
-  const frameMat = new THREE.MeshStandardMaterial({
+  const frameMat = new THREE.MeshPhysicalMaterial({
     color: isEng ? 0x94a3b8 : baseColor,
-    roughness: isEng ? 0.6 : 0.42,
-    metalness: isEng ? 0.15 : 0.65,
+    roughness: isEng ? 0.58 : 0.34,
+    metalness: isEng ? 0.18 : 0.62,
+    clearcoat: isEng ? 0.0 : 0.38,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 1.15,
   });
   const darkSteelMat = new THREE.MeshStandardMaterial({
     color: isEng ? 0x475569 : 0x1e293b,
-    roughness: 0.35,
-    metalness: 0.8,
+    roughness: 0.32,
+    metalness: 0.84,
+    envMapIntensity: 1.2,
   });
-  const stainlessMat = new THREE.MeshStandardMaterial({
-    color: isEng ? 0xcbd5e1 : 0xdbe2ea,
-    roughness: 0.28,
-    metalness: 0.82,
+  const stainlessMat = new THREE.MeshPhysicalMaterial({
+    color: isEng ? 0xcbd5e1 : 0xe2e8f0,
+    roughness: 0.2,
+    metalness: 0.88,
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.18,
+    envMapIntensity: 1.35,
   });
-  const accentMat = new THREE.MeshStandardMaterial({
+  const accentMat = new THREE.MeshPhysicalMaterial({
     color: 0xdc2626,
-    roughness: 0.4,
-    metalness: 0.3,
+    roughness: 0.32,
+    metalness: 0.28,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.2,
   });
-  const safetyYellowMat = new THREE.MeshStandardMaterial({
+  const safetyYellowMat = new THREE.MeshPhysicalMaterial({
     color: 0xf59e0b,
-    roughness: 0.45,
-    metalness: 0.25,
+    roughness: 0.38,
+    metalness: 0.22,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.28,
   });
   const deckMat = new THREE.MeshStandardMaterial({
     color: isEng ? 0xe2e8f0 : 0x64748b,
-    roughness: 0.72,
-    metalness: 0.15,
+    roughness: 0.68,
+    metalness: 0.18,
   });
-  const glassMat = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    roughness: 0.12,
-    metalness: 0.1,
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x7dd3fc,
+    roughness: 0.08,
+    metalness: 0.05,
+    clearcoat: 0.85,
+    clearcoatRoughness: 0.06,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.34,
+    envMapIntensity: 1.4,
   });
 
   const beaconGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.18, 12);
