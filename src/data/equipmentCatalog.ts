@@ -1,4 +1,148 @@
-import { EquipmentTemplate } from '../types/project';
+import { EquipmentModelManifestMeta, EquipmentTemplate } from '../types/project';
+
+/**
+ * Indexed CC0 1.0 model metadata sourced directly from branch `model-library/manifest.json`.
+ * Pure 3D rendering layer: supplies `scale_factor`, `min_y`, and `category/subcategory`
+ * without altering any template footprint, clearance, or collision properties.
+ */
+const MODEL_MANIFEST_INDEX = {
+  injectionMoulding: {
+    manifestPath: 'models/01-production-machines/extras-injection-moulding-machine-250t.glb',
+    category: 'production-machines',
+    subcategory: 'injection-moulding',
+    scaleFactor: null,
+    minY: 0,
+    dimensionsM: { x: 8.7, y: 3.61, z: 2.702 },
+  },
+  hydraulicPress: {
+    manifestPath: 'models/01-production-machines/extras-hydraulic-press.glb',
+    category: 'production-machines',
+    subcategory: 'presses',
+    scaleFactor: null,
+    minY: -0.947,
+    dimensionsM: { x: 0.979, y: 1.898, z: 0.59 },
+  },
+  cncMilling: {
+    manifestPath: 'models/01-production-machines/cnc-milling-machine.glb',
+    category: 'production-machines',
+    subcategory: 'machines',
+    scaleFactor: null,
+    minY: -0.969,
+    dimensionsM: { x: 1.711, y: 1.927, z: 1.607 },
+  },
+  metalLathe: {
+    manifestPath: 'models/01-production-machines/metal-lathe-machine.glb',
+    category: 'production-machines',
+    subcategory: 'machines',
+    scaleFactor: null,
+    minY: -0.665,
+    dimensionsM: { x: 1.882, y: 1.341, z: 0.605 },
+  },
+  weldingRobot: {
+    manifestPath: 'models/02-conveyors-and-robots/welding-robot-arm.glb',
+    category: 'conveyors-and-robots',
+    subcategory: 'robots',
+    scaleFactor: null,
+    minY: -0.946,
+    dimensionsM: { x: 0.762, y: 1.899, z: 1.607 },
+  },
+  palletizerRobot: {
+    manifestPath: 'models/02-conveyors-and-robots/industrial-robot-arm.glb',
+    category: 'conveyors-and-robots',
+    subcategory: 'robots',
+    scaleFactor: null,
+    minY: -0.921,
+    dimensionsM: { x: 1.896, y: 1.845, z: 1.731 },
+  },
+  collaborativeRobot: {
+    manifestPath: 'models/02-conveyors-and-robots/collaborative-robot-arm.glb',
+    category: 'conveyors-and-robots',
+    subcategory: 'robots',
+    scaleFactor: null,
+    minY: -0.953,
+    dimensionsM: { x: 1.022, y: 1.901, z: 1.542 },
+  },
+  conveyorBelt: {
+    manifestPath: 'models/02-conveyors-and-robots/conveyor-belt.glb',
+    category: 'conveyors-and-robots',
+    subcategory: 'conveyors',
+    scaleFactor: null,
+    minY: -0.378,
+    dimensionsM: { x: 1.903, y: 0.759, z: 0.636 },
+  },
+  rollerConveyor: {
+    manifestPath: 'models/02-conveyors-and-robots/innerscene-straight-roller-conveyor.glb',
+    category: 'conveyors-and-robots',
+    subcategory: 'conveyors',
+    scaleFactor: null,
+    minY: 0,
+    dimensionsM: { x: 3.0, y: 1.101, z: 0.809 },
+  },
+  workbench: {
+    manifestPath: 'models/12-workbenches-and-storage/wooden-workbench.glb',
+    category: 'workbenches-and-storage',
+    subcategory: 'workbenches',
+    scaleFactor: null,
+    minY: -0.951,
+    dimensionsM: { x: 1.906, y: 1.901, z: 1.287 },
+  },
+  storageRack: {
+    manifestPath: 'models/03-material-handling/warehouse-pallet-rack.glb',
+    category: 'material-handling',
+    subcategory: 'racking-and-shelving',
+    scaleFactor: 0.602,
+    minY: -0.968,
+    dimensionsM: { x: 1.289, y: 1.912, z: 0.561 },
+  },
+  bufferShelving: {
+    manifestPath: 'models/03-material-handling/industrial-steel-shelving.glb',
+    category: 'material-handling',
+    subcategory: 'racking-and-shelving',
+    scaleFactor: null,
+    minY: 0,
+    dimensionsM: { x: 0.974, y: 1.9, z: 0.446 },
+  },
+  storageCart: {
+    manifestPath: 'models/03-material-handling/industrial-storage-cart.glb',
+    category: 'material-handling',
+    subcategory: 'trucks-and-carts',
+    scaleFactor: null,
+    minY: 0.002,
+    dimensionsM: { x: 1.603, y: 1.377, z: 1.103 },
+  },
+  agvPalletJack: {
+    manifestPath: 'models/03-material-handling/innerscene-pallet-jack-agv.glb',
+    category: 'material-handling',
+    subcategory: 'trucks-and-carts',
+    scaleFactor: null,
+    minY: 0,
+    dimensionsM: { x: 0.763, y: 1.486, z: 1.83 },
+  },
+  forklift: {
+    manifestPath: 'models/03-material-handling/forklift.glb',
+    category: 'material-handling',
+    subcategory: 'trucks-and-carts',
+    scaleFactor: null,
+    minY: -0.713,
+    dimensionsM: { x: 0.73, y: 1.421, z: 1.899 },
+  },
+  palletJack: {
+    manifestPath: 'models/03-material-handling/pallet-jack.glb',
+    category: 'material-handling',
+    subcategory: 'pallets',
+    scaleFactor: null,
+    minY: -0.957,
+    dimensionsM: { x: 0.822, y: 1.907, z: 1.778 },
+  },
+  woodenPallet: {
+    manifestPath: 'models/03-material-handling/wooden-pallet.glb',
+    category: 'material-handling',
+    subcategory: 'pallets',
+    scaleFactor: 0.602,
+    minY: -0.161,
+    dimensionsM: { x: 1.909, y: 0.325, z: 1.675 },
+  },
+} satisfies Record<string, EquipmentModelManifestMeta>;
 
 export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
   // ─── Pallets (Wooden & Plastic in Multiple Industrial Sizes) ─────────────
@@ -23,6 +167,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#B45309',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
   {
     id: 'tpl_pallet_wood_std',
@@ -45,6 +191,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#92400E',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
   {
     id: 'tpl_pallet_wood_heavy',
@@ -67,6 +215,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#78350F',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
   {
     id: 'tpl_pallet_plastic_euro',
@@ -89,6 +239,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#1D4ED8',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
   {
     id: 'tpl_pallet_plastic_heavy',
@@ -111,6 +263,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#0369A1',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
   {
     id: 'tpl_pallet_plastic_compact',
@@ -133,6 +287,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#0284C7',
+    modelFile: 'wooden-pallet.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.woodenPallet,
   },
 
   // ─── Stretch Wrapping & Packaging Automation ────────────────────────────
@@ -279,6 +435,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       batchMode: 'collect_batch',
     },
     defaultColor: '#EA580C',
+    modelFile: 'industrial-robot-arm.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.palletizerRobot,
   },
   {
     id: 'tpl_packaging_machine',
@@ -328,6 +486,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       direction: 1,
     },
     defaultColor: '#334155',
+    modelFile: 'conveyor-belt.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.conveyorBelt,
   },
   {
     id: 'tpl_roller_conveyor',
@@ -351,6 +511,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       direction: 1,
     },
     defaultColor: '#475569',
+    modelFile: 'straight-roller-conveyor.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.rollerConveyor,
   },
   {
     id: 'tpl_pallet_conveyor',
@@ -374,6 +536,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       direction: 1,
     },
     defaultColor: '#1E293B',
+    modelFile: 'straight-roller-conveyor.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.rollerConveyor,
   },
   {
     id: 'tpl_incline_conveyor',
@@ -419,6 +583,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#1E293B',
+    modelFile: 'wooden-workbench.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.workbench,
   },
   {
     id: 'tpl_workstation',
@@ -439,6 +605,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#27272A',
+    modelFile: 'wooden-workbench.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.workbench,
   },
   {
     id: 'tpl_filling_machine',
@@ -523,6 +691,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       mttrSec: 600,
     },
     defaultColor: '#0F172A',
+    modelFile: 'injection-moulding-250t.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.injectionMoulding,
   },
   {
     id: 'tpl_cnc_machine',
@@ -545,6 +715,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       mttrSec: 420,
     },
     defaultColor: '#1E293B',
+    modelFile: 'cnc-milling-machine.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.cncMilling,
   },
   {
     id: 'tpl_laser_cutter',
@@ -567,6 +739,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       mttrSec: 450,
     },
     defaultColor: '#0F172A',
+    modelFile: 'cnc-milling-machine.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.cncMilling,
   },
   {
     id: 'tpl_hydraulic_press',
@@ -589,6 +763,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       mttrSec: 420,
     },
     defaultColor: '#374151',
+    modelFile: 'hydraulic-press.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.hydraulicPress,
   },
   {
     id: 'tpl_cutting_machine',
@@ -609,6 +785,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#334155',
+    modelFile: 'metal-lathe-machine.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.metalLathe,
   },
   {
     id: 'tpl_welding_machine',
@@ -631,6 +809,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       mttrSec: 360,
     },
     defaultColor: '#1E293B',
+    modelFile: 'welding-robot-arm.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.weldingRobot,
   },
   {
     id: 'tpl_painting_equipment',
@@ -671,6 +851,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#1E293B',
+    modelFile: 'collaborative-robot-arm.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.collaborativeRobot,
   },
   {
     id: 'tpl_material_handling',
@@ -691,6 +873,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#334155',
+    modelFile: 'industrial-storage-cart.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.storageCart,
   },
   {
     id: 'tpl_storage_rack',
@@ -711,6 +895,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 0,
     },
     defaultColor: '#475569',
+    modelFile: 'warehouse-pallet-rack.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.storageRack,
   },
   {
     id: 'tpl_buffer',
@@ -731,6 +917,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 0,
     },
     defaultColor: '#64748B',
+    modelFile: 'industrial-steel-shelving.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.bufferShelving,
   },
   {
     id: 'tpl_forklift',
@@ -751,6 +939,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#DC2626',
+    modelFile: 'forklift.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.forklift,
   },
   {
     id: 'tpl_pallet_jack',
@@ -771,6 +961,8 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 1,
     },
     defaultColor: '#E11D48',
+    modelFile: 'pallet-jack.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.palletJack,
   },
   {
     id: 'tpl_agv_cart',
@@ -791,5 +983,7 @@ export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [
       requiredOperators: 0,
     },
     defaultColor: '#0EA5E9',
+    modelFile: 'pallet-jack-agv.glb',
+    modelManifest: MODEL_MANIFEST_INDEX.agvPalletJack,
   },
 ];

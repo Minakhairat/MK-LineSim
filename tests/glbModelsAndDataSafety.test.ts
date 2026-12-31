@@ -299,3 +299,79 @@ test('Footer & Export Copyright Year: updated to 2027 in EN, AR, PDF, and CAD ex
   assert.ok(cadSrc.includes('Copyright (c) 2027'), 'cadExporter.ts missing 2027 copyright');
   assert.ok(!cadSrc.includes('Copyright (c) 2026'), 'cadExporter.ts still has 2026 copyright');
 });
+
+test('EquipmentTemplate.modelFile: manifest bindings, 14m injection moulder sizing, scale_factor/min_y lift & unmapped procedural fallback', async () => {
+  const { BUILTIN_EQUIPMENT_TEMPLATES } = await import('../src/data/equipmentCatalog');
+  const injTpl = BUILTIN_EQUIPMENT_TEMPLATES.find((t) => t.id === 'tpl_injection_molding');
+  assert.ok(injTpl, 'tpl_injection_molding missing');
+  assert.equal(injTpl.modelFile, 'injection-moulding-250t.glb');
+  assert.equal(injTpl.modelManifest?.category, 'production-machines');
+  assert.equal(injTpl.modelManifest?.subcategory, 'injection-moulding');
+
+  const rackTpl = BUILTIN_EQUIPMENT_TEMPLATES.find((t) => t.id === 'tpl_storage_rack');
+  assert.ok(rackTpl, 'tpl_storage_rack missing');
+  assert.equal(rackTpl.modelFile, 'warehouse-pallet-rack.glb');
+  assert.equal(rackTpl.modelManifest?.category, 'material-handling');
+  assert.equal(rackTpl.modelManifest?.subcategory, 'racking-and-shelving');
+  assert.equal(rackTpl.modelManifest?.scaleFactor, 0.602);
+  assert.equal(rackTpl.modelManifest?.minY, -0.968);
+
+  // Templates with no model in the library MUST stay undefined and render procedurally unchanged
+  const unmappedIds = ['tpl_packaging_machine', 'tpl_painting_equipment', 'tpl_filling_machine', 'tpl_checkweigher'];
+  const sample = createDesertAirCoolerProject();
+  const baseObj: LayoutObject = JSON.parse(JSON.stringify(sample.layoutObjects[0]));
+  for (const id of unmappedIds) {
+    const tpl = BUILTIN_EQUIPMENT_TEMPLATES.find((t) => t.id === id);
+    assert.ok(tpl, `Missing template ${id}`);
+    assert.equal(tpl.modelFile, undefined, `${id} should not declare a modelFile`);
+    const obj: LayoutObject = { ...baseObj, templateId: tpl.id, category: tpl.category };
+    assert.equal(getGlbSpecForEquipment(obj), null, `${id} must fall back to procedural mesh`);
+  }
+
+  // Acceptance: a 14 m injection moulding machine fits its full 14 m footprint & stands at y = 0.000 m
+  const injObj: LayoutObject = {
+    ...baseObj,
+    templateId: 'tpl_injection_molding',
+    category: 'injection_molding',
+    geometry: {
+      position: { x: 10, y: 0, z: 8 },
+      dimensions: { length: 14.0, width: 4.5, height: 3.2 },
+      rotationDeg: 0,
+      clearanceM: 0.8,
+    },
+  };
+  const injSpec = getGlbSpecForEquipment(injObj);
+  assert.equal(injSpec?.file, 'injection-moulding-250t.glb');
+  const fit14m = computeUniformFloorFit(
+    { x: -4.35, y: 0, z: -1.351 },
+    { x: 4.35, y: 3.61, z: 1.351 },
+    injObj.geometry.dimensions,
+    { manifestScaleFactor: injSpec?.scaleFactor, manifestMinY: injSpec?.manifestMinY }
+  );
+  assert.ok(Math.abs(fit14m.fittedLengthM - 14.0) < 0.05, `Expected ~14.0m length, got ${fit14m.fittedLengthM}`);
+  assert.ok(fit14m.fittedWidthM <= 4.5 + 1e-6, `Width ${fit14m.fittedWidthM} exceeded 4.5m footprint`);
+  assert.ok(Math.abs(0 * fit14m.scale + fit14m.offsetY) < 1e-9, 'Injection moulder must stand at y=0');
+  // Footprint & clearance on the data object are never mutated
+  assert.deepEqual(injObj.geometry.dimensions, { length: 14.0, width: 4.5, height: 3.2 });
+  assert.equal(injObj.geometry.clearanceM, 0.8);
+
+  // Manifest scale_factor (0.602) & negative min_y (-0.968) on storage rack lift lowest vertex cleanly to y = 0
+  const rackFit = computeUniformFloorFit(
+    { x: -0.6445, y: -0.968, z: -0.2805 },
+    { x: 0.6445, y: 0.944, z: 0.2805 },
+    rackTpl.defaultDimensions,
+    { manifestScaleFactor: rackTpl.modelManifest?.scaleFactor, manifestMinY: rackTpl.modelManifest?.minY }
+  );
+  assert.ok(Math.abs(-0.968 * rackFit.scale + rackFit.offsetY) < 1e-9, 'Storage rack must stand at y=0');
+  assert.ok(rackFit.fittedLengthM <= rackTpl.defaultDimensions.length + 1e-6);
+  assert.ok(rackFit.fittedWidthM <= rackTpl.defaultDimensions.width + 1e-6);
+
+  // Every template with a modelFile points to an existing verified GLB in public/models/
+  for (const tpl of BUILTIN_EQUIPMENT_TEMPLATES) {
+    if (!tpl.modelFile) continue;
+    assert.ok(
+      fs.existsSync(path.join(MODELS_DIR, tpl.modelFile)),
+      `Template ${tpl.id} references missing modelFile: ${tpl.modelFile}`
+    );
+  }
+});

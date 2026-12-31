@@ -322,6 +322,19 @@ export interface LayoutObject {
   customModel?: CustomMachineModelSpec;
 }
 
+export interface EquipmentModelManifestMeta {
+  /** Source path inside branch `model-library/manifest.json` */
+  manifestPath: string;
+  category: string;
+  subcategory: string;
+  /** Uniform scale factor from manifest.json (`null` when model is already real-world or fitted to layout dims) */
+  scaleFactor: number | null;
+  /** Lowest vertex Y from manifest.json (negative values require lifting by `-minY`) */
+  minY: number;
+  /** Raw world-space bounding box in meters from manifest.json */
+  dimensionsM: { x: number; y: number; z: number };
+}
+
 export interface EquipmentTemplate {
   id: string;
   name: string;
@@ -333,6 +346,10 @@ export interface EquipmentTemplate {
   defaultClearanceM: number;
   defaultOperations: OperationalProps;
   defaultColor: string;
+  /** Optional CC0 glTF 2.0 binary (.glb) filename in `public/models/` (pure 3D visual layer; never changes footprint/collision) */
+  modelFile?: string;
+  /** Optional manifest.json metadata (`scale_factor`, `min_y`, `category/subcategory`) for floor-aligned 3D rendering */
+  modelManifest?: EquipmentModelManifestMeta;
 }
 
 export type ProductModelShape =

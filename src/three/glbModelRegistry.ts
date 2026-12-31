@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { BUILTIN_EQUIPMENT_TEMPLATES } from '../data/equipmentCatalog';
 import type {
   Dimensions3D,
   EquipmentCategory,
+  EquipmentTemplate,
   LayoutObject,
   WorkerRuntimeStatus,
 } from '../types/project';
@@ -13,10 +15,12 @@ import type {
  *
  * STRICT DATA SAFETY CONTRACT:
  * - Pure rendering layer only: NEVER mutates `ProjectData`, `LayoutObject`, `WorkerDefinition`,
- *   or persisted storage schemas.
- * - Every GLB is keyed strictly to an EXISTING `EquipmentCategory` string.
- * - Models are scaled UNIFORMLY (never single-axis stretched) and floor-lifted using their
- *   true bounding-box `min.y` so every machine and worker stands cleanly on `y = 0.000m`.
+ *   footprint dimensions, clearance, collision data, or persisted storage schemas.
+ * - Equipment GLB bindings are derived directly from `EquipmentTemplate.modelFile` and
+ *   `EquipmentTemplate.modelManifest` (`manifest.json` on branch `model-library`).
+ * - Templates without a `modelFile` return `null` and render procedurally unchanged.
+ * - Models are scaled UNIFORMLY (honoring `scale_factor` & layout dimensions), lifted by `min_y`
+ *   so their lowest vertex stands at `y = 0.000m`, and cached once per file URL across all instances.
  */
 
 export interface GlbAssetSpec {
@@ -32,6 +36,12 @@ export interface GlbAssetSpec {
   baseYawDeg?: number;
   /** Maximum conveyor length (m) for GLB tiling before falling back to procedural belt */
   maxTileLengthM?: number;
+  /** Optional manifest metadata from `model-library/manifest.json` */
+  manifestPath?: string;
+  manifestCategory?: string;
+  manifestSubcategory?: string;
+  scaleFactor?: number | null;
+  manifestMinY?: number;
 }
 
 export interface WorkerGlbSpec {
@@ -45,185 +55,47 @@ export interface WorkerGlbSpec {
   workClip?: string;
 }
 
+function specFromTemplate(tpl: EquipmentTemplate): GlbAssetSpec | null {
+  if (!tpl.modelFile) return null;
+  const isConveyor = tpl.kind === 'conveyor';
+  return {
+    file: tpl.modelFile,
+    label: tpl.name,
+    license: 'CC0-1.0',
+    tilingMode: isConveyor ? 'tile_x' : 'single',
+    maxTileLengthM: isConveyor ? 18 : undefined,
+    manifestPath: tpl.modelManifest?.manifestPath,
+    manifestCategory: tpl.modelManifest?.category,
+    manifestSubcategory: tpl.modelManifest?.subcategory,
+    scaleFactor: tpl.modelManifest?.scaleFactor ?? null,
+    manifestMinY: tpl.modelManifest?.minY,
+  };
+}
+
 /**
- * Curated mapping from EXISTING `EquipmentCategory` strings to verified CC0 1.0 `.glb` files
- * extracted from the repository's `model-library` branch into `public/models/`.
- *
- * Categories without a dedicated realistic GLB (e.g. paint booths, filling/labeling/packaging
- * specialized machines, incline conveyors) intentionally remain unmapped so they render with
- * their rich procedural 3D meshes instead of a mismatched placeholder.
+ * Equipment GLB catalog derived directly from `BUILTIN_EQUIPMENT_TEMPLATES` (`equipmentCatalog.ts`)
+ * so `EquipmentTemplate.modelFile` is the single source of truth.
  */
-export const EQUIPMENT_GLB_CATALOG: Partial<Record<EquipmentCategory, GlbAssetSpec>> = {
-  // Heavy Manufacturing & Forming
-  injection_molding: {
-    file: 'injection-moulding-250t.glb',
-    label: 'Injection Moulding Machine 250T',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  hydraulic_press: {
-    file: 'hydraulic-press.glb',
-    label: 'Industrial Hydraulic Press',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  cnc_machine: {
-    file: 'cnc-milling-machine.glb',
-    label: 'CNC Milling Center',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  laser_cutter: {
-    file: 'cnc-milling-machine.glb',
-    label: 'Precision CNC / Laser Center',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  cutting_machine: {
-    file: 'metal-lathe-machine.glb',
-    label: 'Metal Cutting & Lathe Machine',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
+export const EQUIPMENT_GLB_CATALOG: Partial<Record<EquipmentCategory, GlbAssetSpec>> = (() => {
+  const map: Partial<Record<EquipmentCategory, GlbAssetSpec>> = {};
+  for (const tpl of BUILTIN_EQUIPMENT_TEMPLATES) {
+    const spec = specFromTemplate(tpl);
+    if (spec && !map[tpl.category]) {
+      map[tpl.category] = spec;
+    }
+  }
+  return map;
+})();
 
-  // Robotics, Welding & Testing
-  welding_machine: {
-    file: 'welding-robot-arm.glb',
-    label: 'Industrial Welding Robot Arm',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  palletizer_robot: {
-    file: 'industrial-robot-arm.glb',
-    label: '6-Axis Palletizer Robot Arm',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  testing_machine: {
-    file: 'collaborative-robot-arm.glb',
-    label: 'Automated Test & Inspection Cell',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-
-  // Assembly & Workstations
-  assembly_table: {
-    file: 'wooden-workbench.glb',
-    label: 'Industrial Assembly Workbench',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  workstation: {
-    file: 'wooden-workbench.glb',
-    label: 'Operator Workstation Bench',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-
-  // Conveyors (tiled uniformly end-to-end up to 18m; ultra-long shared lines stay crisp procedural)
-  conveyor_belt: {
-    file: 'conveyor-belt.glb',
-    label: 'Belt Conveyor Module',
-    license: 'CC0-1.0',
-    tilingMode: 'tile_x',
-    maxTileLengthM: 18,
-  },
-  roller_conveyor: {
-    file: 'straight-roller-conveyor.glb',
-    label: 'Straight Roller Conveyor',
-    license: 'CC0-1.0',
-    tilingMode: 'tile_x',
-    maxTileLengthM: 18,
-  },
-  pallet_conveyor: {
-    file: 'straight-roller-conveyor.glb',
-    label: 'Heavy Pallet Roller Conveyor',
-    license: 'CC0-1.0',
-    tilingMode: 'tile_x',
-    maxTileLengthM: 18,
-  },
-
-  // Storage, Buffers & Carts
-  storage_rack: {
-    file: 'warehouse-pallet-rack.glb',
-    label: 'Warehouse Pallet Rack',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  buffer: {
-    file: 'industrial-steel-shelving.glb',
-    label: 'Industrial Buffer Shelving',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  material_handling: {
-    file: 'industrial-storage-cart.glb',
-    label: 'Industrial Material Handling Cart',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-
-  // Vehicles & Intralogistics
-  agv_cart: {
-    file: 'pallet-jack-agv.glb',
-    label: 'Autonomous Pallet Jack AGV',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  forklift: {
-    file: 'forklift.glb',
-    label: 'Counterbalance Forklift',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_jack: {
-    file: 'pallet-jack.glb',
-    label: 'Manual Hydraulic Pallet Jack',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-
-  // Pallets
-  pallet_wood_euro: {
-    file: 'wooden-pallet.glb',
-    label: 'Euro Wooden Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_wood_std: {
-    file: 'wooden-pallet.glb',
-    label: 'Standard Wooden Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_wood_heavy: {
-    file: 'wooden-pallet.glb',
-    label: 'Heavy Duty Wooden Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_plastic_euro: {
-    file: 'wooden-pallet.glb',
-    label: 'Euro Industrial Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_plastic_heavy: {
-    file: 'wooden-pallet.glb',
-    label: 'Heavy Industrial Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-  pallet_plastic_compact: {
-    file: 'wooden-pallet.glb',
-    label: 'Compact Industrial Pallet',
-    license: 'CC0-1.0',
-    tilingMode: 'single',
-  },
-};
+const BUILTIN_TEMPLATE_BY_ID = new Map<string, EquipmentTemplate>(
+  BUILTIN_EQUIPMENT_TEMPLATES.map((t) => [t.id, t])
+);
+const BUILTIN_TEMPLATE_BY_CATEGORY = new Map<EquipmentCategory, EquipmentTemplate>(
+  BUILTIN_EQUIPMENT_TEMPLATES.map((t) => [t.category, t])
+);
 
 /**
- * Curated realistic PBR-textured CC0 1.0 industrial worker characters (models/15-people).
+ * Curated realistic PBR-textured CC0 1.0 industrial worker characters (`models/15-people`).
  * Each model is authored facing +Z, so `baseYawDeg: 180` rotates workers to face -Z (toward their
  * assigned machine/line rather than away toward the south camera) when `rotationDeg === 0`.
  */
@@ -254,12 +126,10 @@ export const WORKER_GLB_CATALOG: readonly WorkerGlbSpec[] = [
   },
 ];
 
-/** Complete deduplicated list of all 21 curated `.glb` assets expected in `public/models/`. */
+/** Complete deduplicated list of all curated `.glb` assets expected in `public/models/`. */
 export const ALL_CURATED_GLB_FILES: readonly string[] = Array.from(
   new Set([
-    ...Object.values(EQUIPMENT_GLB_CATALOG)
-      .filter((s): s is GlbAssetSpec => Boolean(s))
-      .map((s) => s.file),
+    ...BUILTIN_EQUIPMENT_TEMPLATES.map((t) => t.modelFile).filter((f): f is string => Boolean(f)),
     ...WORKER_GLB_CATALOG.map((w) => w.file),
   ])
 ).sort();
@@ -278,16 +148,42 @@ export function resolveGlbModelUrl(filename: string, baseUrl?: string): string {
 }
 
 /**
- * Returns the GLB asset spec for a `LayoutObject`, or `null` when procedural/custom rendering
- * should be preserved:
+ * Resolves the `EquipmentTemplate` for a `LayoutObject`:
+ * 1. Exact `templateId` match (custom templates first, then built-in catalog)
+ * 2. Fallback to `category` match in built-in catalog (supports legacy/CAD-imported projects)
+ */
+export function resolveTemplateForObject(
+  obj: LayoutObject,
+  customTemplates?: readonly EquipmentTemplate[]
+): EquipmentTemplate | undefined {
+  if (customTemplates && obj.templateId) {
+    const customMatch = customTemplates.find((t) => t.id === obj.templateId);
+    if (customMatch) return customMatch;
+  }
+  if (obj.templateId) {
+    const byId = BUILTIN_TEMPLATE_BY_ID.get(obj.templateId);
+    if (byId) return byId;
+  }
+  return BUILTIN_TEMPLATE_BY_CATEGORY.get(obj.category);
+}
+
+/**
+ * Returns the GLB asset spec for a `LayoutObject` from its `EquipmentTemplate.modelFile`, or `null`
+ * when procedural/custom rendering must be used:
  * - Objects with a user-created Photo-to-3D `customModel` ALWAYS keep their custom model.
+ * - Templates with no `modelFile` ALWAYS render procedurally unchanged.
  * - Ultra-long conveyors (`length > maxTileLengthM`, default 18m) keep crisp procedural belts.
  */
-export function getGlbSpecForEquipment(obj: LayoutObject): GlbAssetSpec | null {
+export function getGlbSpecForEquipment(
+  obj: LayoutObject,
+  customTemplates?: readonly EquipmentTemplate[]
+): GlbAssetSpec | null {
   if (obj.customModel && (obj.customModel.parts?.length || obj.customModel.referencePhotoDataUrl)) {
     return null;
   }
-  const spec = EQUIPMENT_GLB_CATALOG[obj.category];
+  const tpl = resolveTemplateForObject(obj, customTemplates);
+  if (!tpl?.modelFile) return null;
+  const spec = specFromTemplate(tpl);
   if (!spec) return null;
   if (spec.tilingMode === 'tile_x') {
     const maxLen = spec.maxTileLengthM ?? 18;
@@ -316,10 +212,14 @@ export interface UniformFloorFitResult {
   yawRad: number;
   /** Local X offset centering the scaled & rotated model at x = 0. */
   offsetX: number;
-  /** Local Y offset lifting the lowest vertex (`rawMin.y`) to exact y = 0.000m. */
+  /** Local Y offset lifting the lowest vertex (`min_y`) to exact y = 0.000m. */
   offsetY: number;
   /** Local Z offset centering the scaled & rotated model at z = 0. */
   offsetZ: number;
+  /** Fitted length along local X in meters after uniform scaling. */
+  fittedLengthM: number;
+  /** Fitted width along local Z in meters after uniform scaling. */
+  fittedWidthM: number;
   /** Fitted height in meters after uniform scaling (used to position status beacons above roof). */
   fittedHeightM: number;
   /** Number of end-to-end tiles along X (1 for standard machines; >=1 for tiled conveyors). */
@@ -330,18 +230,40 @@ export interface UniformFloorFitResult {
 
 /**
  * Pure math helper computing a strictly UNIFORM scale, auto-axis horizontal alignment,
- * horizontal centering, exact floor-lift (`y_min = 0.000m`), and optional end-to-end X tiling
+ * horizontal centering, exact `min_y` floor-lift (`y_min = 0.000m`), and optional end-to-end X tiling
  * for any GLB bounding box against target `Dimensions3D` (`length` along X, `width` along Z, `height` along Y).
+ *
+ * Honors `manifestScaleFactor` when provided: applies `scale_factor` to normalize raw model units
+ * first, then scales uniformly to fit the layout footprint `L × W` so large equipment (such as a
+ * 14 m injection moulding machine) renders at its true layout size while standing cleanly on `y = 0`.
  */
 export function computeUniformFloorFit(
   rawMin: Vec3Like,
   rawMax: Vec3Like,
   targetDims: Dimensions3D,
-  opts?: { tileAlongX?: boolean; maxTiles?: number }
+  opts?: {
+    tileAlongX?: boolean;
+    maxTiles?: number;
+    manifestScaleFactor?: number | null;
+    manifestMinY?: number;
+  }
 ): UniformFloorFitResult {
-  const rawX = Math.max(1e-4, rawMax.x - rawMin.x);
-  const rawY = Math.max(1e-4, rawMax.y - rawMin.y);
-  const rawZ = Math.max(1e-4, rawMax.z - rawMin.z);
+  const sf =
+    opts?.manifestScaleFactor && Number.isFinite(opts.manifestScaleFactor) && opts.manifestScaleFactor > 0
+      ? opts.manifestScaleFactor
+      : 1;
+
+  // Apply manifest scale_factor first to get real-world normalized coordinates
+  const normMinX = rawMin.x * sf;
+  const normMaxX = rawMax.x * sf;
+  const normMinY = (Number.isFinite(rawMin.y) ? rawMin.y : opts?.manifestMinY ?? 0) * sf;
+  const normMaxY = rawMax.y * sf;
+  const normMinZ = rawMin.z * sf;
+  const normMaxZ = rawMax.z * sf;
+
+  const rawX = Math.max(1e-4, normMaxX - normMinX);
+  const rawY = Math.max(1e-4, normMaxY - normMinY);
+  const rawZ = Math.max(1e-4, normMaxZ - normMinZ);
 
   const targetL = Math.max(0.2, targetDims.length || 1);
   const targetW = Math.max(0.2, targetDims.width || 1);
@@ -361,14 +283,14 @@ export function computeUniformFloorFit(
   const alignedX = shouldRotate90 ? rawZ : rawX;
   const alignedZ = shouldRotate90 ? rawX : rawZ;
 
-  const rawCenterX = (rawMin.x + rawMax.x) * 0.5;
-  const rawCenterZ = (rawMin.z + rawMax.z) * 0.5;
+  const rawCenterX = (normMinX + normMaxX) * 0.5;
+  const rawCenterZ = (normMinZ + normMaxZ) * 0.5;
 
   // Under rotation around Y by +PI/2: (x', z') = (z, -x)
   const rotatedCenterX = shouldRotate90 ? rawCenterZ : rawCenterX;
   const rotatedCenterZ = shouldRotate90 ? -rawCenterX : rawCenterZ;
 
-  let scale: number;
+  let fitScale: number;
   let tileCount = 1;
   let tileStepX = 0;
 
@@ -381,34 +303,42 @@ export function computeUniformFloorFit(
       tileCount = Math.max(1, Math.min(maxTiles, Math.round(targetL / singleTileLen)));
       const perTileBudgetL = targetL / tileCount;
       // Keep uniform scale so tiles fit cleanly inside L without overlapping or stretching
-      scale = Math.min(crossScale, perTileBudgetL / alignedX);
-      tileStepX = alignedX * scale;
+      fitScale = Math.min(crossScale, perTileBudgetL / alignedX);
+      tileStepX = alignedX * fitScale;
     } else {
-      scale = Math.min(targetL / alignedX, targetW / alignedZ, targetH / rawY);
+      fitScale = Math.min(targetL / alignedX, targetW / alignedZ, targetH / rawY);
       tileCount = 1;
       tileStepX = 0;
     }
   } else {
-    // Standard single machine: fit strictly within L × W footprint and allow up to 1.15× target height
-    // so realistic tall presses / robots keep true proportions while never spilling into aisles
-    scale = Math.min(targetL / alignedX, targetW / alignedZ, (targetH * 1.15) / rawY);
+    // Fit strictly within the layout L × W footprint so machines never spill into aisles or clearance,
+    // while giving tall industrial hoppers/presses a proportional height budget so long machines
+    // (e.g. a 14 m injection moulder) keep their full layout length.
+    const footprintScale = Math.min(targetL / alignedX, targetW / alignedZ);
+    const heightBudget = Math.max(targetH * 1.45, Math.min(targetL, targetW) * 1.5);
+    const heightCapScale = heightBudget / rawY;
+    fitScale = Math.min(footprintScale, heightCapScale);
   }
 
-  scale = Math.max(0.01, Math.min(50, Number.isFinite(scale) ? scale : 1));
+  // Final uniform scale applied directly to raw GLB vertices = sf * fitScale
+  const totalScale = Math.max(0.01, Math.min(50, Number.isFinite(sf * fitScale) ? sf * fitScale : 1));
+  const effFitScale = totalScale / sf;
 
   return {
-    scale,
+    scale: totalScale,
     yawRad,
-    offsetX: -rotatedCenterX * scale,
-    offsetY: -rawMin.y * scale,
-    offsetZ: -rotatedCenterZ * scale,
-    fittedHeightM: rawY * scale,
+    offsetX: -rotatedCenterX * effFitScale,
+    offsetY: -normMinY * effFitScale,
+    offsetZ: -rotatedCenterZ * effFitScale,
+    fittedLengthM: alignedX * effFitScale,
+    fittedWidthM: alignedZ * effFitScale,
+    fittedHeightM: rawY * effFitScale,
     tileCount,
     tileStepX,
   };
 }
 
-// ─── Runtime GLTF Singleton Loader & Cache ────────────────────────────────────
+// ─── Runtime GLTF Singleton Loader & Per-File Cache ───────────────────────────
 
 let sharedLoader: GLTFLoader | null = null;
 const gltfCache = new Map<string, Promise<GLTF>>();
@@ -421,8 +351,8 @@ function getLoader(): GLTFLoader {
 }
 
 /**
- * Loads and caches a parsed `GLTF` once per URL so dozens of identical machines share the same
- * GPU geometries and textures with only one network fetch.
+ * Loads and caches a parsed `GLTF` strictly ONCE per file URL so 36+ identical machines
+ * in one factory trigger only a single network fetch & parse and share GPU geometries/textures.
  */
 export function loadCachedGltf(url: string): Promise<GLTF> {
   const existing = gltfCache.get(url);
@@ -455,30 +385,45 @@ export function loadCachedGltf(url: string): Promise<GLTF> {
   return promise;
 }
 
+export function getGltfCacheEntryCount(): number {
+  return gltfCache.size;
+}
+
 /**
  * Clones a cached GLTF scene with shared geometries/textures and per-instance cloned materials
  * (so heatmap tinting or hover effects on one machine never bleed onto sibling instances).
  */
-function cloneGltfSceneForInstance(source: THREE.Object3D): THREE.Object3D {
+function cloneGltfSceneForInstance(source: THREE.Object3D, isSoftwareGl = false): THREE.Object3D {
   const cloned = source.clone(true);
   cloned.traverse((child) => {
     const mesh = child as THREE.Mesh;
     if (!mesh.isMesh) return;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.castShadow = !isSoftwareGl;
+    mesh.receiveShadow = !isSoftwareGl;
     if (mesh.geometry) {
       mesh.geometry.userData.sharedGlbAsset = true;
     }
     if (Array.isArray(mesh.material)) {
-      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
+      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
     } else if (mesh.material) {
-      mesh.material = prepareInstanceMaterial(mesh.material);
+      mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
     }
   });
   return cloned;
 }
 
-function prepareInstanceMaterial(src: THREE.Material): THREE.Material {
+function prepareInstanceMaterial(src: THREE.Material, isSoftwareGl = false): THREE.Material {
+  if (isSoftwareGl && src instanceof THREE.MeshStandardMaterial) {
+    // Preserve exact real GLB diffuse color & texture on CPU Software GL (SwiftShader)
+    // without expensive per-pixel Cook-Torrance PBR + normal/roughness sampling.
+    return new THREE.MeshLambertMaterial({
+      color: src.color.clone(),
+      map: src.map ?? null,
+      transparent: src.transparent,
+      opacity: src.opacity,
+      side: src.side,
+    });
+  }
   const cloned = src.clone();
   if (cloned instanceof THREE.MeshStandardMaterial) {
     cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 1.15);
@@ -488,12 +433,14 @@ function prepareInstanceMaterial(src: THREE.Material): THREE.Material {
 
 /**
  * Builds a properly scaled, floor-aligned (`y_min = 0.000m`) 3D equipment visual group
- * from a loaded CC0 `.glb` asset, preserving the object's exact footprint & orientation.
+ * from a loaded CC0 `.glb` asset, applying the template manifest's `scale_factor` and `min_y`
+ * without altering the layout object's footprint, clearance, or collision data.
  */
 export function buildGlbEquipmentVisual(
   obj: LayoutObject,
   gltf: GLTF,
-  spec: GlbAssetSpec
+  spec: GlbAssetSpec,
+  isSoftwareGl = false
 ): THREE.Group {
   const root = new THREE.Group();
   root.name = '__visual_slot';
@@ -509,7 +456,9 @@ export function buildGlbEquipmentVisual(
 
   const fit = computeUniformFloorFit(rawBox.min, rawBox.max, obj.geometry.dimensions, {
     tileAlongX: spec.tilingMode === 'tile_x',
-    maxTiles: 8,
+    maxTiles: isSoftwareGl ? 3 : 8,
+    manifestScaleFactor: spec.scaleFactor,
+    manifestMinY: spec.manifestMinY,
   });
 
   const baseYawRad = ((spec.baseYawDeg ?? 0) * Math.PI) / 180;
@@ -519,7 +468,7 @@ export function buildGlbEquipmentVisual(
     const totalSpan = (fit.tileCount - 1) * fit.tileStepX;
     for (let i = 0; i < fit.tileCount; i++) {
       const tileWrapper = new THREE.Group();
-      const instance = cloneGltfSceneForInstance(gltf.scene);
+      const instance = cloneGltfSceneForInstance(gltf.scene, isSoftwareGl);
       instance.scale.setScalar(fit.scale);
       instance.rotation.y = totalYawRad;
       instance.position.set(fit.offsetX, fit.offsetY, fit.offsetZ);
@@ -528,13 +477,15 @@ export function buildGlbEquipmentVisual(
       root.add(tileWrapper);
     }
   } else {
-    const instance = cloneGltfSceneForInstance(gltf.scene);
+    const instance = cloneGltfSceneForInstance(gltf.scene, isSoftwareGl);
     instance.scale.setScalar(fit.scale);
     instance.rotation.y = totalYawRad;
     instance.position.set(fit.offsetX, fit.offsetY, fit.offsetZ);
     root.add(instance);
   }
 
+  root.userData.fittedLengthM = fit.fittedLengthM;
+  root.userData.fittedWidthM = fit.fittedWidthM;
   root.userData.fittedHeightM = fit.fittedHeightM;
   root.userData.glbFile = spec.file;
   root.userData.isGlbAsset = true;
@@ -555,26 +506,29 @@ export interface GlbWorkerInstance {
 export function buildGlbWorkerVisual(
   gltf: GLTF,
   spec: WorkerGlbSpec,
-  targetHeightM = 1.75
+  targetHeightM = 1.75,
+  isSoftwareGl = false
 ): GlbWorkerInstance {
   const root = new THREE.Group();
   root.name = '__visual_slot';
 
   const hasClips = (gltf.animations?.length ?? 0) > 0;
-  const cloned = hasClips ? SkeletonUtils.clone(gltf.scene) : cloneGltfSceneForInstance(gltf.scene);
+  const cloned = hasClips
+    ? SkeletonUtils.clone(gltf.scene)
+    : cloneGltfSceneForInstance(gltf.scene, isSoftwareGl);
   if (hasClips) {
     cloned.traverse((child) => {
       const mesh = child as THREE.Mesh;
       if (!mesh.isMesh) return;
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
+      mesh.castShadow = !isSoftwareGl;
+      mesh.receiveShadow = !isSoftwareGl;
       if (mesh.geometry) {
         mesh.geometry.userData.sharedGlbAsset = true;
       }
       if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
+        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
       } else if (mesh.material) {
-        mesh.material = prepareInstanceMaterial(mesh.material);
+        mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
       }
     });
   }
