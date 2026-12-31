@@ -1,4 +1,5 @@
 import type { LayoutObject, ProjectData } from '../types/project';
+import type { CaptureLightingMode } from './factoryRenderStudio';
 
 export type PhotoResolutionId = 'hd_1080p' | 'qhd_2k' | 'uhd_4k';
 export type PhotoAspectRatioId = 'viewport' | '16:9' | '21:9' | '4:3' | '1:1';
@@ -17,6 +18,7 @@ export interface PhotoExportOptions {
   resolution: PhotoResolutionId;
   aspectRatio: PhotoAspectRatioId;
   format: PhotoFormatId;
+  lightingMode: CaptureLightingMode;
   cinemaLetterbox: boolean;
   includeWatermark: boolean;
   hideGridAndZones: boolean;
@@ -28,6 +30,7 @@ export interface VideoExportOptions {
   fps: VideoFpsOption;
   durationSec: number;
   bitrateMbps: number;
+  lightingMode: CaptureLightingMode;
   cinemaLetterbox: boolean;
   includeWatermark: boolean;
   autoRunSimulation: boolean;
@@ -38,6 +41,7 @@ export const DEFAULT_PHOTO_OPTIONS: PhotoExportOptions = {
   resolution: 'qhd_2k',
   aspectRatio: '16:9',
   format: 'png',
+  lightingMode: 'clean_studio',
   cinemaLetterbox: false,
   includeWatermark: false,
   hideGridAndZones: true,
@@ -49,6 +53,7 @@ export const DEFAULT_VIDEO_OPTIONS: VideoExportOptions = {
   fps: 30,
   durationSec: 10,
   bitrateMbps: 30,
+  lightingMode: 'clean_studio',
   cinemaLetterbox: false,
   includeWatermark: false,
   autoRunSimulation: true,
@@ -77,7 +82,7 @@ export const RECOMMENDED_VIDEO_BITRATE_MBPS: Record<VideoResolutionId, number> =
 };
 
 /**
- * Resolves MediaRecorder `videoBitsPerSecond`, enforcing broadcast-grade bitrate floors
+ * Resolves target `videoBitsPerSecond`, enforcing broadcast-grade bitrate floors
  * (30 Mbps floor at 1080p, 60–80 Mbps target at 4K) while capping safely at 80 Mbps.
  */
 export function resolveVideoBitrateBps(
@@ -101,6 +106,12 @@ export interface VideoCaptureTelemetry {
   effectiveFps: number;
   meanIntervalMs: number;
   intervalVariancePct: number;
+  encoderBackend?: 'webcodecs_mp4' | 'webcodecs_webm' | 'mediarecorder';
+  codec?: string;
+  actualBitrateMbps?: number;
+  fileSizeBytes?: number;
+  wallElapsedSec?: number;
+  lightingMode?: CaptureLightingMode;
 }
 
 /**

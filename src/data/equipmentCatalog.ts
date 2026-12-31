@@ -1,147 +1,64 @@
 import { EquipmentModelManifestMeta, EquipmentTemplate } from '../types/project';
+import modelsManifest from './modelsManifest.json';
+
+interface RawManifestEntry {
+  id: string;
+  path: string;
+  upstream_path?: string;
+  name: string;
+  category: string;
+  subcategory: string;
+  dimensions_m: { x: number; y: number; z: number };
+  min_y: number;
+  scale_status: 'real' | 'needs-scale' | 'unverified';
+  scale_factor: number | null;
+}
+
+const MANIFEST_BY_ID = new Map<string, RawManifestEntry>(
+  (modelsManifest.models as RawManifestEntry[]).map((m) => [m.id, m])
+);
+
+function manifestMeta(id: string): EquipmentModelManifestMeta {
+  const entry = MANIFEST_BY_ID.get(id);
+  if (!entry) {
+    throw new Error(`[MK-LineSim] Model manifest entry "${id}" not found in modelsManifest.json`);
+  }
+  return {
+    manifestPath: entry.path,
+    upstreamManifestPath: entry.upstream_path,
+    category: entry.category,
+    subcategory: entry.subcategory,
+    scaleStatus: entry.scale_status,
+    scaleFactor: entry.scale_factor,
+    minY: entry.min_y,
+    dimensionsM: { ...entry.dimensions_m },
+  };
+}
 
 /**
- * Indexed CC0 1.0 model metadata sourced directly from branch `model-library/manifest.json`.
- * Pure 3D rendering layer: supplies `scale_factor`, `min_y`, and `category/subcategory`
- * without altering any template footprint, clearance, or collision properties.
+ * Indexed CC0 1.0 model metadata sourced directly from `modelsManifest.json` (identical to
+ * `public/models/manifest.json`). Every `manifestPath` is the exact deployed relative path
+ * (e.g. `models/injection-moulding-250t.glb`) so a moved file can never 404.
+ * Pure 3D rendering layer: never alters template footprint, clearance, or collision properties.
  */
 const MODEL_MANIFEST_INDEX = {
-  injectionMoulding: {
-    manifestPath: 'models/01-production-machines/extras-injection-moulding-machine-250t.glb',
-    category: 'production-machines',
-    subcategory: 'injection-moulding',
-    scaleFactor: null,
-    minY: 0,
-    dimensionsM: { x: 8.7, y: 3.61, z: 2.702 },
-  },
-  hydraulicPress: {
-    manifestPath: 'models/01-production-machines/extras-hydraulic-press.glb',
-    category: 'production-machines',
-    subcategory: 'presses',
-    scaleFactor: null,
-    minY: -0.947,
-    dimensionsM: { x: 0.979, y: 1.898, z: 0.59 },
-  },
-  cncMilling: {
-    manifestPath: 'models/01-production-machines/cnc-milling-machine.glb',
-    category: 'production-machines',
-    subcategory: 'machines',
-    scaleFactor: null,
-    minY: -0.969,
-    dimensionsM: { x: 1.711, y: 1.927, z: 1.607 },
-  },
-  metalLathe: {
-    manifestPath: 'models/01-production-machines/metal-lathe-machine.glb',
-    category: 'production-machines',
-    subcategory: 'machines',
-    scaleFactor: null,
-    minY: -0.665,
-    dimensionsM: { x: 1.882, y: 1.341, z: 0.605 },
-  },
-  weldingRobot: {
-    manifestPath: 'models/02-conveyors-and-robots/welding-robot-arm.glb',
-    category: 'conveyors-and-robots',
-    subcategory: 'robots',
-    scaleFactor: null,
-    minY: -0.946,
-    dimensionsM: { x: 0.762, y: 1.899, z: 1.607 },
-  },
-  palletizerRobot: {
-    manifestPath: 'models/02-conveyors-and-robots/industrial-robot-arm.glb',
-    category: 'conveyors-and-robots',
-    subcategory: 'robots',
-    scaleFactor: null,
-    minY: -0.921,
-    dimensionsM: { x: 1.896, y: 1.845, z: 1.731 },
-  },
-  collaborativeRobot: {
-    manifestPath: 'models/02-conveyors-and-robots/collaborative-robot-arm.glb',
-    category: 'conveyors-and-robots',
-    subcategory: 'robots',
-    scaleFactor: null,
-    minY: -0.953,
-    dimensionsM: { x: 1.022, y: 1.901, z: 1.542 },
-  },
-  conveyorBelt: {
-    manifestPath: 'models/02-conveyors-and-robots/conveyor-belt.glb',
-    category: 'conveyors-and-robots',
-    subcategory: 'conveyors',
-    scaleFactor: null,
-    minY: -0.378,
-    dimensionsM: { x: 1.903, y: 0.759, z: 0.636 },
-  },
-  rollerConveyor: {
-    manifestPath: 'models/02-conveyors-and-robots/innerscene-straight-roller-conveyor.glb',
-    category: 'conveyors-and-robots',
-    subcategory: 'conveyors',
-    scaleFactor: null,
-    minY: 0,
-    dimensionsM: { x: 3.0, y: 1.101, z: 0.809 },
-  },
-  workbench: {
-    manifestPath: 'models/12-workbenches-and-storage/wooden-workbench.glb',
-    category: 'workbenches-and-storage',
-    subcategory: 'workbenches',
-    scaleFactor: null,
-    minY: -0.951,
-    dimensionsM: { x: 1.906, y: 1.901, z: 1.287 },
-  },
-  storageRack: {
-    manifestPath: 'models/03-material-handling/warehouse-pallet-rack.glb',
-    category: 'material-handling',
-    subcategory: 'racking-and-shelving',
-    scaleFactor: 0.602,
-    minY: -0.968,
-    dimensionsM: { x: 1.289, y: 1.912, z: 0.561 },
-  },
-  bufferShelving: {
-    manifestPath: 'models/03-material-handling/industrial-steel-shelving.glb',
-    category: 'material-handling',
-    subcategory: 'racking-and-shelving',
-    scaleFactor: null,
-    minY: 0,
-    dimensionsM: { x: 0.974, y: 1.9, z: 0.446 },
-  },
-  storageCart: {
-    manifestPath: 'models/03-material-handling/industrial-storage-cart.glb',
-    category: 'material-handling',
-    subcategory: 'trucks-and-carts',
-    scaleFactor: null,
-    minY: 0.002,
-    dimensionsM: { x: 1.603, y: 1.377, z: 1.103 },
-  },
-  agvPalletJack: {
-    manifestPath: 'models/03-material-handling/innerscene-pallet-jack-agv.glb',
-    category: 'material-handling',
-    subcategory: 'trucks-and-carts',
-    scaleFactor: null,
-    minY: 0,
-    dimensionsM: { x: 0.763, y: 1.486, z: 1.83 },
-  },
-  forklift: {
-    manifestPath: 'models/03-material-handling/forklift.glb',
-    category: 'material-handling',
-    subcategory: 'trucks-and-carts',
-    scaleFactor: null,
-    minY: -0.713,
-    dimensionsM: { x: 0.73, y: 1.421, z: 1.899 },
-  },
-  palletJack: {
-    manifestPath: 'models/03-material-handling/pallet-jack.glb',
-    category: 'material-handling',
-    subcategory: 'pallets',
-    scaleFactor: null,
-    minY: -0.957,
-    dimensionsM: { x: 0.822, y: 1.907, z: 1.778 },
-  },
-  woodenPallet: {
-    manifestPath: 'models/03-material-handling/wooden-pallet.glb',
-    category: 'material-handling',
-    subcategory: 'pallets',
-    scaleFactor: 0.602,
-    minY: -0.161,
-    dimensionsM: { x: 1.909, y: 0.325, z: 1.675 },
-  },
+  injectionMoulding: manifestMeta('injection-moulding-250t'),
+  hydraulicPress: manifestMeta('hydraulic-press'),
+  cncMilling: manifestMeta('cnc-milling-machine'),
+  metalLathe: manifestMeta('metal-lathe-machine'),
+  weldingRobot: manifestMeta('welding-robot-arm'),
+  palletizerRobot: manifestMeta('industrial-robot-arm'),
+  collaborativeRobot: manifestMeta('collaborative-robot-arm'),
+  conveyorBelt: manifestMeta('conveyor-belt'),
+  rollerConveyor: manifestMeta('straight-roller-conveyor'),
+  workbench: manifestMeta('wooden-workbench'),
+  storageRack: manifestMeta('warehouse-pallet-rack'),
+  bufferShelving: manifestMeta('industrial-steel-shelving'),
+  storageCart: manifestMeta('industrial-storage-cart'),
+  agvPalletJack: manifestMeta('pallet-jack-agv'),
+  forklift: manifestMeta('forklift'),
+  palletJack: manifestMeta('pallet-jack'),
+  woodenPallet: manifestMeta('wooden-pallet'),
 } satisfies Record<string, EquipmentModelManifestMeta>;
 
 export const BUILTIN_EQUIPMENT_TEMPLATES: EquipmentTemplate[] = [

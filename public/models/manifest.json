@@ -1,0 +1,450 @@
+{
+  "schema_version": 1,
+  "units": "metres",
+  "generated": "2026-12-31",
+  "note": "Deployed CC0 1.0 glTF 2.0 binary (.glb) asset manifest for MK-LineSim. Every path resolves directly under the site base URL with zero 404s.",
+  "count": 21,
+  "models": [
+    {
+      "id": "cnc-milling-machine",
+      "path": "models/cnc-milling-machine.glb",
+      "upstream_path": "models/01-production-machines/cnc-milling-machine.glb",
+      "name": "Cnc Milling Machine",
+      "category": "production-machines",
+      "subcategory": "machines",
+      "dimensions_m": {
+        "x": 1.711,
+        "y": 1.927,
+        "z": 1.607
+      },
+      "min_y": -0.969,
+      "triangles": 19360,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1413.7
+    },
+    {
+      "id": "collaborative-robot-arm",
+      "path": "models/collaborative-robot-arm.glb",
+      "upstream_path": "models/02-conveyors-and-robots/collaborative-robot-arm.glb",
+      "name": "Collaborative Robot Arm",
+      "category": "conveyors-and-robots",
+      "subcategory": "robots",
+      "dimensions_m": {
+        "x": 1.022,
+        "y": 1.901,
+        "z": 1.542
+      },
+      "min_y": -0.953,
+      "triangles": 18528,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1565
+    },
+    {
+      "id": "conveyor-belt",
+      "path": "models/conveyor-belt.glb",
+      "upstream_path": "models/02-conveyors-and-robots/conveyor-belt.glb",
+      "name": "Conveyor Belt",
+      "category": "conveyors-and-robots",
+      "subcategory": "conveyors",
+      "dimensions_m": {
+        "x": 1.903,
+        "y": 0.759,
+        "z": 0.636
+      },
+      "min_y": -0.378,
+      "triangles": 19904,
+      "scale_status": "needs-scale",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 2483.7
+    },
+    {
+      "id": "forklift",
+      "path": "models/forklift.glb",
+      "upstream_path": "models/03-material-handling/forklift.glb",
+      "name": "Forklift",
+      "category": "material-handling",
+      "subcategory": "trucks-and-carts",
+      "dimensions_m": {
+        "x": 0.73,
+        "y": 1.421,
+        "z": 1.899
+      },
+      "min_y": -0.713,
+      "triangles": 19964,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1858.3
+    },
+    {
+      "id": "hydraulic-press",
+      "path": "models/hydraulic-press.glb",
+      "upstream_path": "models/01-production-machines/extras-hydraulic-press.glb",
+      "name": "Hydraulic press, H-frame with motor and gauge",
+      "category": "production-machines",
+      "subcategory": "presses",
+      "dimensions_m": {
+        "x": 0.979,
+        "y": 1.898,
+        "z": 0.59
+      },
+      "min_y": -0.947,
+      "triangles": 19298,
+      "scale_status": "needs-scale",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 2328
+    },
+    {
+      "id": "industrial-robot-arm",
+      "path": "models/industrial-robot-arm.glb",
+      "upstream_path": "models/02-conveyors-and-robots/industrial-robot-arm.glb",
+      "name": "Industrial Robot Arm",
+      "category": "conveyors-and-robots",
+      "subcategory": "robots",
+      "dimensions_m": {
+        "x": 1.896,
+        "y": 1.845,
+        "z": 1.731
+      },
+      "min_y": -0.921,
+      "triangles": 19880,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1986.4
+    },
+    {
+      "id": "industrial-steel-shelving",
+      "path": "models/industrial-steel-shelving.glb",
+      "upstream_path": "models/03-material-handling/industrial-steel-shelving.glb",
+      "name": "Industrial Steel Shelving",
+      "category": "material-handling",
+      "subcategory": "racking-and-shelving",
+      "dimensions_m": {
+        "x": 0.974,
+        "y": 1.9,
+        "z": 0.446
+      },
+      "min_y": 0,
+      "triangles": 4348,
+      "scale_status": "needs-scale",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 282.2
+    },
+    {
+      "id": "industrial-storage-cart",
+      "path": "models/industrial-storage-cart.glb",
+      "upstream_path": "models/03-material-handling/industrial-storage-cart.glb",
+      "name": "Industrial Storage Cart",
+      "category": "material-handling",
+      "subcategory": "trucks-and-carts",
+      "dimensions_m": {
+        "x": 1.603,
+        "y": 1.377,
+        "z": 1.103
+      },
+      "min_y": 0.002,
+      "triangles": 18902,
+      "scale_status": "unverified",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 857.7
+    },
+    {
+      "id": "injection-moulding-250t",
+      "path": "models/injection-moulding-250t.glb",
+      "upstream_path": "models/01-production-machines/extras-injection-moulding-machine-250t.glb",
+      "name": "Injection moulding machine 250 t with dryer and sprue picker",
+      "category": "production-machines",
+      "subcategory": "injection-moulding",
+      "dimensions_m": {
+        "x": 8.7,
+        "y": 3.61,
+        "z": 2.702
+      },
+      "min_y": 0,
+      "triangles": 880,
+      "scale_status": "unverified",
+      "scale_factor": null,
+      "licence": "CC0 1.0 (stated inside the file)",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 340.3
+    },
+    {
+      "id": "metal-lathe-machine",
+      "path": "models/metal-lathe-machine.glb",
+      "upstream_path": "models/01-production-machines/metal-lathe-machine.glb",
+      "name": "Metal Lathe Machine",
+      "category": "production-machines",
+      "subcategory": "machines",
+      "dimensions_m": {
+        "x": 1.882,
+        "y": 1.341,
+        "z": 0.605
+      },
+      "min_y": -0.665,
+      "triangles": 19166,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 2029.6
+    },
+    {
+      "id": "pallet-jack-agv",
+      "path": "models/pallet-jack-agv.glb",
+      "upstream_path": "models/03-material-handling/innerscene-pallet-jack-agv.glb",
+      "name": "Pallet jack AGV, counterbalance-free",
+      "category": "material-handling",
+      "subcategory": "trucks-and-carts",
+      "dimensions_m": {
+        "x": 0.763,
+        "y": 1.486,
+        "z": 1.83
+      },
+      "min_y": 0,
+      "triangles": 4620,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 495.9
+    },
+    {
+      "id": "pallet-jack",
+      "path": "models/pallet-jack.glb",
+      "upstream_path": "models/03-material-handling/pallet-jack.glb",
+      "name": "Pallet Jack",
+      "category": "material-handling",
+      "subcategory": "pallets",
+      "dimensions_m": {
+        "x": 0.822,
+        "y": 1.907,
+        "z": 1.778
+      },
+      "min_y": -0.957,
+      "triangles": 19064,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1432.6
+    },
+    {
+      "id": "person-engineer-character",
+      "path": "models/person-engineer-character.glb",
+      "upstream_path": "models/15-people/person-engineer-character.glb",
+      "name": "Engineer Character (standing)",
+      "category": "people",
+      "subcategory": "workers",
+      "dimensions_m": {
+        "x": 0.735,
+        "y": 1.901,
+        "z": 0.518
+      },
+      "min_y": -0.946,
+      "triangles": 19420,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1311.4
+    },
+    {
+      "id": "person-factory-worker",
+      "path": "models/person-factory-worker.glb",
+      "upstream_path": "models/15-people/person-factory-worker.glb",
+      "name": "Factory Worker (standing)",
+      "category": "people",
+      "subcategory": "workers",
+      "dimensions_m": {
+        "x": 0.858,
+        "y": 1.893,
+        "z": 0.391
+      },
+      "min_y": -0.943,
+      "triangles": 18640,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1224.3
+    },
+    {
+      "id": "person-line-worker",
+      "path": "models/person-line-worker.glb",
+      "upstream_path": "models/15-people/person-line-worker.glb",
+      "name": "Line Worker (standing)",
+      "category": "people",
+      "subcategory": "workers",
+      "dimensions_m": {
+        "x": 0.776,
+        "y": 1.907,
+        "z": 0.357
+      },
+      "min_y": -0.955,
+      "triangles": 19146,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1617.4
+    },
+    {
+      "id": "person-warehouse-worker",
+      "path": "models/person-warehouse-worker.glb",
+      "upstream_path": "models/15-people/person-warehouse-worker.glb",
+      "name": "Warehouse Worker (standing)",
+      "category": "people",
+      "subcategory": "workers",
+      "dimensions_m": {
+        "x": 0.746,
+        "y": 1.898,
+        "z": 0.507
+      },
+      "min_y": -0.947,
+      "triangles": 19068,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1375.7
+    },
+    {
+      "id": "straight-roller-conveyor",
+      "path": "models/straight-roller-conveyor.glb",
+      "upstream_path": "models/02-conveyors-and-robots/innerscene-straight-roller-conveyor.glb",
+      "name": "Straight powered roller conveyor, 600 mm between frames",
+      "category": "conveyors-and-robots",
+      "subcategory": "conveyors",
+      "dimensions_m": {
+        "x": 3,
+        "y": 1.101,
+        "z": 0.809
+      },
+      "min_y": 0,
+      "triangles": 18444,
+      "scale_status": "unverified",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 3341.5
+    },
+    {
+      "id": "warehouse-pallet-rack",
+      "path": "models/warehouse-pallet-rack.glb",
+      "upstream_path": "models/03-material-handling/warehouse-pallet-rack.glb",
+      "name": "Warehouse Pallet Rack",
+      "category": "material-handling",
+      "subcategory": "pallets",
+      "dimensions_m": {
+        "x": 1.289,
+        "y": 1.912,
+        "z": 0.561
+      },
+      "min_y": -0.968,
+      "triangles": 19222,
+      "scale_status": "needs-scale",
+      "scale_factor": 0.602,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 2238.2
+    },
+    {
+      "id": "welding-robot-arm",
+      "path": "models/welding-robot-arm.glb",
+      "upstream_path": "models/02-conveyors-and-robots/welding-robot-arm.glb",
+      "name": "Welding Robot Arm",
+      "category": "conveyors-and-robots",
+      "subcategory": "robots",
+      "dimensions_m": {
+        "x": 0.762,
+        "y": 1.899,
+        "z": 1.607
+      },
+      "min_y": -0.946,
+      "triangles": 19186,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1881.2
+    },
+    {
+      "id": "wooden-pallet",
+      "path": "models/wooden-pallet.glb",
+      "upstream_path": "models/03-material-handling/wooden-pallet.glb",
+      "name": "Wooden Pallet",
+      "category": "material-handling",
+      "subcategory": "pallets",
+      "dimensions_m": {
+        "x": 1.909,
+        "y": 0.325,
+        "z": 1.675
+      },
+      "min_y": -0.161,
+      "triangles": 19230,
+      "scale_status": "needs-scale",
+      "scale_factor": 0.602,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 2266.4
+    },
+    {
+      "id": "wooden-workbench",
+      "path": "models/wooden-workbench.glb",
+      "upstream_path": "models/12-workbenches-and-storage/wooden-workbench.glb",
+      "name": "Wooden Workbench",
+      "category": "workbenches-and-storage",
+      "subcategory": "workbenches",
+      "dimensions_m": {
+        "x": 1.906,
+        "y": 1.901,
+        "z": 1.287
+      },
+      "min_y": -0.951,
+      "triangles": 19244,
+      "scale_status": "real",
+      "scale_factor": null,
+      "licence": "CC0 1.0",
+      "animated": false,
+      "clips": [],
+      "file_size_kb": 1791.5
+    }
+  ]
+}

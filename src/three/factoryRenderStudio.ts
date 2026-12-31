@@ -75,18 +75,18 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetMeta> = {
       floorFinish: 'polished_epoxy',
       sunElevationDeg: 46,
       sunAzimuthDeg: 38,
-      sunIntensity: 1.45,
-      highBayIntensity: 1.1,
+      sunIntensity: 1.32,
+      highBayIntensity: 1.02,
       lightTempKelvin: 5400,
-      ambientIntensity: 0.78,
-      volumetricBeams: true,
-      exposure: 0.96,
-      toneMapping: 'aces',
-      bloomStrength: 0.1,
-      contrast: 1.04,
+      ambientIntensity: 0.76,
+      volumetricBeams: false,
+      exposure: 0.94,
+      toneMapping: 'agx',
+      bloomStrength: 0.06,
+      contrast: 1.03,
       saturation: 1.04,
-      vignette: 0.1,
-      fogMultiplier: 0.55,
+      vignette: 0.08,
+      fogMultiplier: 0.35,
       focalLengthMm: 35,
     },
   },
@@ -150,18 +150,18 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetMeta> = {
       floorFinish: 'polished_epoxy',
       sunElevationDeg: 58,
       sunAzimuthDeg: 32,
-      sunIntensity: 1.5,
-      highBayIntensity: 1.25,
+      sunIntensity: 1.35,
+      highBayIntensity: 1.1,
       lightTempKelvin: 5200,
-      ambientIntensity: 0.9,
+      ambientIntensity: 0.84,
       volumetricBeams: false,
-      exposure: 0.98,
+      exposure: 0.94,
       toneMapping: 'agx',
-      bloomStrength: 0.08,
+      bloomStrength: 0.05,
       contrast: 1.03,
-      saturation: 1.05,
+      saturation: 1.04,
       vignette: 0.06,
-      fogMultiplier: 0.3,
+      fogMultiplier: 0.28,
       focalLengthMm: 40,
     },
   },
@@ -224,6 +224,51 @@ export const DEFAULT_RENDER_SETTINGS: FactoryRenderSettings = {
   useRealGlbModels: true,
   ...LIGHTING_PRESETS.daylight_factory.settings,
 };
+
+export type CaptureLightingMode = 'clean_studio' | 'current_viewport' | LightingPresetId;
+
+/**
+ * Shared clean Render Studio lighting baseline used by BOTH 4K still renders and cinema video
+ * capture by default: AgX tone mapping, balanced 0.94 exposure, zero volumetric white cones,
+ * and subtle HDR-only bloom so a recorded video frame and a 4K still from the same camera match.
+ */
+export const CLEAN_STUDIO_CAPTURE_LIGHTING: Omit<
+  FactoryRenderSettings,
+  'preset' | 'quality' | 'cleanPhotoMode' | 'useRealGlbModels'
+> = {
+  ...LIGHTING_PRESETS.studio_showroom.settings,
+  volumetricBeams: false,
+};
+
+/**
+ * Resolves the exact `FactoryRenderSettings` to apply during 4K still photo or cinema video
+ * capture so both pipelines share one unified lighting, tone mapping, and exposure model.
+ */
+export function resolveCaptureLightingSettings(
+  current: FactoryRenderSettings,
+  mode: CaptureLightingMode = 'clean_studio'
+): FactoryRenderSettings {
+  if (mode === 'current_viewport') {
+    return { ...current };
+  }
+  if (mode === 'clean_studio') {
+    return {
+      ...current,
+      preset: 'studio_showroom',
+      ...CLEAN_STUDIO_CAPTURE_LIGHTING,
+      focalLengthMm: current.focalLengthMm,
+      floorFinish: current.floorFinish,
+    };
+  }
+  const preset = LIGHTING_PRESETS[mode];
+  if (!preset) return { ...current };
+  return {
+    ...current,
+    preset: mode,
+    ...preset.settings,
+    focalLengthMm: current.focalLengthMm,
+  };
+}
 
 /**
  * Physically-based Tanner Helland approximation converting color temperature (Kelvin 2000–10000K)
@@ -677,7 +722,7 @@ export function buildHighBayLightingRig(
   const beamMat = new THREE.MeshBasicMaterial({
     color: lightHex,
     transparent: true,
-    opacity: settings.volumetricBeams ? Math.min(0.11, 0.025 + settings.highBayIntensity * 0.035) : 0,
+    opacity: settings.volumetricBeams ? Math.min(0.045, 0.012 + settings.highBayIntensity * 0.015) : 0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,

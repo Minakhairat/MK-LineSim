@@ -192,3 +192,39 @@ test('Work Order Video Capture: 4K 60-80 Mbps & 1080p >=30 Mbps defaults, zero w
   const b = evaluateDirectorCameraPose('orbit_drone', 0.42, sample.factory, sample.layoutObjects);
   assert.deepEqual(a, b);
 });
+
+test('Promo Fixes: deterministic WebCodecs frame timing & shared Clean Studio 4K/Video capture lighting', async () => {
+  const { computeDeterministicFrameTiming } = await import('../src/three/webCodecsVideoExporter');
+  const { resolveCaptureLightingSettings, CLEAN_STUDIO_CAPTURE_LIGHTING } = await import(
+    '../src/three/factoryRenderStudio'
+  );
+  const { DEFAULT_PHOTO_OPTIONS } = await import('../src/three/cinemaRecorder');
+
+  // 300 frames at 30 fps MUST sum to exact 10,000,000 µs (10.000s) with <0.01% interval variation
+  let sumUs = 0;
+  const timestampsMs: number[] = [];
+  for (let i = 0; i < 300; i++) {
+    const { timestampUs, durationUs } = computeDeterministicFrameTiming(i, 30);
+    assert.equal(timestampUs, sumUs, `Frame ${i} timestamp must match cumulative duration`);
+    sumUs += durationUs;
+    timestampsMs.push(timestampUs / 1000);
+  }
+  assert.equal(sumUs, 10_000_000, '300 frames at 30fps must span exact 10.000000s');
+  const timingStats = computeFrameIntervalStats(timestampsMs);
+  assert.ok(timingStats.intervalVariancePct < 0.01, `Expected <0.01% variance, got ${timingStats.intervalVariancePct}%`);
+
+  // Default daylight preset has volumetricBeams OFF so viewport never blows out white patches
+  assert.equal(DEFAULT_RENDER_SETTINGS.volumetricBeams, false);
+  assert.equal(CLEAN_STUDIO_CAPTURE_LIGHTING.volumetricBeams, false);
+
+  // Photo and Video both default to the exact same clean_studio lighting mode
+  assert.equal(DEFAULT_PHOTO_OPTIONS.lightingMode, 'clean_studio');
+  assert.equal(DEFAULT_VIDEO_OPTIONS.lightingMode, 'clean_studio');
+
+  const photoLit = resolveCaptureLightingSettings(DEFAULT_RENDER_SETTINGS, DEFAULT_PHOTO_OPTIONS.lightingMode);
+  const videoLit = resolveCaptureLightingSettings(DEFAULT_RENDER_SETTINGS, DEFAULT_VIDEO_OPTIONS.lightingMode);
+  assert.deepEqual(photoLit, videoLit, '4K still and recorded video capture lighting must match identically');
+  assert.equal(photoLit.volumetricBeams, false);
+  assert.equal(photoLit.toneMapping, 'agx');
+  assert.ok(photoLit.exposure >= 0.92 && photoLit.exposure <= 0.98);
+});
