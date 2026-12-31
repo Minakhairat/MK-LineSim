@@ -8,7 +8,7 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 
 ## Totals
 
-- Models: 615
+- Models: 636
 - Packed size: 558.2 MB across 46 zip parts
 - Validated: 468 of 468 pass (glTF magic, version 2, header length = file size, JSON chunk parses, BIN chunk present, no external URIs, triangle count and bounding box from the file itself)
 
@@ -16,7 +16,7 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 
 | category | models | subcategories |
 |---|---|---|
-| building-structure | 79 | access (24), doors-and-gates (3), expansion (2), shells-and-rooms (38), structure (12) |
+| building-structure | 100 | access (24), doors (6), doors-and-gates (3), expansion (2), fencing-and-gates (5), shells-and-rooms (38), stairs-and-ladders (5), structure (12), windows (5) |
 | canteen-and-washroom | 22 | canteen (22) |
 | conveyors-and-robots | 11 | conveyors (4), robots (7) |
 | electrical | 27 | cable-management (1), controls (12), expansion (4), it (1), lighting (5), motors (1), panels-and-power (1), power (2) |
@@ -64,11 +64,22 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | step-ladder.glb | part-35_11-building-structure-4of4.zip | Step Ladder | access | 0.974 x 1.900 x 1.378 | -0.951 | 19904 | 1440.7 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/step-ladder |
 | wooden-folding-stepladder.glb | part-35_11-building-structure-4of4.zip | Wooden Folding Stepladder | access | 1.092 x 1.900 x 0.682 | 0.0 | 6126 | 476.1 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-folding-stepladder |
 | wooden-step-ladder.glb | part-35_11-building-structure-4of4.zip | Wooden Step Ladder | access | 0.959 x 1.335 x 0.500 | 0.0 | 8492 | 656.8 | no | - | NOT real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-step-ladder |
+| french-doors.glb |  | French Doors | doors | 1.372 x 1.872 x 0.363 | -0.933 | 19652 | 1799.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/french-doors |
+| front-door.glb |  | Front Door | doors | 1.022 x 1.897 x 0.309 | -0.951 | 19570 | 1671.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/front-door |
+| rolling-shutter-door.glb |  | Rolling Shutter Door | doors | 1.365 x 1.887 x 0.457 | -0.944 | 19058 | 1851.9 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/rolling-shutter-door |
+| sliding-glass-door.glb |  | Sliding Glass Door | doors | 1.884 x 1.759 x 0.170 | -0.879 | 18460 | 1490.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/sliding-glass-door |
+| wooden-double-door.glb |  | Wooden Double Door | doors | 1.611 x 1.918 x 0.280 | -0.96 | 19536 | 1987.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-double-door |
+| wooden-interior-door.glb |  | Wooden Interior Door | doors | 0.897 x 1.887 x 0.155 | -0.947 | 19164 | 1619.1 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-interior-door |
 | kenney-factory-door-wide-half.glb | part-33_11-building-structure-2of4.zip | Kenney Factory Kit - Door Wide Half | doors-and-gates | 1.800 x 1.244 x 0.300 | 0.0 | 20 | 2.1 | no | - | real scale | CC0 1.0 | https://getcarve.app/assets/factory-door-wide-half.glb |
 | kenney-factory-door-wide-open.glb | part-33_11-building-structure-2of4.zip | Kenney Factory Kit - Door Wide Open | doors-and-gates | 1.800 x 0.780 x 0.300 | 0.0 | 16 | 1.8 | no | - | real scale | CC0 1.0 | https://getcarve.app/assets/factory-door-wide-open.glb |
 | steel-door-hinge.glb | part-35_11-building-structure-4of4.zip | Steel Door Hinge | doors-and-gates | 1.592 x 1.898 x 0.561 | -0.949 | 19254 | 1248.2 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/steel-door-hinge |
 | brick-chimney.glb | part-32_11-building-structure-1of4.zip | Brick Chimney | expansion | 0.692 x 1.891 x 1.175 | -0.95 | 18888 | 2173.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/brick-chimney |
 | brick-wall-section.glb | part-32_11-building-structure-1of4.zip | Brick Wall Section | expansion | 1.927 x 1.464 x 1.806 | -0.742 | 18496 | 2566.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/brick-wall-section |
+| boundary-wall-with-gate.glb |  | Boundary Wall With Gate | fencing-and-gates | 1.914 x 0.688 x 0.172 | -0.349 | 19836 | 2920.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/boundary-wall-with-gate |
+| galvanized-chain-link-fence.glb |  | Galvanized Chain Link Fence | fencing-and-gates | 1.894 x 1.652 x 0.317 | -0.823 | 19222 | 2356.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/galvanized-chain-link-fence |
+| wooden-post-and-rail-fence.glb |  | Wooden Post And Rail Fence | fencing-and-gates | 1.909 x 1.225 x 0.337 | -0.615 | 19808 | 3487.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wooden-post-and-rail-fence |
+| wrought-iron-fence-section.glb |  | Wrought Iron Fence Section | fencing-and-gates | 1.913 x 1.539 x 0.205 | -0.77 | 18502 | 1979.6 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wrought-iron-fence-section |
+| wrought-iron-gate.glb |  | Wrought Iron Gate | fencing-and-gates | 1.905 x 1.276 x 0.341 | -0.639 | 19302 | 3284.1 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wrought-iron-gate |
 | abandoned-factory-building.glb | part-32_11-building-structure-1of4.zip | Abandoned Factory Building | shells-and-rooms | 1.915 x 1.467 x 1.032 | -0.732 | 19264 | 3886.9 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/abandoned-factory-building |
 | abandoned-warehouse-building.glb | part-32_11-building-structure-1of4.zip | Abandoned Warehouse Building | shells-and-rooms | 1.894 x 1.669 x 1.911 | -0.843 | 18862 | 2862.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/abandoned-warehouse-building |
 | car-mechanic-workshop.glb | part-32_11-building-structure-1of4.zip | Car Mechanic Workshop | shells-and-rooms | 1.907 x 1.108 x 1.089 | -0.554 | 18708 | 1821.6 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/car-mechanic-workshop |
@@ -107,6 +118,11 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | quonset-hut-garage.glb | part-34_11-building-structure-3of4.zip | Quonset Hut Garage | shells-and-rooms | 1.900 x 1.211 x 1.543 | -0.598 | 19024 | 2444.2 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/quonset-hut-garage |
 | three-car-garage.glb | part-35_11-building-structure-4of4.zip | Three Car Garage | shells-and-rooms | 1.890 x 1.113 x 1.660 | -0.609 | 19784 | 1743.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/three-car-garage |
 | woodworking-workshop-interior.glb | part-35_11-building-structure-4of4.zip | Woodworking Workshop Interior | shells-and-rooms | 1.893 x 1.207 x 1.600 | -0.605 | 19034 | 1882.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/woodworking-workshop-interior |
+| concrete-staircase.glb |  | Concrete Staircase | stairs-and-ladders | 0.841 x 1.319 x 1.915 | -0.654 | 19878 | 2074.4 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/concrete-staircase |
+| fire-escape-staircase.glb |  | Fire Escape Staircase | stairs-and-ladders | 0.823 x 1.889 x 0.307 | -0.944 | 19060 | 2673.2 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/fire-escape-staircase |
+| floating-staircase.glb |  | Floating Staircase | stairs-and-ladders | 0.789 x 1.873 x 1.900 | -0.934 | 19808 | 2200.5 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/floating-staircase |
+| spiral-staircase.glb |  | Spiral Staircase | stairs-and-ladders | 0.941 x 1.903 x 0.963 | -0.955 | 18714 | 2257.9 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/spiral-staircase |
+| wooden-staircase.glb |  | Wooden Staircase | stairs-and-ladders | 0.857 x 1.905 x 1.617 | -0.956 | 19494 | 1932.2 | no | - | real scale | CC0 1.0 | https://mint.gg/free-3d-models/wooden-staircase |
 | concrete-dam.glb | part-33_11-building-structure-2of4.zip | Concrete Dam | structure | 1.899 x 0.859 x 1.538 | -0.435 | 19944 | 2120.7 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/concrete-dam |
 | factory-smokestack.glb | part-33_11-building-structure-2of4.zip | Factory Smokestack | structure | 0.450 x 1.925 x 0.450 | 0.0 | 160 | 26.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/factory-smokestack |
 | kenney-city-chimney-basic.glb | part-33_11-building-structure-2of4.zip | Kenney City Kit Industrial - Chimney Basic | structure | 0.200 x 1.000 x 0.200 | 0.0 | 88 | 20.6 | no | - | stylised kit, not real scale | CC0 1.0 | https://opengameart.org/content/city-kit-industrial |
@@ -119,6 +135,11 @@ Units are metres. `bbox` is the world-space bounding box measured from the verte
 | steel-i-beam.glb | part-35_11-building-structure-4of4.zip | Steel I Beam | structure | 1.878 x 0.746 x 0.784 | -0.373 | 19734 | 1259.3 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/steel-i-beam |
 | steel-rebar-bundle.glb | part-35_11-building-structure-4of4.zip | Steel Rebar Bundle | structure | 1.925 x 0.945 x 0.581 | -0.471 | 19000 | 2083.1 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/steel-rebar-bundle |
 | two-post-car-lift.glb | part-35_11-building-structure-4of4.zip | Two Post Car Lift | structure | 1.752 x 1.904 x 1.283 | -0.949 | 19890 | 1796.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/two-post-car-lift |
+| arched-window.glb |  | Arched Window | windows | 0.978 x 1.894 x 0.353 | -0.946 | 19804 | 2087.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/arched-window |
+| casement-window.glb |  | Casement Window | windows | 1.761 x 1.904 x 0.795 | -0.946 | 19634 | 1776.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/casement-window |
+| sliding-window.glb |  | Sliding Window | windows | 1.896 x 1.400 x 0.320 | -0.7 | 19348 | 1627.0 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/sliding-window |
+| window-with-grill.glb |  | Window With Grill | windows | 1.827 x 1.889 x 0.651 | -0.939 | 19848 | 2917.8 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/window-with-grill |
+| wooden-window.glb |  | Wooden Window | windows | 1.564 x 1.878 x 0.369 | -0.938 | 18846 | 1707.4 | no | - | normalised ~1.9 m box (rescale) | CC0 1.0 | https://mint.gg/free-3d-models/wooden-window |
 
 ## canteen-and-washroom
 

@@ -3,7 +3,7 @@
  "units": "metres",
  "generated": "2026-12-31",
  "note": "Every model is a self-contained glTF 2.0 binary (.glb) with materials and textures embedded, released CC0 1.0. Load it with any GLTFLoader; no external texture or buffer files. path is relative to the model-library folder. dimensions_m is the world-space bounding box measured from the vertex data. min_y is the lowest vertex: 0 means it stands on the floor, a negative value means lift the model by that amount before placing it. scale_status says whether the model is at real size: real means measured and correct for its class; needs-scale means the geometry is right but the size is not, and scale_factor gives the uniform factor for all three axes where one could be established (null means no reference size was found, so measure it yourself); unverified means the box is measured but there is no reference size for that class. clips lists animation clip names for rigged characters; everything else is a static mesh.",
- "count": 615,
+ "count": 636,
  "models": [
   {
    "path": "models/01-production-machines/angle-grinder.glb",
@@ -7766,6 +7766,46 @@
    "file_size_kb": 1534.0
   },
   {
+   "path": "models/11-building-structure/arched-window.glb",
+   "name": "Arched Window",
+   "category": "building-structure",
+   "subcategory": "windows",
+   "dimensions_m": {
+    "x": 0.978,
+    "y": 1.894,
+    "z": 0.353
+   },
+   "min_y": -0.946,
+   "triangles": 19804,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/arched-window",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2087.0
+  },
+  {
+   "path": "models/11-building-structure/boundary-wall-with-gate.glb",
+   "name": "Boundary Wall With Gate",
+   "category": "building-structure",
+   "subcategory": "fencing-and-gates",
+   "dimensions_m": {
+    "x": 1.914,
+    "y": 0.688,
+    "z": 0.172
+   },
+   "min_y": -0.349,
+   "triangles": 19836,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/boundary-wall-with-gate",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2920.6
+  },
+  {
    "path": "models/11-building-structure/brick-chimney.glb",
    "name": "Brick Chimney",
    "category": "building-structure",
@@ -8026,6 +8066,26 @@
    "file_size_kb": 1818.3
   },
   {
+   "path": "models/11-building-structure/casement-window.glb",
+   "name": "Casement Window",
+   "category": "building-structure",
+   "subcategory": "windows",
+   "dimensions_m": {
+    "x": 1.761,
+    "y": 1.904,
+    "z": 0.795
+   },
+   "min_y": -0.946,
+   "triangles": 19634,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/casement-window",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1776.0
+  },
+  {
    "path": "models/11-building-structure/concrete-dam.glb",
    "name": "Concrete Dam",
    "category": "building-structure",
@@ -8044,6 +8104,26 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 2120.7
+  },
+  {
+   "path": "models/11-building-structure/concrete-staircase.glb",
+   "name": "Concrete Staircase",
+   "category": "building-structure",
+   "subcategory": "stairs-and-ladders",
+   "dimensions_m": {
+    "x": 0.841,
+    "y": 1.319,
+    "z": 1.915
+   },
+   "min_y": -0.654,
+   "triangles": 19878,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/concrete-staircase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2074.4
   },
   {
    "path": "models/11-building-structure/detached-two-car-garage.glb",
@@ -8126,6 +8206,46 @@
    "file_size_kb": 26.4
   },
   {
+   "path": "models/11-building-structure/fire-escape-staircase.glb",
+   "name": "Fire Escape Staircase",
+   "category": "building-structure",
+   "subcategory": "stairs-and-ladders",
+   "dimensions_m": {
+    "x": 0.823,
+    "y": 1.889,
+    "z": 0.307
+   },
+   "min_y": -0.944,
+   "triangles": 19060,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/fire-escape-staircase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2673.2
+  },
+  {
+   "path": "models/11-building-structure/floating-staircase.glb",
+   "name": "Floating Staircase",
+   "category": "building-structure",
+   "subcategory": "stairs-and-ladders",
+   "dimensions_m": {
+    "x": 0.789,
+    "y": 1.873,
+    "z": 1.9
+   },
+   "min_y": -0.934,
+   "triangles": 19808,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/floating-staircase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2200.5
+  },
+  {
    "path": "models/11-building-structure/folding-metal-ladder.glb",
    "name": "Folding Metal Ladder",
    "category": "building-structure",
@@ -8144,6 +8264,66 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 828.3
+  },
+  {
+   "path": "models/11-building-structure/french-doors.glb",
+   "name": "French Doors",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 1.372,
+    "y": 1.872,
+    "z": 0.363
+   },
+   "min_y": -0.933,
+   "triangles": 19652,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/french-doors",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1799.9
+  },
+  {
+   "path": "models/11-building-structure/front-door.glb",
+   "name": "Front Door",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 1.022,
+    "y": 1.897,
+    "z": 0.309
+   },
+   "min_y": -0.951,
+   "triangles": 19570,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/front-door",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1671.5
+  },
+  {
+   "path": "models/11-building-structure/galvanized-chain-link-fence.glb",
+   "name": "Galvanized Chain Link Fence",
+   "category": "building-structure",
+   "subcategory": "fencing-and-gates",
+   "dimensions_m": {
+    "x": 1.894,
+    "y": 1.652,
+    "z": 0.317
+   },
+   "min_y": -0.823,
+   "triangles": 19222,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/galvanized-chain-link-fence",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2356.7
   },
   {
    "path": "models/11-building-structure/garage-door.glb",
@@ -9046,6 +9226,86 @@
    "file_size_kb": 1014.9
   },
   {
+   "path": "models/11-building-structure/rolling-shutter-door.glb",
+   "name": "Rolling Shutter Door",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 1.365,
+    "y": 1.887,
+    "z": 0.457
+   },
+   "min_y": -0.944,
+   "triangles": 19058,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/rolling-shutter-door",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1851.9
+  },
+  {
+   "path": "models/11-building-structure/sliding-glass-door.glb",
+   "name": "Sliding Glass Door",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 1.884,
+    "y": 1.759,
+    "z": 0.17
+   },
+   "min_y": -0.879,
+   "triangles": 18460,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/sliding-glass-door",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1490.6
+  },
+  {
+   "path": "models/11-building-structure/sliding-window.glb",
+   "name": "Sliding Window",
+   "category": "building-structure",
+   "subcategory": "windows",
+   "dimensions_m": {
+    "x": 1.896,
+    "y": 1.4,
+    "z": 0.32
+   },
+   "min_y": -0.7,
+   "triangles": 19348,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/sliding-window",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1627.0
+  },
+  {
+   "path": "models/11-building-structure/spiral-staircase.glb",
+   "name": "Spiral Staircase",
+   "category": "building-structure",
+   "subcategory": "stairs-and-ladders",
+   "dimensions_m": {
+    "x": 0.941,
+    "y": 1.903,
+    "z": 0.963
+   },
+   "min_y": -0.955,
+   "triangles": 18714,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/spiral-staircase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2257.9
+  },
+  {
    "path": "models/11-building-structure/stack-of-bricks.glb",
    "name": "Stack Of Bricks",
    "category": "building-structure",
@@ -9206,6 +9466,46 @@
    "file_size_kb": 1796.0
   },
   {
+   "path": "models/11-building-structure/window-with-grill.glb",
+   "name": "Window With Grill",
+   "category": "building-structure",
+   "subcategory": "windows",
+   "dimensions_m": {
+    "x": 1.827,
+    "y": 1.889,
+    "z": 0.651
+   },
+   "min_y": -0.939,
+   "triangles": 19848,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/window-with-grill",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 2917.8
+  },
+  {
+   "path": "models/11-building-structure/wooden-double-door.glb",
+   "name": "Wooden Double Door",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 1.611,
+    "y": 1.918,
+    "z": 0.28
+   },
+   "min_y": -0.96,
+   "triangles": 19536,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-double-door",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1987.5
+  },
+  {
    "path": "models/11-building-structure/wooden-folding-stepladder.glb",
    "name": "Wooden Folding Stepladder",
    "category": "building-structure",
@@ -9224,6 +9524,66 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 476.1
+  },
+  {
+   "path": "models/11-building-structure/wooden-interior-door.glb",
+   "name": "Wooden Interior Door",
+   "category": "building-structure",
+   "subcategory": "doors",
+   "dimensions_m": {
+    "x": 0.897,
+    "y": 1.887,
+    "z": 0.155
+   },
+   "min_y": -0.947,
+   "triangles": 19164,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-interior-door",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1619.1
+  },
+  {
+   "path": "models/11-building-structure/wooden-post-and-rail-fence.glb",
+   "name": "Wooden Post And Rail Fence",
+   "category": "building-structure",
+   "subcategory": "fencing-and-gates",
+   "dimensions_m": {
+    "x": 1.909,
+    "y": 1.225,
+    "z": 0.337
+   },
+   "min_y": -0.615,
+   "triangles": 19808,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-post-and-rail-fence",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 3487.8
+  },
+  {
+   "path": "models/11-building-structure/wooden-staircase.glb",
+   "name": "Wooden Staircase",
+   "category": "building-structure",
+   "subcategory": "stairs-and-ladders",
+   "dimensions_m": {
+    "x": 0.857,
+    "y": 1.905,
+    "z": 1.617
+   },
+   "min_y": -0.956,
+   "triangles": 19494,
+   "scale_status": "real",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-staircase",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1932.2
   },
   {
    "path": "models/11-building-structure/wooden-step-ladder.glb",
@@ -9246,6 +9606,26 @@
    "file_size_kb": 656.8
   },
   {
+   "path": "models/11-building-structure/wooden-window.glb",
+   "name": "Wooden Window",
+   "category": "building-structure",
+   "subcategory": "windows",
+   "dimensions_m": {
+    "x": 1.564,
+    "y": 1.878,
+    "z": 0.369
+   },
+   "min_y": -0.938,
+   "triangles": 18846,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wooden-window",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1707.4
+  },
+  {
    "path": "models/11-building-structure/woodworking-workshop-interior.glb",
    "name": "Woodworking Workshop Interior",
    "category": "building-structure",
@@ -9264,6 +9644,46 @@
    "animated": false,
    "clips": [],
    "file_size_kb": 1882.0
+  },
+  {
+   "path": "models/11-building-structure/wrought-iron-fence-section.glb",
+   "name": "Wrought Iron Fence Section",
+   "category": "building-structure",
+   "subcategory": "fencing-and-gates",
+   "dimensions_m": {
+    "x": 1.913,
+    "y": 1.539,
+    "z": 0.205
+   },
+   "min_y": -0.77,
+   "triangles": 18502,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wrought-iron-fence-section",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 1979.6
+  },
+  {
+   "path": "models/11-building-structure/wrought-iron-gate.glb",
+   "name": "Wrought Iron Gate",
+   "category": "building-structure",
+   "subcategory": "fencing-and-gates",
+   "dimensions_m": {
+    "x": 1.905,
+    "y": 1.276,
+    "z": 0.341
+   },
+   "min_y": -0.639,
+   "triangles": 19302,
+   "scale_status": "needs-scale",
+   "scale_factor": null,
+   "licence": "CC0 1.0",
+   "source_url": "https://mint.gg/free-3d-models/wrought-iron-gate",
+   "animated": false,
+   "clips": [],
+   "file_size_kb": 3284.1
   },
   {
    "path": "models/12-workbenches-and-storage/concrete-block-bench.glb",
