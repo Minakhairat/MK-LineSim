@@ -489,12 +489,15 @@ export const Workspace3D: React.FC = () => {
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Procedural Studio Environment on every device (GPU & Software GL alike) so PBR metallics
-    // and painted GLB panels reflect identically without turning flat or black.
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex: THREE.Texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmrem.dispose();
+    // Procedural Studio Environment on hardware GPUs (skipped on Software GL to prevent
+    // multi-second CPU PMREM baking & per-fragment IBL stalls across 100+ GLB meshes).
+    let envTex: THREE.Texture | null = null;
+    if (!isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      pmrem.dispose();
+    }
 
     // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.78);

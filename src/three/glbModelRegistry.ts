@@ -515,14 +515,31 @@ export function loadCachedGltf(url: string): Promise<GLTF> {
             buffer,
             resourcePath,
             (gltf) => {
-              // Mark template geometries as shared assets so `disposeThreeObject` never deletes
-              // GPU buffers still referenced by the cache or other machine instances.
+              // Enhance PBR materials & color spaces ONCE per cached GLTF template and mark
+              // shared geometries so 100+ cloned instances never repeat 2048x2048 flatness sampling.
               gltf.scene.traverse((child) => {
                 const mesh = child as THREE.Mesh;
-                if (mesh.isMesh && mesh.geometry) {
+                if (!mesh.isMesh) return;
+                if (mesh.geometry) {
                   mesh.geometry.userData.sharedGlbAsset = true;
                 }
+                const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                for (const mat of mats) {
+                  if (!mat) continue;
+                  if (mat instanceof THREE.MeshStandardMaterial) {
+                    enhancePbrMaterialTextures(mat);
+                    mat.envMapIntensity = Math.min(1.05, Math.max(0.85, mat.envMapIntensity ?? 0.95));
+                  } else if ('map' in mat) {
+                    const mb = mat as THREE.MeshBasicMaterial;
+                    if (mb.map && mb.map.colorSpace !== THREE.SRGBColorSpace) {
+                      mb.map.colorSpace = THREE.SRGBColorSpace;
+                      mb.map.needsUpdate = true;
+                    }
+                  }
+                }
               });
+              gltf.scene.updateMatrixWorld(true);
+              gltf.scene.userData.__cachedRawBox = new THREE.Box3().setFromObject(gltf.scene);
               resolve(gltf);
             },
             (err) => reject(err)
@@ -644,7 +661,8 @@ function getOrCreateCadSurfaceMaps(
   const existing = cadSurfaceMapCache.get(key);
   if (existing) return existing;
 
-  const size = 512;
+  const size = kind === 'screen' ? 512 : 256;
+  const s = size / 512;
   const colorCanvas = document.createElement('canvas');
   colorCanvas.width = size;
   colorCanvas.height = size;
@@ -793,11 +811,12 @@ function getOrCreateCadSurfaceMaps(
     const rData = rctx.createImageData(size, size);
     const cd = imgData.data;
     const rd = rData.data;
+    const seamPeriod = Math.max(64, Math.round(size / 2));
     for (let y = 0; y < size; y++) {
       const rowStreak = (deterministicHash(0, y, 17) - 0.5) * 18;
       for (let x = 0; x < size; x++) {
         const fine = (deterministicHash(x >> 2, y, 31) - 0.5) * 12;
-        const seam = x % 256 < 3 || y % 256 < 3 ? -32 : 0;
+        const seam = x % seamPeriod < 2 || y % seamPeriod < 2 ? -32 : 0;
         const delta = rowStreak + fine + seam;
         const idx = (y * size + x) * 4;
         cd[idx] = Math.max(0, Math.min(255, Math.round(baseR + delta)));
@@ -878,42 +897,46 @@ function getOrCreateCadSurfaceMaps(
     rctx.putImageData(rData, 0, 0);
 
     // Recessed sheet-metal panel seams (2x2 industrial enclosure panels)
+    const half = size >> 1;
     const drawSeamLine = (x1: number, y1: number, x2: number, y2: number) => {
       // Dark shadow groove
       cctx.strokeStyle = isDark ? 'rgba(4,6,8,0.85)' : 'rgba(42,48,56,0.72)';
-      cctx.lineWidth = 4;
+      cctx.lineWidth = Math.max(2, 4 * s);
       cctx.beginPath();
       cctx.moveTo(x1, y1);
       cctx.lineTo(x2, y2);
       cctx.stroke();
       // Crisp bevel highlight right next to seam
       cctx.strokeStyle = isDark ? 'rgba(130,145,165,0.32)' : 'rgba(255,255,255,0.45)';
-      cctx.lineWidth = 1.5;
+      cctx.lineWidth = Math.max(1, 1.5 * s);
       cctx.beginPath();
-      cctx.moveTo(x1 + 3, y1 + 3);
-      cctx.lineTo(x2 + 3, y2 + 3);
+      cctx.moveTo(x1 + 3 * s, y1 + 3 * s);
+      cctx.lineTo(x2 + 3 * s, y2 + 3 * s);
       cctx.stroke();
       // Higher roughness in recessed seam
       rctx.strokeStyle = 'rgb(220,220,220)';
-      rctx.lineWidth = 5;
+      rctx.lineWidth = Math.max(2.5, 5 * s);
       rctx.beginPath();
       rctx.moveTo(x1, y1);
       rctx.lineTo(x2, y2);
       rctx.stroke();
     };
 
-    drawSeamLine(0, 2, size, 2);
-    drawSeamLine(0, 256, size, 256);
-    drawSeamLine(2, 0, 2, size);
-    drawSeamLine(256, 0, 256, size);
+    const edgeOff = Math.max(1, Math.round(2 * s));
+    drawSeamLine(0, edgeOff, size, edgeOff);
+    drawSeamLine(0, half, size, half);
+    drawSeamLine(edgeOff, 0, edgeOff, size);
+    drawSeamLine(half, 0, half, size);
 
     // Etch recessed seams into normal heightfield
+    const grooveW = Math.max(2, Math.round(5 * s));
+    const halfStart = Math.max(0, half - Math.floor(grooveW / 2));
     for (let i = 0; i < size; i++) {
-      for (let d = 0; d < 5; d++) {
+      for (let d = 0; d < grooveW; d++) {
         height[d * size + i] = 0.08;
-        height[(254 + d) * size + i] = 0.08;
+        height[(halfStart + d) * size + i] = 0.08;
         height[i * size + d] = 0.08;
-        height[i * size + (254 + d)] = 0.08;
+        height[i * size + (halfStart + d)] = 0.08;
       }
     }
 
@@ -924,22 +947,26 @@ function getOrCreateCadSurfaceMaps(
       [22, 278], [234, 278], [22, 490], [234, 490],
       [278, 278], [490, 278], [278, 490], [490, 490],
     ];
-    for (const [bx, by] of boltOffsets) {
+    const boltR = Math.max(2, Math.round(5 * s));
+    const boltR2 = boltR * boltR;
+    for (const [rawBx, rawBy] of boltOffsets) {
+      const bx = Math.round(rawBx * s);
+      const by = Math.round(rawBy * s);
       cctx.fillStyle = isDark ? 'rgba(110,120,132,0.72)' : 'rgba(92,100,110,0.68)';
       cctx.beginPath();
-      cctx.arc(bx, by, 5.2, 0, Math.PI * 2);
+      cctx.arc(bx, by, 5.2 * s, 0, Math.PI * 2);
       cctx.fill();
       cctx.strokeStyle = 'rgba(15,20,28,0.65)';
-      cctx.lineWidth = 1.2;
+      cctx.lineWidth = Math.max(0.8, 1.2 * s);
       cctx.stroke();
       cctx.fillStyle = 'rgba(230,238,246,0.45)';
       cctx.beginPath();
-      cctx.arc(bx - 1.3, by - 1.3, 1.8, 0, Math.PI * 2);
+      cctx.arc(bx - 1.3 * s, by - 1.3 * s, Math.max(1, 1.8 * s), 0, Math.PI * 2);
       cctx.fill();
 
-      for (let dy = -5; dy <= 5; dy++) {
-        for (let dx = -5; dx <= 5; dx++) {
-          if (dx * dx + dy * dy <= 25) {
+      for (let dy = -boltR; dy <= boltR; dy++) {
+        for (let dx = -boltR; dx <= boltR; dx++) {
+          if (dx * dx + dy * dy <= boltR2) {
             const px = (bx + dx + size) % size;
             const py = (by + dy + size) % size;
             height[py * size + px] = 0.85;
@@ -950,14 +977,18 @@ function getOrCreateCadSurfaceMaps(
 
     // Subtle recessed louver vents on lower-right panel quadrant for industrial realism
     if (!isDark) {
-      for (let s = 0; s < 5; s++) {
-        const sy = 340 + s * 18;
+      const vx0 = Math.round(310 * s);
+      const vx1 = Math.round(458 * s);
+      const vw = vx1 - vx0;
+      const vh = Math.max(3, Math.round(7 * s));
+      for (let slot = 0; slot < 5; slot++) {
+        const sy = Math.round((340 + slot * 18) * s);
         cctx.fillStyle = 'rgba(35,42,50,0.65)';
-        cctx.fillRect(310, sy, 148, 7);
+        cctx.fillRect(vx0, sy, vw, vh);
         cctx.fillStyle = 'rgba(255,255,255,0.38)';
-        cctx.fillRect(310, sy + 7, 148, 2);
-        for (let y = sy; y < sy + 7; y++) {
-          for (let x = 310; x < 458; x++) {
+        cctx.fillRect(vx0, sy + vh, vw, Math.max(1, Math.round(2 * s)));
+        for (let y = sy; y < Math.min(size, sy + vh); y++) {
+          for (let x = vx0; x < Math.min(size, vx1); x++) {
             height[y * size + x] = 0.14;
           }
         }
@@ -993,6 +1024,8 @@ function getOrCreateCadSurfaceMaps(
  * seams, powder-coat paint variation, brushed steel, and active PLC control screens.
  */
 function enhancePbrMaterialTextures(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.materialEnhanced) return;
+  mat.userData.materialEnhanced = true;
   // 1. Always enforce sRGB color space on albedo/emissive maps and linear on data maps
   if (mat.map) {
     if (mat.map.colorSpace !== THREE.SRGBColorSpace) {
@@ -1083,9 +1116,9 @@ function cloneGltfSceneForInstance(source: THREE.Object3D, isSoftwareGl = false)
       mesh.geometry.userData.sharedGlbAsset = true;
     }
     if (Array.isArray(mesh.material)) {
-      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
+      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
     } else if (mesh.material) {
-      mesh.material = prepareInstanceMaterial(mesh.material);
+      mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
     }
   });
   return cloned;
@@ -1095,11 +1128,15 @@ function cloneGltfSceneForInstance(source: THREE.Object3D, isSoftwareGl = false)
  * Always preserves the GLB's own PBR `MeshStandardMaterial` (never downgrading to a flat
  * `MeshLambertMaterial` on software GL) and guarantees proper sRGB / linear color spaces.
  */
-function prepareInstanceMaterial(src: THREE.Material): THREE.Material {
+function prepareInstanceMaterial(src: THREE.Material, isSoftwareGl = false): THREE.Material {
   const cloned = src.clone();
   if (cloned instanceof THREE.MeshStandardMaterial) {
     enhancePbrMaterialTextures(cloned);
     cloned.envMapIntensity = Math.min(1.05, Math.max(0.85, cloned.envMapIntensity ?? 0.95));
+    if (isSoftwareGl && cloned.metalness > 0.32) {
+      // Without RoomEnvironment PMREM on software GL, clamp high metalness so steel stays readable under direct + hemisphere light
+      cloned.metalness = 0.32;
+    }
   } else if ('map' in cloned) {
     const m = cloned as THREE.MeshBasicMaterial;
     if (m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
@@ -1217,9 +1254,13 @@ export function buildGlbEquipmentVisual(
   const root = new THREE.Group();
   root.name = '__visual_slot';
 
-  // Compute raw bounding box directly from the template scene
-  gltf.scene.updateMatrixWorld(true);
-  const rawBox = new THREE.Box3().setFromObject(gltf.scene);
+  // Reuse cached raw bounding box computed once per GLTF template (avoids traversing 100k+ verts per instance)
+  let rawBox = gltf.scene.userData.__cachedRawBox as THREE.Box3 | undefined;
+  if (!rawBox) {
+    gltf.scene.updateMatrixWorld(true);
+    rawBox = new THREE.Box3().setFromObject(gltf.scene);
+    gltf.scene.userData.__cachedRawBox = rawBox;
+  }
   if (rawBox.isEmpty()) {
     root.userData.fittedHeightM = obj.geometry.dimensions.height;
     root.userData.glbFile = spec.file;
@@ -1300,16 +1341,20 @@ export function buildGlbWorkerVisual(
         mesh.geometry.userData.sharedGlbAsset = true;
       }
       if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
+        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
       } else if (mesh.material) {
-        mesh.material = prepareInstanceMaterial(mesh.material);
+        mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
       }
     });
   }
 
-  // Measure template standing height and lift feet cleanly to y = 0.000m inside a centered yaw pivot
-  gltf.scene.updateMatrixWorld(true);
-  const rawBox = new THREE.Box3().setFromObject(gltf.scene);
+  // Reuse cached standing height Box3 computed once per GLTF template and lift feet cleanly to y = 0.000m
+  let rawBox = gltf.scene.userData.__cachedRawBox as THREE.Box3 | undefined;
+  if (!rawBox) {
+    gltf.scene.updateMatrixWorld(true);
+    rawBox = new THREE.Box3().setFromObject(gltf.scene);
+    gltf.scene.userData.__cachedRawBox = rawBox;
+  }
   const rawH = Math.max(0.1, rawBox.max.y - rawBox.min.y);
   const scale = Math.max(0.1, Math.min(10, targetHeightM / rawH));
   const cx = (rawBox.min.x + rawBox.max.x) * 0.5;

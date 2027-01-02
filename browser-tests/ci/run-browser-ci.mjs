@@ -71,7 +71,8 @@ if (!fs.existsSync(path.resolve(ROOT, 'dist/index.html'))) {
 const BASE_PATH = detectBasePath();
 const BASE_URL = `http://127.0.0.1:${PORT}${BASE_PATH}`;
 
-const preview = spawn('npx', ['vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
+const VITE_BIN = path.resolve(ROOT, 'node_modules/.bin/vite');
+const preview = spawn(VITE_BIN, ['preview', '--bypass-lock', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], {
   cwd: ROOT,
   env: { ...process.env, VITE_BASE_PATH: BASE_PATH },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -953,10 +954,9 @@ try {
       });
     });
     const devUrl = `http://127.0.0.1:${devPort}${BASE_PATH}`;
-    const viteBin = path.resolve(ROOT, 'node_modules/.bin/vite');
-    const devSrv = spawn(viteBin, ['--port', String(devPort), '--strictPort', '--host', '127.0.0.1'], {
+    const devSrv = spawn(VITE_BIN, ['--mode', 'development', '--bypass-lock', '--port', String(devPort), '--strictPort', '--host', '127.0.0.1'], {
       cwd: ROOT,
-      env: { ...process.env, VITE_BASE_PATH: BASE_PATH },
+      env: { ...process.env, NODE_ENV: 'development', VITE_BASE_PATH: BASE_PATH },
       stdio: 'ignore',
     });
     try {
