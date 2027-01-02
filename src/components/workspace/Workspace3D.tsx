@@ -33,15 +33,19 @@ import {
   Volume2,
   VolumeX,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
 import {
   AdminBuildingSpec,
+  ThirdPersonEngineerRig,
   buildEquipmentGroup,
   buildFactoryEnvironmentGroup,
   buildFactoryStructuresGroup,
   buildFirstPersonHandsGroup,
   buildProductGroup,
+  buildThirdPersonEngineerAvatar,
   buildWorkerGroup,
   disposeThreeObject,
   getAdminBuildingsForFactory,
@@ -88,11 +92,13 @@ import {
   resolveThreeToneMapping,
 } from '../../three/factoryRenderStudio';
 import {
+  auditLoadedGlbMaterials,
   buildGlbEquipmentVisual,
   buildGlbFallbackMarker,
   buildGlbWorkerVisual,
   getGlbSpecForEquipment,
   getGlbSpecForWorkerIndex,
+  getTemplateModelCoverageReport,
   loadCachedGltf,
   resolveGlbModelUrl,
 } from '../../three/glbModelRegistry';
@@ -106,6 +112,7 @@ import {
   buildProjectOverlayMeta,
   compositeCinemaFrame,
   computeFrameIntervalStats,
+  computeTargetFrameCount,
   downloadMediaFile,
   evaluateDirectorCameraPose,
   pickBestVideoMimeType,
@@ -254,6 +261,9 @@ export const Workspace3D: React.FC = () => {
   // Vehicle Driving Mode (Walk / Diesel Forklift / Articulated Semi-Trailer Truck)
   const [driveMode, setDriveMode] = useState<ImmersiveDriveMode>('walk');
   const [vehicleCamView, setVehicleCamView] = useState<VehicleCameraView>('cab');
+  // Walk Camera Perspective: First-Person (realistic engineer arms) or Third-Person (GTA chase cam)
+  const [walkCamView, setWalkCamView] = useState<'first_person' | 'third_person'>('first_person');
+  const [walkCamDistanceM, setWalkCamDistanceM] = useState<number>(4.2);
   const [vehicleHud, setVehicleHud] = useState<{
     speedKmh: number;
     gear: 'R' | 'N' | 'D';
@@ -282,6 +292,8 @@ export const Workspace3D: React.FC = () => {
   const [isRecordingVideo, setIsRecordingVideo] = useState(false);
   const [recordingElapsedSec, setRecordingElapsedSec] = useState(0);
   const [recordingProgressPct, setRecordingProgressPct] = useState(0);
+  const [recordingFramesRendered, setRecordingFramesRendered] = useState(0);
+  const [recordingTargetFrames, setRecordingTargetFrames] = useState(0);
   const [lastRenderedVideo, setLastRenderedVideo] = useState<RenderedVideoPreview | null>(null);
   const [glbLoadFailures, setGlbLoadFailures] = useState<
     Array<{ id: string; name: string; url: string }>
@@ -326,6 +338,8 @@ export const Workspace3D: React.FC = () => {
   const selectionBoxRef = useRef<THREE.BoxHelper | null>(null);
 
   const handsRigRef = useRef<ReturnType<typeof buildFirstPersonHandsGroup> | null>(null);
+  const engineerAvatarRef = useRef<ThirdPersonEngineerRig | null>(null);
+  const avatarYawRef = useRef<number>(0);
   const forkliftRigRef = useRef<DrivableForkliftRig | null>(null);
   const semiTruckRigRef = useRef<DrivableSemiTruckRig | null>(null);
   const vehicleStateRef = useRef<VehicleDriveState | null>(null);
@@ -333,6 +347,10 @@ export const Workspace3D: React.FC = () => {
   driveModeRef.current = driveMode;
   const vehicleCamViewRef = useRef<VehicleCameraView>(vehicleCamView);
   vehicleCamViewRef.current = vehicleCamView;
+  const walkCamViewRef = useRef<'first_person' | 'third_person'>(walkCamView);
+  walkCamViewRef.current = walkCamView;
+  const walkCamDistanceRef = useRef<number>(walkCamDistanceM);
+  walkCamDistanceRef.current = walkCamDistanceM;
   const mobileForkDeltaRef = useRef<number>(0);
 
   const laserGroupRef = useRef<THREE.Group | null>(null);
@@ -471,14 +489,12 @@ export const Workspace3D: React.FC = () => {
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Procedural Studio Environment (skip expensive PMREM cubemap on headless Software GL so small scenes keep high FPS)
-    let envTex: THREE.Texture | null = null;
-    if (!isSoftwareGl) {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      scene.environment = envTex;
-      pmrem.dispose();
-    }
+    // Procedural Studio Environment on every device (GPU & Software GL alike) so PBR metallics
+    // and painted GLB panels reflect identically without turning flat or black.
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex: THREE.Texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmrem.dispose();
 
     // 3-point lighting rig (sun-aligned key light + skylight hemisphere + cool rim)
     const hemi = new THREE.HemisphereLight(0xdbeafe, 0x334155, 0.78);
@@ -564,6 +580,11 @@ export const Workspace3D: React.FC = () => {
     handsRig.group.visible = false;
     camera.add(handsRig.group);
 
+    // Articulated 3rd-Person Engineer Avatar for GTA-style follow camera
+    const engineerAvatar = buildThirdPersonEngineerAvatar();
+    engineerAvatar.root.visible = false;
+    scene.add(engineerAvatar.root);
+
     // Drivable Diesel Forklift & Articulated 13.6m Semi-Trailer rigs (hidden unless driving)
     const forkliftRig = buildDrivableForkliftRig();
     forkliftRig.root.visible = false;
@@ -596,10 +617,65 @@ export const Workspace3D: React.FC = () => {
     productsGroupRef.current = productsGroup;
     flowGroupRef.current = flowGroup;
     handsRigRef.current = handsRig;
+    engineerAvatarRef.current = engineerAvatar;
     forkliftRigRef.current = forkliftRig;
     semiTruckRigRef.current = semiTruckRig;
     laserGroupRef.current = laserGroup;
     laserDotRef.current = laserDot;
+
+    // Diagnostic inspection hook for close-up material/lighting verification
+    (window as unknown as {
+      __mkLineSimInspect?: {
+        setCamera: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => void;
+        setNeutralLighting: (enabled: boolean) => void;
+        renderNow: () => void;
+        getWalkState: () => { x: number; y: number; z: number; yaw: number; view: string; dist: number };
+      };
+    }).__mkLineSimInspect = {
+      setCamera: (px, py, pz, tx, ty, tz) => {
+        targetCamPos.current = null;
+        targetOrbitCenter.current = null;
+        camera.position.set(px, py, pz);
+        controls.target.set(tx, ty, tz);
+        camera.lookAt(tx, ty, tz);
+        controls.update();
+        camera.updateMatrixWorld();
+      },
+      setNeutralLighting: (enabled) => {
+        if (enabled) {
+          renderer.toneMapping = THREE.NeutralToneMapping;
+          renderer.toneMappingExposure = 0.95;
+          keyLight.color.setHex(0xffffff);
+          keyLight.intensity = 1.05;
+          hemi.color.setHex(0xffffff);
+          hemi.groundColor.setHex(0x64748b);
+          hemi.intensity = 0.65;
+          rimLight.color.setHex(0xf1f5f9);
+          rimLight.intensity = 0.45;
+        } else {
+          const rs = renderSettingsRef.current;
+          renderer.toneMapping = resolveThreeToneMapping(rs.toneMapping);
+          renderer.toneMappingExposure = rs.exposure;
+          keyLight.intensity = rs.sunIntensity;
+          hemi.intensity = rs.ambientIntensity;
+        }
+      },
+      renderNow: () => {
+        if (!isSoftwareGl && composerRef.current && renderSettingsRef.current.quality !== 'performance') {
+          composerRef.current.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+      },
+      getWalkState: () => ({
+        x: walkRef.current.x,
+        y: walkRef.current.y,
+        z: walkRef.current.z,
+        yaw: walkRef.current.yaw,
+        view: walkCamViewRef.current,
+        dist: walkCamDistanceRef.current,
+      }),
+    };
 
     // Register 3D PNG capture hook (uses post-processing pipeline when active)
     storeRef.current.register3DCapture(() => {
@@ -664,10 +740,11 @@ export const Workspace3D: React.FC = () => {
           walkRef.current.lookDragging = true;
           walkRef.current.lastMouseX = ev.clientX;
           walkRef.current.lastMouseY = ev.clientY;
-          // In desktop mode, clicking the 3D canvas engages true FPS Pointer Lock (look freely with zero clicks)
+          // In desktop mode, clicking the 3D canvas engages true FPS Pointer Lock (safe in iframes)
           if (ev.pointerType === 'mouse' && document.pointerLockElement !== renderer.domElement && renderer.domElement.requestPointerLock) {
             try {
-              renderer.domElement.requestPointerLock();
+              const maybePromise = renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+              maybePromise?.catch?.(() => {});
             } catch {
               // Hover free-look still works seamlessly
             }
@@ -810,13 +887,27 @@ export const Workspace3D: React.FC = () => {
       }
     };
 
+    const resolveWalkKeyAction = (ev: KeyboardEvent): string => {
+      if (ev.code) return ev.code;
+      const lower = (ev.key || '').toLowerCase();
+      if (lower === 'w' || lower === 'ص') return 'KeyW';
+      if (lower === 's' || lower === 'س') return 'KeyS';
+      if (lower === 'a' || lower === 'ش') return 'KeyA';
+      if (lower === 'd' || lower === 'ي') return 'KeyD';
+      if (lower === 'v' || lower === 'ر') return 'KeyV';
+      if (lower === 'q' || lower === 'ض') return 'KeyQ';
+      if (lower === 'e' || lower === 'ث') return 'KeyE';
+      return ev.key;
+    };
+
     const onKeyDown = (ev: KeyboardEvent) => {
       if (!storeRef.current.walkMode3D) return;
       const tag = (ev.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (storeRef.current.walkAudioEnabled) audio.start();
       const k = walkRef.current.keys;
-      switch (ev.code) {
+      const code = resolveWalkKeyAction(ev);
+      switch (code) {
         case 'KeyW':
         case 'ArrowUp':
           k.forward = true;
@@ -871,8 +962,10 @@ export const Workspace3D: React.FC = () => {
         case 'KeyV':
           if (driveModeRef.current !== 'walk') {
             setVehicleCamView((prev) => (prev === 'cab' ? 'chase' : 'cab'));
-            ev.preventDefault();
+          } else {
+            setWalkCamView((prev) => (prev === 'first_person' ? 'third_person' : 'first_person'));
           }
+          ev.preventDefault();
           break;
         case 'KeyL':
           if (driveModeRef.current === 'walk') {
@@ -921,7 +1014,8 @@ export const Workspace3D: React.FC = () => {
 
     const onKeyUp = (ev: KeyboardEvent) => {
       const k = walkRef.current.keys;
-      switch (ev.code) {
+      const code = resolveWalkKeyAction(ev);
+      switch (code) {
         case 'KeyW':
         case 'ArrowUp':
           k.forward = false;
@@ -959,11 +1053,48 @@ export const Workspace3D: React.FC = () => {
       }
     };
 
+    const clearWalkKeysOnBlur = () => {
+      const k = walkRef.current.keys;
+      k.forward = false;
+      k.backward = false;
+      k.left = false;
+      k.right = false;
+      k.turnLeft = false;
+      k.turnRight = false;
+      k.sprint = false;
+      k.forkUp = false;
+      k.forkDown = false;
+      k.handbrake = false;
+    };
+
+    // GTA-style smooth camera distance wheel zoom during Walk Mode
+    const onWalkWheel = (ev: WheelEvent) => {
+      if (!storeRef.current.walkMode3D || driveModeRef.current !== 'walk') return;
+      ev.preventDefault();
+      const step = ev.deltaY > 0 ? 0.55 : -0.55;
+      if (walkCamViewRef.current === 'first_person') {
+        if (step > 0) {
+          setWalkCamView('third_person');
+          setWalkCamDistanceM(3.0);
+        }
+      } else {
+        const nextDist = walkCamDistanceRef.current + step;
+        if (nextDist < 2.0) {
+          setWalkCamView('first_person');
+          setWalkCamDistanceM(4.2);
+        } else {
+          setWalkCamDistanceM(Math.min(10.5, Math.max(2.2, Number(nextDist.toFixed(2)))));
+        }
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('wheel', onWalkWheel, { passive: false });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearWalkKeysOnBlur);
 
     // ResizeObserver for split-pane / responsive resizing
     const ro = new ResizeObserver(() => {
@@ -984,6 +1115,7 @@ export const Workspace3D: React.FC = () => {
     let disposed = false;
     const timer = new THREE.Timer();
     timer.connect(document);
+    let lastTickPerfMs = performance.now();
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1003,11 +1135,17 @@ export const Workspace3D: React.FC = () => {
     }
 
     const walkEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const gtaCamDesired = new THREE.Vector3();
+    const gtaLookTarget = new THREE.Vector3();
 
     function tick() {
       if (disposed) return;
       timer.update();
-      const delta = Math.min(0.1, timer.getDelta());
+      const nowTickMs = performance.now();
+      const perfDelta = Math.min(0.1, Math.max(0.004, (nowTickMs - lastTickPerfMs) / 1000));
+      lastTickPerfMs = nowTickMs;
+      const rawTimerDelta = timer.getDelta();
+      const delta = Math.min(0.1, rawTimerDelta > 1e-5 ? rawTimerDelta : perfDelta);
 
       // Advance live DES clock if running
       const st = storeRef.current;
@@ -1023,6 +1161,7 @@ export const Workspace3D: React.FC = () => {
 
         if (activeDrive === 'forklift' || activeDrive === 'semi_trailer') {
           handsRig.group.visible = false;
+          engineerAvatar.root.visible = false;
           laserDot.visible = false;
           const isTruck = activeDrive === 'semi_trailer';
           let v = vehicleStateRef.current;
@@ -1172,7 +1311,11 @@ export const Workspace3D: React.FC = () => {
         const fwd = fwdKey + (joy.active ? -joy.y : 0);
         const strafe = strafeKey + (joy.active ? joy.x : 0);
 
+        const prevWalkX = w.x;
+        const prevWalkZ = w.z;
         let movedDist = 0;
+        let moveDirX = 0;
+        let moveDirZ = 0;
         if (Math.abs(fwd) > 0.05 || Math.abs(strafe) > 0.05) {
           const mag = Math.max(1, Math.hypot(fwd, strafe));
           const nf = fwd / mag;
@@ -1181,6 +1324,8 @@ export const Workspace3D: React.FC = () => {
           const cosY = Math.cos(w.yaw);
           const vx = (-sinY * nf + cosY * ns) * moveSpeed * delta;
           const vz = (-cosY * nf - sinY * ns) * moveSpeed * delta;
+          moveDirX = vx;
+          moveDirZ = vz;
           const resolved = resolveWalkCollision({
             prevX: w.x,
             prevZ: w.z,
@@ -1192,11 +1337,11 @@ export const Workspace3D: React.FC = () => {
             activeAdmin: activeAdminBefore ?? null,
             hasWalls: st.factoryEnvironment !== 'open_daylight',
           });
-          movedDist = Math.hypot(resolved.x - w.x, resolved.z - w.z);
+          movedDist = Math.hypot(resolved.x - prevWalkX, resolved.z - prevWalkZ);
           w.x = resolved.x;
           w.z = resolved.z;
           w.distanceM += movedDist;
-          w.bobPhase += delta * (k.sprint ? 10.5 : 7.8);
+          w.bobPhase += delta * (k.sprint ? 11.2 : 8.2);
 
           // Trigger realistic boot footstep every half-cycle
           const halfCycle = Math.floor(w.bobPhase / Math.PI);
@@ -1256,24 +1401,97 @@ export const Workspace3D: React.FC = () => {
         }
         w.y += (w.targetY - w.y) * Math.min(1, 10 * delta);
 
-        const bobY = movedDist > 0.0001 ? Math.sin(w.bobPhase) * 0.032 : 0;
-        camera.position.set(w.x, w.y + EYE_HEIGHT_M + bobY, w.z);
-        walkEuler.set(w.pitch, w.yaw, 0, 'YXZ');
-        camera.quaternion.setFromEuler(walkEuler);
+        const isMovingWalk = movedDist > 0.0004;
+        const walkView = walkCamViewRef.current;
+        if (walkView === 'third_person') {
+          // ── GTA-STYLE THIRD-PERSON ENGINEER CAMERA & ARTICULATED WALK ANIMATION ──
+          handsRig.group.visible = false;
+          engineerAvatar.root.visible = true;
+          engineerAvatar.root.position.set(w.x, w.y, w.z);
 
-        // Animate visible First-Person Engineer Hands & Tools
-        handsRig.group.visible = true;
-        const swayX = Math.cos(w.bobPhase * 0.5) * (movedDist > 0.0001 ? 0.012 : 0.002);
-        const swayY = Math.abs(Math.sin(w.bobPhase)) * (movedDist > 0.0001 ? -0.014 : 0);
-        const holding = Boolean(grabbedRef.current);
-        handsRig.leftHand.position.set(holding ? -0.2 : -0.27 + swayX, holding ? -0.18 + swayY : -0.24 + swayY, holding ? -0.52 : -0.44);
-        handsRig.rightHand.position.set(
-          holding ? 0.2 : walkToolRef.current === 'laser' ? 0.19 : 0.27 - swayX,
-          holding ? -0.18 + swayY : walkToolRef.current === 'laser' ? -0.16 + swayY : -0.24 + swayY,
-          holding ? -0.52 : walkToolRef.current === 'laser' ? -0.5 : -0.44
-        );
-        handsRig.laserDevice.visible = walkToolRef.current === 'laser';
-        handsRig.stopwatchDevice.visible = walkToolRef.current === 'stopwatch';
+          // Turn engineer smoothly toward actual movement direction (GTA style), or align with look yaw when idle
+          const targetBodyYaw =
+            isMovingWalk && Math.hypot(moveDirX, moveDirZ) > 1e-4
+              ? Math.atan2(-moveDirX, -moveDirZ)
+              : w.yaw;
+          let yawDiff = targetBodyYaw - avatarYawRef.current;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          avatarYawRef.current += yawDiff * Math.min(1, delta * (isMovingWalk ? 10.5 : 3.5));
+          engineerAvatar.root.rotation.y = avatarYawRef.current;
+
+          // Articulated stride cycle (legs, knees, arms, elbows & subtle torso bounce)
+          const strideAmp = isMovingWalk ? (k.sprint ? 0.68 : 0.48) : 0;
+          const strideSin = Math.sin(w.bobPhase);
+          const strideCos = Math.cos(w.bobPhase);
+          engineerAvatar.leftLeg.rotation.x = strideSin * strideAmp;
+          engineerAvatar.rightLeg.rotation.x = -strideSin * strideAmp;
+          engineerAvatar.leftShin.rotation.x = Math.max(0, -strideCos * strideAmp * 0.85);
+          engineerAvatar.rightShin.rotation.x = Math.max(0, strideCos * strideAmp * 0.85);
+          engineerAvatar.leftArm.rotation.x = -strideSin * strideAmp * 0.78;
+          engineerAvatar.rightArm.rotation.x = strideSin * strideAmp * 0.78;
+          engineerAvatar.leftForearm.rotation.x = -0.18 - Math.max(0, strideSin * strideAmp * 0.42);
+          engineerAvatar.rightForearm.rotation.x = -0.18 - Math.max(0, -strideSin * strideAmp * 0.42);
+          engineerAvatar.bodyGroup.position.y = isMovingWalk ? Math.abs(strideSin) * 0.036 : Math.sin(nowTickMs * 0.0022) * 0.006;
+          engineerAvatar.bodyGroup.rotation.x = isMovingWalk ? (k.sprint ? -0.09 : -0.04) : 0;
+
+          // Over-the-shoulder / GTA pull-back chase camera behind the walking engineer
+          const dist = walkCamDistanceRef.current;
+          const clampedPitch = Math.max(-0.55, Math.min(0.68, w.pitch));
+          const horizDist = Math.cos(clampedPitch) * dist;
+          const shoulderOffset = dist < 5.0 ? 0.34 * Math.max(0, (5.0 - dist) / 2.8) : 0;
+          const sinCam = Math.sin(w.yaw);
+          const cosCam = Math.cos(w.yaw);
+          const rawCamX = w.x + sinCam * horizDist + cosCam * shoulderOffset;
+          const rawCamZ = w.z + cosCam * horizDist - sinCam * shoulderOffset;
+          const rawCamY = Math.max(w.y + 0.55, w.y + 1.55 + Math.sin(-clampedPitch) * dist + dist * 0.16);
+          const maxRoofY = Math.max(3.2, (st.project.factory.heightM || 6) + 0.2);
+
+          gtaCamDesired.set(rawCamX, Math.min(maxRoofY, rawCamY), rawCamZ);
+          camera.position.lerp(gtaCamDesired, 1 - Math.exp(-12 * delta));
+          gtaLookTarget.set(w.x + cosCam * shoulderOffset * 0.45, w.y + 1.42, w.z - sinCam * shoulderOffset * 0.45);
+          camera.lookAt(gtaLookTarget);
+        } else {
+          // ── FIRST-PERSON CAMERA WITH REALISTIC SCULPTED ENGINEER ARMS ──
+          engineerAvatar.root.visible = false;
+          const bobY = isMovingWalk ? Math.sin(w.bobPhase) * 0.032 : 0;
+          camera.position.set(w.x, w.y + EYE_HEIGHT_M + bobY, w.z);
+          walkEuler.set(w.pitch, w.yaw, 0, 'YXZ');
+          camera.quaternion.setFromEuler(walkEuler);
+
+          // Natural alternating arm stride swing + gentle breathing idle sway
+          handsRig.group.visible = true;
+          const breath = Math.sin(nowTickMs * 0.0024) * 0.003;
+          const swingL = isMovingWalk ? Math.sin(w.bobPhase) : 0;
+          const swingR = -swingL;
+          const swayX = Math.cos(w.bobPhase * 0.5) * (isMovingWalk ? 0.011 : 0.002);
+          const holding = Boolean(grabbedRef.current);
+
+          handsRig.leftHand.position.set(
+            holding ? -0.19 : -0.25 + swayX,
+            holding ? -0.18 + breath : -0.22 + breath + Math.abs(swingL) * -0.014,
+            holding ? -0.52 : -0.37 + swingL * 0.028
+          );
+          handsRig.leftHand.rotation.set(
+            holding ? 0.06 : 0.08 + swingL * 0.07,
+            holding ? 0.1 : 0.24,
+            -0.32 + swingL * 0.03
+          );
+
+          handsRig.rightHand.position.set(
+            holding ? 0.19 : walkToolRef.current === 'laser' ? 0.18 : 0.25 - swayX,
+            holding ? -0.18 + breath : walkToolRef.current === 'laser' ? -0.16 + breath : -0.22 + breath + Math.abs(swingR) * -0.014,
+            holding ? -0.52 : walkToolRef.current === 'laser' ? -0.46 : -0.37 + swingR * 0.028
+          );
+          handsRig.rightHand.rotation.set(
+            holding ? 0.06 : walkToolRef.current === 'laser' ? 0.04 : 0.08 + swingR * 0.07,
+            holding ? -0.1 : walkToolRef.current === 'laser' ? -0.08 : -0.24,
+            0.32 + swingR * 0.03
+          );
+
+          handsRig.laserDevice.visible = walkToolRef.current === 'laser';
+          handsRig.stopwatchDevice.visible = walkToolRef.current === 'stopwatch';
+        }
 
         // Spatial industrial factory soundscape (air screwdrivers, forklift horn, press, welder)
         if (st.walkAudioEnabled) {
@@ -1309,7 +1527,9 @@ export const Workspace3D: React.FC = () => {
           let nearestStatus: MachineRuntimeStatus | null = null;
           let nearestStageId: string | null = null;
           let nearestStageName: string | null = null;
-          const isMega = Math.max(st.project.factory.lengthM, st.project.factory.widthM) >= 90;
+          const curFL = st.project.factory.lengthM;
+          const curFW = st.project.factory.widthM;
+          const isMega = Math.max(curFL, curFW) >= 90;
           let bestDist = isMega ? 14 : 6.5;
           for (const obj of st.project.layoutObjects) {
             if (obj.kind === 'conveyor' && !isMega) continue;
@@ -1327,7 +1547,7 @@ export const Workspace3D: React.FC = () => {
             }
           }
           const headingDeg = ((Math.round((-w.yaw * 180) / Math.PI) % 360) + 360) % 360;
-          const isOutside = w.x < -0.2 || w.x > fL + 0.2 || w.z < -0.2 || w.z > fW + 0.2;
+          const isOutside = w.x < -0.2 || w.x > curFL + 0.2 || w.z < -0.2 || w.z > curFW + 0.2;
           setWalkStats({
             x: Math.round(w.x * 10) / 10,
             z: Math.round(w.z * 10) / 10,
@@ -1347,6 +1567,7 @@ export const Workspace3D: React.FC = () => {
         }
       } else {
         handsRig.group.visible = false;
+        engineerAvatar.root.visible = false;
         forkliftRig.root.visible = false;
         semiTruckRig.root.visible = false;
         audio.updateVehicleEngine(false, 0, false, false, delta);
@@ -1403,10 +1624,12 @@ export const Workspace3D: React.FC = () => {
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('wheel', onWalkWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearWalkKeysOnBlur);
       if (videoSessionRef.current?.active) {
         try {
           videoSessionRef.current.abortNow();
@@ -2007,6 +2230,12 @@ export const Workspace3D: React.FC = () => {
       const desiredZ = firstMachine ? Math.min(fW - 2.0, firstMachine.geometry.position.z + 4.4) : fW - 2.0;
       const safeSpawn = findSafeWalkSpawn(desiredX, desiredZ, project.factory, project.layoutObjects);
       placeEngineerAt(safeSpawn.x, safeSpawn.z, fL * 0.5, fW * 0.5, true);
+      avatarYawRef.current = walkRef.current.yaw;
+      // Release focus from any sidebar/toolbar button/select and focus the 3D container so WASD/Arrows work immediately
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      window.setTimeout(() => {
+        rootContainerRef.current?.focus({ preventScroll: true });
+      }, 0);
     } else {
       clearGrabbedItem(false);
       handleClearLaser();
@@ -2376,6 +2605,7 @@ export const Workspace3D: React.FC = () => {
                 container.add(glbVisual);
                 container.userData.glbLoaded = true;
                 container.userData.glbUrl = url;
+                container.userData.glbMaterialAudit = auditLoadedGlbMaterials(glbVisual);
                 if (statusBeacon) {
                   const fittedH = Number(glbVisual.userData.fittedHeightM) || obj.geometry.dimensions.height;
                   statusBeacon.position.y = Math.max(0.4, fittedH) + 0.18;
@@ -2386,6 +2616,26 @@ export const Workspace3D: React.FC = () => {
                 if (rendererRef.current) {
                   rendererRef.current.shadowMap.needsUpdate = true;
                 }
+                const win = window as unknown as {
+                  __mkLineSimMaterialAudit?: {
+                    templateCoverage: ReturnType<typeof getTemplateModelCoverageReport>;
+                    loadedObjects: Record<string, { name: string; templateId?: string; glbUrl: string; materials: ReturnType<typeof auditLoadedGlbMaterials> }>;
+                    unmappedSceneObjects: Array<{ id: string; name: string; templateId?: string; category: string; reason: string }>;
+                  };
+                };
+                if (!win.__mkLineSimMaterialAudit) {
+                  win.__mkLineSimMaterialAudit = {
+                    templateCoverage: getTemplateModelCoverageReport(),
+                    loadedObjects: {},
+                    unmappedSceneObjects: [],
+                  };
+                }
+                win.__mkLineSimMaterialAudit.loadedObjects[obj.id] = {
+                  name: obj.name,
+                  templateId: obj.templateId,
+                  glbUrl: url,
+                  materials: container.userData.glbMaterialAudit,
+                };
               })
               .catch((err) => {
                 console.error(
@@ -2404,6 +2654,33 @@ export const Workspace3D: React.FC = () => {
                   prev.some((f) => f.id === obj.id) ? prev : [...prev, { id: obj.id, name: obj.name, url }]
                 );
               });
+          } else {
+            // Explicitly record templates/objects with no textured GLB model instead of silent fallback
+            const reason = `Template "${obj.templateId || obj.category}" has no textured GLB model in manifest — rendering procedural geometry`;
+            container.userData.glbUnmappedReason = reason;
+            const win = window as unknown as {
+              __mkLineSimMaterialAudit?: {
+                templateCoverage: ReturnType<typeof getTemplateModelCoverageReport>;
+                loadedObjects: Record<string, { name: string; templateId?: string; glbUrl: string; materials: ReturnType<typeof auditLoadedGlbMaterials> }>;
+                unmappedSceneObjects: Array<{ id: string; name: string; templateId?: string; category: string; reason: string }>;
+              };
+            };
+            if (!win.__mkLineSimMaterialAudit) {
+              win.__mkLineSimMaterialAudit = {
+                templateCoverage: getTemplateModelCoverageReport(),
+                loadedObjects: {},
+                unmappedSceneObjects: [],
+              };
+            }
+            if (!win.__mkLineSimMaterialAudit.unmappedSceneObjects.some((u) => u.id === obj.id)) {
+              win.__mkLineSimMaterialAudit.unmappedSceneObjects.push({
+                id: obj.id,
+                name: obj.name,
+                templateId: obj.templateId,
+                category: obj.category,
+                reason,
+              });
+            }
           }
         }
       }
@@ -3090,16 +3367,32 @@ export const Workspace3D: React.FC = () => {
     }
   };
 
-  // LEFT Virtual Analog Walk Joystick (independent pointerId for true multi-touch!)
+  // LEFT Virtual Analog Walk Joystick (supports both immediate press-and-hold on ▲▼◄► arrows AND smooth dragging!)
   const handleJoystickDown = (ev: React.PointerEvent<HTMLDivElement>) => {
     ev.stopPropagation();
     ev.currentTarget.setPointerCapture(ev.pointerId);
     const rect = ev.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
     joystickVecRef.current.pointerId = ev.pointerId;
     joystickVecRef.current.active = true;
     joystickVecRef.current.moved = false;
-    joystickVecRef.current.centerX = rect.left + rect.width / 2;
-    joystickVecRef.current.centerY = rect.top + rect.height / 2;
+    joystickVecRef.current.centerX = cx;
+    joystickVecRef.current.centerY = cy;
+    const maxR = 38;
+    const dx = ev.clientX - cx;
+    const dy = ev.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 8) {
+      const clampedDist = Math.min(maxR, dist);
+      const angle = Math.atan2(dy, dx);
+      const kx = Math.cos(angle) * clampedDist;
+      const ky = Math.sin(angle) * clampedDist;
+      joystickVecRef.current.x = kx / maxR;
+      joystickVecRef.current.y = ky / maxR;
+      joystickVecRef.current.moved = true;
+      setJoystickKnob({ x: kx, y: ky });
+    }
     if (walkAudioEnabled) audioRef.current?.start();
   };
 
@@ -3610,22 +3903,20 @@ export const Workspace3D: React.FC = () => {
       }
     };
 
-    // ─── PRIMARY PATH: Deterministic WebCodecs VideoEncoder + MP4/WebM Muxer ───
+    // ─── PRIMARY PATH: Deterministic Fixed-Step WebCodecs VideoEncoder + MP4/WebM Muxer ───
     if (webCodecsExporter) {
       const exporter = webCodecsExporter;
       let stopRequested = false;
       let aborted = false;
-      let manualTimer = 0;
       const wallStartMs = performance.now();
+      const totalFrames = computeTargetFrameCount(durationSec, targetFps);
+      const frameStepDt = 1 / targetFps;
+      const autoTickSim = videoOptions.autoRunSimulation;
 
-      // Real-time wall-clock elapsed timer on screen
-      const elapsedTimer = window.setInterval(() => {
-        setRecordingElapsedSec((performance.now() - wallStartMs) / 1000);
-      }, 100);
-
-      const renderW = isSoftwareGl && targetW > 1920 ? 1920 : targetW;
-      const renderH = isSoftwareGl && targetW > 1920 ? Math.round((1920 * targetH) / targetW) : targetH;
-      const needsCanvasCopy = needsOverlayComposite || renderW !== targetW || renderH !== targetH;
+      // Always render at exact requested native resolution (1920x1080 or 3840x2160)
+      const renderW = targetW;
+      const renderH = targetH;
+      const needsCanvasCopy = needsOverlayComposite;
 
       let compCanvas: HTMLCanvasElement | null = null;
       let compCtx: CanvasRenderingContext2D | null = null;
@@ -3643,7 +3934,7 @@ export const Workspace3D: React.FC = () => {
       const restoreLighting = applyTemporaryCaptureLighting(lightingMode);
       applyHideOverlays();
 
-      // Resize WebGL renderer to exact native resolution on real GPUs (1920x1080 / 3840x2160)
+      // Resize WebGL renderer to exact target resolution (1920x1080 / 3840x2160)
       camera.aspect = targetW / targetH;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(1);
@@ -3660,10 +3951,10 @@ export const Workspace3D: React.FC = () => {
       setIsRecordingVideo(true);
       setRecordingElapsedSec(0);
       setRecordingProgressPct(0);
+      setRecordingFramesRendered(0);
+      setRecordingTargetFrames(totalFrames);
 
       const finishWebCodecs = async () => {
-        window.clearInterval(elapsedTimer);
-        window.clearTimeout(manualTimer);
         try {
           if (aborted) {
             exporter.abort();
@@ -3689,8 +3980,12 @@ export const Workspace3D: React.FC = () => {
             wallElapsedSec: Number(wallElapsedSec.toFixed(2)),
             lightingMode,
           };
-          (window as unknown as { __mkLineSimLastVideoStats?: VideoCaptureTelemetry }).__mkLineSimLastVideoStats =
-            telemetry;
+          const win = window as unknown as {
+            __mkLineSimLastVideoStats?: VideoCaptureTelemetry;
+            __mkLineSimLastVideoBlob?: Blob;
+          };
+          win.__mkLineSimLastVideoStats = telemetry;
+          win.__mkLineSimLastVideoBlob = result.blob;
 
           const sizeMb = (result.blob.size / (1024 * 1024)).toFixed(2);
           const safeSlug = (storeRef.current.project.name || 'mk-linesim')
@@ -3730,33 +4025,35 @@ export const Workspace3D: React.FC = () => {
           setIsRecordingVideo(false);
           setRecordingElapsedSec(0);
           setRecordingProgressPct(0);
+          setRecordingFramesRendered(0);
+          setRecordingTargetFrames(0);
         }
       };
 
-      if (shotMode !== 'manual') {
-        // ── TIMED DIRECTOR SHOT: Strict frame-by-frame deterministic t = i / fps ──
-        const totalFrames = Math.max(1, Math.round(durationSec * targetFps));
-        videoSessionRef.current = {
-          active: true,
-          deterministicMode: true,
-          stopNow: () => {
-            stopRequested = true;
-          },
-          abortNow: () => {
-            aborted = true;
-            stopRequested = true;
-            window.clearInterval(elapsedTimer);
-            exporter.abort();
-          },
-        };
+      // Strict deterministic fixed-step loop for ALL shot modes (director shots & manual):
+      // Pause the live rAF loop completely so capture drives every single frame i = 0..N-1 at t = i / fps
+      // and auto-stops cleanly when frame counter reaches totalFrames.
+      videoSessionRef.current = {
+        active: true,
+        deterministicMode: true,
+        stopNow: () => {
+          stopRequested = true;
+        },
+        abortNow: () => {
+          aborted = true;
+          stopRequested = true;
+          exporter.abort();
+        },
+      };
 
-        const frameStepDt = 1 / targetFps;
-        let lastUiYieldMs = performance.now();
+      let lastUiYieldMs = performance.now();
 
-        try {
-          for (let i = 0; i < totalFrames; i++) {
-            if (stopRequested || aborted) break;
-            const st = storeRef.current;
+      try {
+        for (let i = 0; i < totalFrames; i++) {
+          if (stopRequested || aborted) break;
+          const st = storeRef.current;
+
+          if (shotMode !== 'manual') {
             const progress = totalFrames > 1 ? i / (totalFrames - 1) : 1;
             const pose = evaluateDirectorCameraPose(
               shotMode,
@@ -3767,110 +4064,62 @@ export const Workspace3D: React.FC = () => {
             camera.position.set(pose.position.x, pose.position.y, pose.position.z);
             camera.lookAt(pose.lookAt.x, pose.lookAt.y, pose.lookAt.z);
             camera.updateMatrixWorld();
+          } else {
+            controls.update();
+            camera.updateMatrixWorld();
+          }
 
-            // Advance worker skeletal animations cleanly by deterministic frame step
+          // Advance DES simulation & worker skeletal animations deterministically at exact t = i / fps
+          if (i > 0) {
+            if (autoTickSim || st.simSnapshot.status === 'running') {
+              st.tickSimulation(frameStepDt);
+            }
             if (workerMixersRef.current.size > 0) {
               for (const entry of workerMixersRef.current.values()) {
                 entry.mixer.update(frameStepDt);
               }
             }
-
-            // Render frame using shared clean studio lighting
-            renderStudioFrame();
-
-            // Encode directly from WebGL canvas on real GPUs (zero intermediate 2D copy!) unless overlay/upscale needed
-            if (needsCanvasCopy && compCanvas && compCtx) {
-              const overlayMeta = buildProjectOverlayMeta(st.project, st.language === 'ar');
-              compositeCinemaFrame(renderer.domElement, compCtx, targetW, targetH, {
-                ...overlayMeta,
-                cinemaLetterbox,
-                includeWatermark,
-              });
-              await exporter.encodeFrame(compCanvas, i);
-            } else {
-              await exporter.encodeFrame(renderer.domElement, i);
-            }
-
-            // Yield periodically so the real-time timer & Stop button remain responsive without excess 4K compositing
-            const nowMs = performance.now();
-            if (nowMs - lastUiYieldMs >= 250 || i === totalFrames - 1) {
-              lastUiYieldMs = nowMs;
-              setRecordingProgressPct(Math.min(100, ((i + 1) / totalFrames) * 100));
-              setRecordingElapsedSec((nowMs - wallStartMs) / 1000);
-              await new Promise<void>((r) => window.setTimeout(r, 0));
-            }
           }
-        } catch (err) {
-          console.error('[MK-LineSim Video] Deterministic frame render error:', err);
-          aborted = true;
-          setToast(
-            isAr
-              ? `فشل ريندر إطار الفيديو: ${err instanceof Error ? err.message : 'خطأ'}`
-              : `Video frame render failed: ${err instanceof Error ? err.message : 'Error'}`,
-            'error'
-          );
-        }
 
-        await finishWebCodecs();
-        return;
-      }
-
-      // ── FREE LIVE RECORDING (manual): WebCodecs with explicit monotonic frame timestamps ──
-      let manualFrameIdx = 0;
-      let finalizingManual = false;
-      const periodMs = 1000 / targetFps;
-
-      const stopManual = () => {
-        if (finalizingManual) return;
-        finalizingManual = true;
-        stopRequested = true;
-        window.clearTimeout(manualTimer);
-        void finishWebCodecs();
-      };
-
-      videoSessionRef.current = {
-        active: true,
-        deterministicMode: false,
-        stopNow: stopManual,
-        abortNow: () => {
-          aborted = true;
-          stopRequested = true;
-          window.clearInterval(elapsedTimer);
-          window.clearTimeout(manualTimer);
-          exporter.abort();
-        },
-      };
-
-      const stepManual = async () => {
-        if (stopRequested || aborted) return;
-        try {
+          // Render frame i synchronously using clean studio lighting (zero UI/HUD/watermark on canvas)
           renderStudioFrame();
+
+          // Encode frame i at explicit timestamp i / fps and strictly await encoder completion
           if (needsCanvasCopy && compCanvas && compCtx) {
-            const st = storeRef.current;
             const overlayMeta = buildProjectOverlayMeta(st.project, st.language === 'ar');
             compositeCinemaFrame(renderer.domElement, compCtx, targetW, targetH, {
               ...overlayMeta,
               cinemaLetterbox,
               includeWatermark,
             });
-            await exporter.encodeFrame(compCanvas, manualFrameIdx);
+            await exporter.encodeFrame(compCanvas, i);
           } else {
-            await exporter.encodeFrame(renderer.domElement, manualFrameIdx);
+            await exporter.encodeFrame(renderer.domElement, i);
           }
-          manualFrameIdx++;
-        } catch (err) {
-          console.error('[MK-LineSim Video] Manual WebCodecs frame failed:', err);
-          stopManual();
-          return;
-        }
-        if (!stopRequested && !aborted) {
-          manualTimer = window.setTimeout(() => {
-            void stepManual();
-          }, periodMs);
-        }
-      };
 
-      void stepManual();
+          // Update honest frame-based progress indicator and yield via setTimeout(0) (never rAF)
+          const renderedCount = i + 1;
+          const nowMs = performance.now();
+          if (nowMs - lastUiYieldMs >= 120 || renderedCount === totalFrames || renderedCount === 1) {
+            lastUiYieldMs = nowMs;
+            setRecordingFramesRendered(renderedCount);
+            setRecordingProgressPct(Math.min(100, (renderedCount / totalFrames) * 100));
+            setRecordingElapsedSec(renderedCount / targetFps);
+            await new Promise<void>((r) => window.setTimeout(r, 0));
+          }
+        }
+      } catch (err) {
+        console.error('[MK-LineSim Video] Deterministic frame render error:', err);
+        aborted = true;
+        setToast(
+          isAr
+            ? `فشل ريندر إطار الفيديو: ${err instanceof Error ? err.message : 'خطأ'}`
+            : `Video frame render failed: ${err instanceof Error ? err.message : 'Error'}`,
+          'error'
+        );
+      }
+
+      await finishWebCodecs();
       return;
     }
 
@@ -4045,11 +4294,12 @@ export const Workspace3D: React.FC = () => {
   return (
     <div
       ref={rootContainerRef}
+      tabIndex={-1}
       data-walk-fullscreen={walkMode3D ? 'true' : 'false'}
       className={
         walkMode3D
-          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] overflow-hidden bg-neutral-950 touch-none select-none'
-          : 'relative w-full h-full overflow-hidden bg-slate-200 dark:bg-neutral-950 touch-none'
+          ? 'fixed inset-0 z-[120] w-screen h-[100dvh] overflow-hidden bg-neutral-950 touch-none select-none outline-none'
+          : 'relative w-full h-full overflow-hidden bg-slate-200 dark:bg-neutral-950 touch-none outline-none'
       }
     >
       <div
@@ -4057,7 +4307,7 @@ export const Workspace3D: React.FC = () => {
         className={`w-full h-full touch-none ${walkMode3D ? 'cursor-crosshair' : ''}`}
       />
 
-      {/* FLOATING LIVE RECORDING INDICATOR (visible even when Studio panel is closed!) */}
+      {/* FLOATING LIVE RECORDING INDICATOR (honest frame progress — never a wall-clock timer) */}
       {isRecordingVideo && (
         <div
           data-testid="live-recording-pill"
@@ -4066,10 +4316,9 @@ export const Workspace3D: React.FC = () => {
         >
           <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-pulse" />
           <span className="font-bold text-rose-300">
-            REC {recordingElapsedSec.toFixed(1)}s
-            {videoOptions.directorShot !== 'manual'
-              ? ` · ${Math.round(recordingProgressPct)}% (${videoOptions.durationSec}s)`
-              : ''}
+            {recordingTargetFrames > 0
+              ? `Frame ${recordingFramesRendered} / ${recordingTargetFrames} · ${Math.round(recordingProgressPct)}%`
+              : `Frame ${recordingFramesRendered}`}
           </span>
           <button
             type="button"
@@ -4557,7 +4806,8 @@ export const Workspace3D: React.FC = () => {
             </div>
           )}
 
-          {/* Minimal Center Crosshair (NO blocking banners!) */}
+          {/* Minimal Center Crosshair (hidden in clean GTA 3rd-person view unless laser/grab active) */}
+          {(walkCamView === 'first_person' || driveMode !== 'walk' || walkTool === 'laser' || Boolean(grabbedLabel)) && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
             <Crosshair
               className={`w-5 h-5 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] ${
@@ -4575,6 +4825,7 @@ export const Workspace3D: React.FC = () => {
               </div>
             )}
           </div>
+          )}
 
           {/* Compact Floating Laser Meter Readout (ONLY when Laser active) */}
           {walkTool === 'laser' && (
@@ -4725,6 +4976,66 @@ export const Workspace3D: React.FC = () => {
             <div className="flex items-center gap-2">
               {driveMode === 'walk' ? (
                 <>
+                  <button
+                    type="button"
+                    data-testid="walk-btn-camera-view"
+                    onClick={() =>
+                      setWalkCamView((prev) => (prev === 'first_person' ? 'third_person' : 'first_person'))
+                    }
+                    title={
+                      walkCamView === 'first_person'
+                        ? isAr
+                          ? 'منظور الشخص الثالث مثل GTA [V]'
+                          : '3rd-Person GTA Camera [V]'
+                        : isAr
+                          ? 'منظور الشخص الأول [V]'
+                          : '1st-Person View [V]'
+                    }
+                    className={`flex h-10 items-center gap-1.5 rounded-full border px-3 shadow-lg backdrop-blur-sm transition-all text-[11px] font-bold ${
+                      walkCamView === 'third_person'
+                        ? 'bg-sky-600/90 border-sky-200 text-white scale-105'
+                        : 'bg-black/55 border-white/25 text-white hover:bg-sky-600/80'
+                    }`}
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span className="hidden sm:inline">
+                      {walkCamView === 'third_person'
+                        ? isAr
+                          ? 'منظور GTA'
+                          : '3rd Person'
+                        : isAr
+                          ? 'شخص ثالث'
+                          : 'GTA View'}
+                    </span>
+                  </button>
+
+                  {walkCamView === 'third_person' && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid="walk-btn-zoom-out"
+                        onClick={() =>
+                          setWalkCamDistanceM((d) => Math.min(10.5, Number((d + 1.0).toFixed(1))))
+                        }
+                        title={isAr ? 'إبعاد الكاميرا عن المهندس' : 'Zoom Camera Out'}
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-300/45 bg-black/55 text-sky-200 hover:bg-sky-600/85 hover:text-white shadow-lg backdrop-blur-sm"
+                      >
+                        <ZoomOut className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="walk-btn-zoom-in"
+                        onClick={() =>
+                          setWalkCamDistanceM((d) => Math.max(2.2, Number((d - 1.0).toFixed(1))))
+                        }
+                        title={isAr ? 'تقريب الكاميرا من المهندس' : 'Zoom Camera In'}
+                        className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-300/45 bg-black/55 text-sky-200 hover:bg-sky-600/85 hover:text-white shadow-lg backdrop-blur-sm"
+                      >
+                        <ZoomIn className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
+
                   <button
                     type="button"
                     data-testid="walk-btn-grab"
@@ -4902,6 +5213,8 @@ export const Workspace3D: React.FC = () => {
         isRecordingVideo={isRecordingVideo}
         recordingElapsedSec={recordingElapsedSec}
         recordingProgressPct={recordingProgressPct}
+        recordingFramesRendered={recordingFramesRendered}
+        recordingTargetFrames={recordingTargetFrames}
         lastVideo={lastRenderedVideo}
         onStartVideo={handleStartVideoRecording}
         onStopVideo={handleStopVideoRecording}

@@ -416,6 +416,77 @@ export function buildGlbFallbackMarker(dims: Dimensions3D, failedUrl: string): T
 let sharedLoader: GLTFLoader | null = null;
 const gltfCache = new Map<string, Promise<GLTF>>();
 
+const MAX_CONCURRENT_GLB_FETCHES = 3;
+let activeGlbFetches = 0;
+const glbFetchQueue: Array<() => void> = [];
+
+function acquireGlbFetchSlot(): Promise<void> {
+  if (activeGlbFetches < MAX_CONCURRENT_GLB_FETCHES) {
+    activeGlbFetches++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    glbFetchQueue.push(() => {
+      activeGlbFetches++;
+      resolve();
+    });
+  });
+}
+
+function releaseGlbFetchSlot(): void {
+  activeGlbFetches = Math.max(0, activeGlbFetches - 1);
+  const next = glbFetchQueue.shift();
+  if (next) next();
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const secs = Number(headerVal);
+  if (Number.isFinite(secs) && secs >= 0) return Math.min(10_000, Math.round(secs * 1000));
+  const dateMs = Date.parse(headerVal);
+  if (Number.isFinite(dateMs)) return Math.min(10_000, Math.max(250, dateMs - Date.now()));
+  return null;
+}
+
+async function fetchGlbBufferWithRetry(url: string, maxRetries = 4): Promise<ArrayBuffer> {
+  let lastError: Error = new Error(`Failed to fetch GLB "${url}"`);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    await acquireGlbFetchSlot();
+    let retryDelayMs: number | null = null;
+    try {
+      const response = await fetch(url, { cache: 'force-cache' });
+      if (response.ok) {
+        return await response.arrayBuffer();
+      }
+      const isRetryable =
+        response.status === 429 ||
+        response.status === 408 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        response.status === 504;
+      lastError = new Error(`fetch for "${response.url || url}" responded with ${response.status}: ${response.statusText}`);
+      if (!isRetryable || attempt === maxRetries) {
+        throw lastError;
+      }
+      const retryAfter = parseRetryAfterMs(response.headers.get('retry-after'));
+      const backoff = 550 * Math.pow(2, attempt) + Math.round(Math.random() * 250);
+      retryDelayMs = retryAfter !== null ? Math.max(retryAfter, 350) : backoff;
+    } catch (err) {
+      if (err === lastError) throw err;
+      lastError = err instanceof Error ? err : new Error(String(err));
+      if (attempt === maxRetries) throw lastError;
+      retryDelayMs = 550 * Math.pow(2, attempt) + Math.round(Math.random() * 250);
+    } finally {
+      releaseGlbFetchSlot();
+    }
+
+    if (retryDelayMs !== null) {
+      await new Promise<void>((resolve) => setTimeout(resolve, retryDelayMs!));
+    }
+  }
+  throw lastError;
+}
+
 function getLoader(): GLTFLoader {
   if (!sharedLoader) {
     sharedLoader = new GLTFLoader();
@@ -426,33 +497,42 @@ function getLoader(): GLTFLoader {
 /**
  * Loads and caches a parsed `GLTF` strictly ONCE per file URL so 36+ identical machines
  * in one factory trigger only a single network fetch & parse and share GPU geometries/textures.
+ * Uses a concurrency limit (3 in-flight fetches) and automatic retry with backoff on HTTP 429/5xx.
  */
 export function loadCachedGltf(url: string): Promise<GLTF> {
   const existing = gltfCache.get(url);
   if (existing) return existing;
 
   const loader = getLoader();
-  const promise = new Promise<GLTF>((resolve, reject) => {
-    loader.load(
-      url,
-      (gltf) => {
-        // Mark template geometries as shared assets so `disposeThreeObject` never deletes
-        // GPU buffers still referenced by the cache or other machine instances.
-        gltf.scene.traverse((child) => {
-          const mesh = child as THREE.Mesh;
-          if (mesh.isMesh && mesh.geometry) {
-            mesh.geometry.userData.sharedGlbAsset = true;
-          }
-        });
-        resolve(gltf);
-      },
-      undefined,
-      (err) => {
-        gltfCache.delete(url);
-        reject(err);
-      }
-    );
-  });
+  const lastSlash = url.lastIndexOf('/');
+  const resourcePath = lastSlash >= 0 ? url.slice(0, lastSlash + 1) : '';
+
+  const promise = fetchGlbBufferWithRetry(url)
+    .then(
+      (buffer) =>
+        new Promise<GLTF>((resolve, reject) => {
+          loader.parse(
+            buffer,
+            resourcePath,
+            (gltf) => {
+              // Mark template geometries as shared assets so `disposeThreeObject` never deletes
+              // GPU buffers still referenced by the cache or other machine instances.
+              gltf.scene.traverse((child) => {
+                const mesh = child as THREE.Mesh;
+                if (mesh.isMesh && mesh.geometry) {
+                  mesh.geometry.userData.sharedGlbAsset = true;
+                }
+              });
+              resolve(gltf);
+            },
+            (err) => reject(err)
+          );
+        })
+    )
+    .catch((err) => {
+      gltfCache.delete(url);
+      throw err;
+    });
 
   gltfCache.set(url, promise);
   return promise;
@@ -460,6 +540,532 @@ export function loadCachedGltf(url: string): Promise<GLTF> {
 
 export function getGltfCacheEntryCount(): number {
   return gltfCache.size;
+}
+
+interface CachedCadSurfaceMaps {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  emissiveMap?: THREE.CanvasTexture;
+}
+
+const cadSurfaceMapCache = new Map<string, CachedCadSurfaceMaps>();
+
+function sampleFlatTextureColor(
+  tex: THREE.Texture | null
+): { isFlat: boolean; r: number; g: number; b: number } | null {
+  if (!tex || !tex.image || typeof document === 'undefined') return null;
+  const img = tex.image as CanvasImageSource & { width?: number; height?: number };
+  const w = Number(img.width || 0);
+  const h = Number(img.height || 0);
+  if (w < 2 || h < 2) return null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 16;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, 16, 16);
+    const data = ctx.getImageData(0, 0, 16, 16).data;
+    let minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+    let sumR = 0, sumG = 0, sumB = 0;
+    const count = 16 * 16;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i + 1], b = data[i + 2];
+      if (r < minR) minR = r; if (r > maxR) maxR = r;
+      if (g < minG) minG = g; if (g > maxG) maxG = g;
+      if (b < minB) minB = b; if (b > maxB) maxB = b;
+      sumR += r; sumG += g; sumB += b;
+    }
+    const spread = Math.max(maxR - minR, maxG - minG, maxB - minB);
+    return {
+      isFlat: spread <= 8,
+      r: Math.round(sumR / count),
+      g: Math.round(sumG / count),
+      b: Math.round(sumB / count),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function deterministicHash(x: number, y: number, seed: number): number {
+  let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) * 1274126177;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967295;
+}
+
+function buildNormalFromHeight(heightField: Float32Array, size: number, strength: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const d = img.data;
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+      const dx = (heightField[y * size + xp] - heightField[y * size + xm]) * strength;
+      const dy = (heightField[yp * size + x] - heightField[ym * size + x]) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const inv = 1 / Math.hypot(nx, ny, nz);
+      nx *= inv;
+      ny *= inv;
+      nz *= inv;
+      const idx = (y * size + x) * 4;
+      d[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+      d[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      d[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      d[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function getOrCreateCadSurfaceMaps(
+  kind: 'painted_body' | 'anthracite_frame' | 'steel' | 'screen' | 'rubber' | 'window',
+  baseR: number,
+  baseG: number,
+  baseB: number
+): CachedCadSurfaceMaps {
+  const key = `${kind}_${baseR}_${baseG}_${baseB}`;
+  const existing = cadSurfaceMapCache.get(key);
+  if (existing) return existing;
+
+  const size = 512;
+  const colorCanvas = document.createElement('canvas');
+  colorCanvas.width = size;
+  colorCanvas.height = size;
+  const cctx = colorCanvas.getContext('2d')!;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rctx = roughCanvas.getContext('2d')!;
+
+  const height = new Float32Array(size * size);
+  height.fill(0.5);
+
+  let emissiveMap: THREE.CanvasTexture | undefined;
+
+  if (kind === 'screen') {
+    // Crisp industrial PLC/HMI touchscreen surface with recessed dark bezel, fasteners & live telemetry UI
+    cctx.fillStyle = '#0e141c';
+    cctx.fillRect(0, 0, size, size);
+    rctx.fillStyle = 'rgb(42,42,42)';
+    rctx.fillRect(0, 0, size, size);
+
+    // Outer anodized aluminum bezel
+    cctx.strokeStyle = '#2c3645';
+    cctx.lineWidth = 22;
+    cctx.strokeRect(11, 11, size - 22, size - 22);
+    cctx.strokeStyle = '#475569';
+    cctx.lineWidth = 3;
+    cctx.strokeRect(24, 24, size - 48, size - 48);
+
+    // Inner glass display panel
+    const grad = cctx.createLinearGradient(32, 32, size - 32, size - 32);
+    grad.addColorStop(0, '#091929');
+    grad.addColorStop(0.55, '#0c2338');
+    grad.addColorStop(1, '#071422');
+    cctx.fillStyle = grad;
+    cctx.fillRect(32, 32, size - 64, size - 64);
+
+    // Subtle glass reflection streak
+    cctx.fillStyle = 'rgba(186, 230, 253, 0.08)';
+    cctx.beginPath();
+    cctx.moveTo(32, 32);
+    cctx.lineTo(size * 0.62, 32);
+    cctx.lineTo(size * 0.34, size - 32);
+    cctx.lineTo(32, size - 32);
+    cctx.closePath();
+    cctx.fill();
+
+    // Header bar
+    cctx.fillStyle = '#123454';
+    cctx.fillRect(42, 42, size - 84, 40);
+    cctx.fillStyle = '#38bdf8';
+    cctx.font = 'bold 20px monospace';
+    cctx.fillText('PLC-250T  CYCLE ACTIVE', 56, 69);
+    cctx.fillStyle = '#22c55e';
+    cctx.beginPath();
+    cctx.arc(size - 64, 62, 8, 0, Math.PI * 2);
+    cctx.fill();
+
+    // Telemetry grid & pressure waveform
+    cctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    cctx.lineWidth = 1;
+    for (let gx = 48; gx <= size - 48; gx += 42) {
+      cctx.beginPath();
+      cctx.moveTo(gx, 98);
+      cctx.lineTo(gx, 265);
+      cctx.stroke();
+    }
+    for (let gy = 98; gy <= 265; gy += 33) {
+      cctx.beginPath();
+      cctx.moveTo(48, gy);
+      cctx.lineTo(size - 48, gy);
+      cctx.stroke();
+    }
+    cctx.strokeStyle = '#38bdf8';
+    cctx.lineWidth = 3.5;
+    cctx.beginPath();
+    for (let px = 48; px <= size - 48; px += 8) {
+      const t = (px - 48) / (size - 96);
+      const yVal = 235 - Math.sin(t * Math.PI * 2.5) * 48 - (t > 0.2 && t < 0.72 ? 52 : 0);
+      if (px === 48) cctx.moveTo(px, yVal);
+      else cctx.lineTo(px, yVal);
+    }
+    cctx.stroke();
+
+    // Zone temp bars & metric readouts
+    const bars = [
+      { label: 'Z1 218C', pct: 0.82, col: '#f59e0b' },
+      { label: 'Z2 224C', pct: 0.88, col: '#f97316' },
+      { label: 'CLAMP', pct: 0.92, col: '#22c55e' },
+      { label: 'HYD BAR', pct: 0.74, col: '#38bdf8' },
+    ];
+    bars.forEach((b, idx) => {
+      const bx = 48 + idx * 106;
+      cctx.fillStyle = '#1e293b';
+      cctx.fillRect(bx, 286, 92, 128);
+      cctx.fillStyle = b.col;
+      const fillH = Math.round(86 * b.pct);
+      cctx.fillRect(bx + 16, 396 - fillH, 60, fillH);
+      cctx.fillStyle = '#cbd5e1';
+      cctx.font = 'bold 13px monospace';
+      cctx.fillText(b.label, bx + 8, 306);
+    });
+
+    // Bottom soft-key strip
+    for (let k = 0; k < 5; k++) {
+      cctx.fillStyle = k === 0 ? '#0284c7' : '#1e293b';
+      cctx.fillRect(48 + k * 84, 428, 74, 34);
+      cctx.strokeStyle = '#475569';
+      cctx.lineWidth = 1.5;
+      cctx.strokeRect(48 + k * 84, 428, 74, 34);
+    }
+
+    // Bezel height & roughness contrast (glossy glass vs matte bezel)
+    rctx.fillStyle = 'rgb(165,165,165)';
+    rctx.fillRect(0, 0, size, 28);
+    rctx.fillRect(0, size - 28, size, 28);
+    rctx.fillRect(0, 0, 28, size);
+    rctx.fillRect(size - 28, 0, 28, size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const isBezel = x < 28 || x >= size - 28 || y < 28 || y >= size - 28;
+        height[y * size + x] = isBezel ? 0.78 : 0.35;
+      }
+    }
+
+    const emCanvas = document.createElement('canvas');
+    emCanvas.width = size;
+    emCanvas.height = size;
+    const ectx = emCanvas.getContext('2d')!;
+    ectx.drawImage(colorCanvas, 0, 0);
+    ectx.fillStyle = '#000000';
+    ectx.fillRect(0, 0, size, 28);
+    ectx.fillRect(0, size - 28, size, 28);
+    ectx.fillRect(0, 0, 28, size);
+    ectx.fillRect(size - 28, 0, 28, size);
+    emissiveMap = new THREE.CanvasTexture(emCanvas);
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+    emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+    emissiveMap.anisotropy = 8;
+    emissiveMap.needsUpdate = true;
+  } else if (kind === 'steel') {
+    // Directional brushed machined steel with subtle panel joints & anisotropic micro-grain
+    const imgData = cctx.createImageData(size, size);
+    const rData = rctx.createImageData(size, size);
+    const cd = imgData.data;
+    const rd = rData.data;
+    for (let y = 0; y < size; y++) {
+      const rowStreak = (deterministicHash(0, y, 17) - 0.5) * 18;
+      for (let x = 0; x < size; x++) {
+        const fine = (deterministicHash(x >> 2, y, 31) - 0.5) * 12;
+        const seam = x % 256 < 3 || y % 256 < 3 ? -32 : 0;
+        const delta = rowStreak + fine + seam;
+        const idx = (y * size + x) * 4;
+        cd[idx] = Math.max(0, Math.min(255, Math.round(baseR + delta)));
+        cd[idx + 1] = Math.max(0, Math.min(255, Math.round(baseG + delta)));
+        cd[idx + 2] = Math.max(0, Math.min(255, Math.round(baseB + delta)));
+        cd[idx + 3] = 255;
+        const rv = Math.max(40, Math.min(220, Math.round(78 - rowStreak * 1.4 - fine + (seam ? 80 : 0))));
+        rd[idx] = rv; rd[idx + 1] = rv; rd[idx + 2] = rv; rd[idx + 3] = 255;
+        height[y * size + x] = 0.5 + rowStreak * 0.004 + (seam ? -0.35 : 0);
+      }
+    }
+    cctx.putImageData(imgData, 0, 0);
+    rctx.putImageData(rData, 0, 0);
+  } else if (kind === 'rubber') {
+    const imgData = cctx.createImageData(size, size);
+    const rData = rctx.createImageData(size, size);
+    const cd = imgData.data;
+    const rd = rData.data;
+    for (let y = 0; y < size; y++) {
+      const rib = Math.sin((y / size) * Math.PI * 32) * 0.5 + 0.5;
+      for (let x = 0; x < size; x++) {
+        const grain = (deterministicHash(x, y, 53) - 0.5) * 14;
+        const v = Math.round(Math.max(12, baseR + 18) + rib * 12 + grain);
+        const idx = (y * size + x) * 4;
+        cd[idx] = Math.max(0, Math.min(255, v));
+        cd[idx + 1] = Math.max(0, Math.min(255, v));
+        cd[idx + 2] = Math.max(0, Math.min(255, v + 2));
+        cd[idx + 3] = 255;
+        const rv = Math.round(165 + (1 - rib) * 45 + grain);
+        rd[idx] = rv; rd[idx + 1] = rv; rd[idx + 2] = rv; rd[idx + 3] = 255;
+        height[y * size + x] = 0.35 + rib * 0.35;
+      }
+    }
+    cctx.putImageData(imgData, 0, 0);
+    rctx.putImageData(rData, 0, 0);
+  } else if (kind === 'window') {
+    cctx.fillStyle = `rgb(${baseR},${baseG},${baseB})`;
+    cctx.fillRect(0, 0, size, size);
+    cctx.strokeStyle = 'rgba(20, 28, 36, 0.85)';
+    cctx.lineWidth = 18;
+    cctx.strokeRect(9, 9, size - 18, size - 18);
+    rctx.fillStyle = 'rgb(20,20,20)';
+    rctx.fillRect(0, 0, size, size);
+  } else {
+    // Industrial powder-coated sheet-metal body or anthracite frame:
+    // Preserves GLB base RGB while adding fine powder-coat stipple, recessed panel seams, hex bolts & vents
+    const imgData = cctx.createImageData(size, size);
+    const rData = rctx.createImageData(size, size);
+    const cd = imgData.data;
+    const rd = rData.data;
+    const isDark = kind === 'anthracite_frame';
+    // Keep very dark anthracite readable instead of crushed to pure 0
+    const effR = isDark ? Math.max(30, baseR) : baseR;
+    const effG = isDark ? Math.max(32, baseG) : baseG;
+    const effB = isDark ? Math.max(36, baseB) : baseB;
+    const baseRough = isDark ? 132 : 112;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        // Multi-scale industrial powder-coat variation (macro mottling + fine stipple)
+        const macro =
+          Math.sin(x * 0.0245 + y * 0.0122) * 4.5 +
+          Math.cos(y * 0.0368 - x * 0.0184) * 3.5;
+        const fine = (deterministicHash(x >> 1, y >> 1, 97) - 0.5) * 11;
+        const micro = (deterministicHash(x, y, 131) - 0.5) * 5;
+        const tone = macro + fine + micro;
+        const idx = (y * size + x) * 4;
+        cd[idx] = Math.max(0, Math.min(255, Math.round(effR + tone)));
+        cd[idx + 1] = Math.max(0, Math.min(255, Math.round(effG + tone)));
+        cd[idx + 2] = Math.max(0, Math.min(255, Math.round(effB + tone)));
+        cd[idx + 3] = 255;
+        const rv = Math.max(55, Math.min(225, Math.round(baseRough - macro * 2.2 + fine * 1.8)));
+        rd[idx] = rv; rd[idx + 1] = rv; rd[idx + 2] = rv; rd[idx + 3] = 255;
+        height[y * size + x] = 0.5 + fine * 0.006;
+      }
+    }
+    cctx.putImageData(imgData, 0, 0);
+    rctx.putImageData(rData, 0, 0);
+
+    // Recessed sheet-metal panel seams (2x2 industrial enclosure panels)
+    const drawSeamLine = (x1: number, y1: number, x2: number, y2: number) => {
+      // Dark shadow groove
+      cctx.strokeStyle = isDark ? 'rgba(4,6,8,0.85)' : 'rgba(42,48,56,0.72)';
+      cctx.lineWidth = 4;
+      cctx.beginPath();
+      cctx.moveTo(x1, y1);
+      cctx.lineTo(x2, y2);
+      cctx.stroke();
+      // Crisp bevel highlight right next to seam
+      cctx.strokeStyle = isDark ? 'rgba(130,145,165,0.32)' : 'rgba(255,255,255,0.45)';
+      cctx.lineWidth = 1.5;
+      cctx.beginPath();
+      cctx.moveTo(x1 + 3, y1 + 3);
+      cctx.lineTo(x2 + 3, y2 + 3);
+      cctx.stroke();
+      // Higher roughness in recessed seam
+      rctx.strokeStyle = 'rgb(220,220,220)';
+      rctx.lineWidth = 5;
+      rctx.beginPath();
+      rctx.moveTo(x1, y1);
+      rctx.lineTo(x2, y2);
+      rctx.stroke();
+    };
+
+    drawSeamLine(0, 2, size, 2);
+    drawSeamLine(0, 256, size, 256);
+    drawSeamLine(2, 0, 2, size);
+    drawSeamLine(256, 0, 256, size);
+
+    // Etch recessed seams into normal heightfield
+    for (let i = 0; i < size; i++) {
+      for (let d = 0; d < 5; d++) {
+        height[d * size + i] = 0.08;
+        height[(254 + d) * size + i] = 0.08;
+        height[i * size + d] = 0.08;
+        height[i * size + (254 + d)] = 0.08;
+      }
+    }
+
+    // Subtle inspection panel bevel & hex fasteners in panel corners
+    const boltOffsets = [
+      [22, 22], [234, 22], [22, 234], [234, 234],
+      [278, 22], [490, 22], [278, 234], [490, 234],
+      [22, 278], [234, 278], [22, 490], [234, 490],
+      [278, 278], [490, 278], [278, 490], [490, 490],
+    ];
+    for (const [bx, by] of boltOffsets) {
+      cctx.fillStyle = isDark ? 'rgba(110,120,132,0.72)' : 'rgba(92,100,110,0.68)';
+      cctx.beginPath();
+      cctx.arc(bx, by, 5.2, 0, Math.PI * 2);
+      cctx.fill();
+      cctx.strokeStyle = 'rgba(15,20,28,0.65)';
+      cctx.lineWidth = 1.2;
+      cctx.stroke();
+      cctx.fillStyle = 'rgba(230,238,246,0.45)';
+      cctx.beginPath();
+      cctx.arc(bx - 1.3, by - 1.3, 1.8, 0, Math.PI * 2);
+      cctx.fill();
+
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          if (dx * dx + dy * dy <= 25) {
+            const px = (bx + dx + size) % size;
+            const py = (by + dy + size) % size;
+            height[py * size + px] = 0.85;
+          }
+        }
+      }
+    }
+
+    // Subtle recessed louver vents on lower-right panel quadrant for industrial realism
+    if (!isDark) {
+      for (let s = 0; s < 5; s++) {
+        const sy = 340 + s * 18;
+        cctx.fillStyle = 'rgba(35,42,50,0.65)';
+        cctx.fillRect(310, sy, 148, 7);
+        cctx.fillStyle = 'rgba(255,255,255,0.38)';
+        cctx.fillRect(310, sy + 7, 148, 2);
+        for (let y = sy; y < sy + 7; y++) {
+          for (let x = 310; x < 458; x++) {
+            height[y * size + x] = 0.14;
+          }
+        }
+      }
+    }
+  }
+
+  const map = new THREE.CanvasTexture(colorCanvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 8;
+  map.needsUpdate = true;
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.colorSpace = THREE.NoColorSpace;
+  roughnessMap.anisotropy = 8;
+  roughnessMap.needsUpdate = true;
+
+  const normalMap = buildNormalFromHeight(height, size, kind === 'screen' ? 2.0 : 3.2);
+
+  const entry: CachedCadSurfaceMaps = { map, normalMap, roughnessMap, emissiveMap };
+  cadSurfaceMapCache.set(key, entry);
+  return entry;
+}
+
+/**
+ * Enforces correct texture color spaces (`SRGBColorSpace` on color maps, `NoColorSpace` on
+ * linear data maps) and enhances CAD-exported GLB materials whose embedded baseColor PNGs are
+ * flat single-color fills with zero normal/roughness maps so close-ups show real industrial
+ * seams, powder-coat paint variation, brushed steel, and active PLC control screens.
+ */
+function enhancePbrMaterialTextures(mat: THREE.MeshStandardMaterial): void {
+  // 1. Always enforce sRGB color space on albedo/emissive maps and linear on data maps
+  if (mat.map) {
+    if (mat.map.colorSpace !== THREE.SRGBColorSpace) {
+      mat.map.colorSpace = THREE.SRGBColorSpace;
+      mat.map.needsUpdate = true;
+    }
+    mat.map.anisotropy = Math.max(mat.map.anisotropy || 1, 8);
+  }
+  if (mat.emissiveMap) {
+    if (mat.emissiveMap.colorSpace !== THREE.SRGBColorSpace) {
+      mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      mat.emissiveMap.needsUpdate = true;
+    }
+    mat.emissiveMap.anisotropy = Math.max(mat.emissiveMap.anisotropy || 1, 8);
+  }
+  for (const dataTex of [mat.normalMap, mat.roughnessMap, mat.metalnessMap, mat.aoMap]) {
+    if (dataTex) {
+      if (dataTex.colorSpace !== THREE.NoColorSpace) {
+        dataTex.colorSpace = THREE.NoColorSpace;
+        dataTex.needsUpdate = true;
+      }
+      dataTex.anisotropy = Math.max(dataTex.anisotropy || 1, 8);
+    }
+  }
+
+  // 2. Keep native PBR-textured GLB materials untouched (already carry normal/roughness or rich albedo)
+  if (mat.normalMap || mat.roughnessMap || mat.metalnessMap) {
+    mat.userData.materialSource = 'native_glb_pbr';
+    return;
+  }
+
+  const flatCheck = sampleFlatTextureColor(mat.map);
+  if (!flatCheck || !flatCheck.isFlat) {
+    mat.userData.materialSource = mat.map ? 'native_glb_albedo' : 'native_glb_scalar';
+    return;
+  }
+
+  // 3. CAD-exported flat-PNG material (e.g. injection-moulding-250t.glb 8 flat PNGs):
+  //    Preserve exact base color while synthesizing crisp sRGB seams, paint variation, steel grain, or HMI screen.
+  const nameLower = (mat.name || '').toLowerCase();
+  let kind: 'painted_body' | 'anthracite_frame' | 'steel' | 'screen' | 'rubber' | 'window' = 'painted_body';
+  if (nameLower.includes('screen') || nameLower.includes('display') || nameLower.includes('hmi')) {
+    kind = 'screen';
+  } else if (nameLower.includes('window') || nameLower.includes('glass') || mat.transparent) {
+    kind = 'window';
+  } else if (nameLower.includes('rubber') || nameLower.includes('hose') || nameLower.includes('cable')) {
+    kind = 'rubber';
+  } else if (nameLower.includes('steel') || nameLower.includes('roll') || nameLower.includes('rail') || (mat.metalness ?? 0) >= 0.6) {
+    kind = 'steel';
+  } else if (nameLower.includes('anthracite') || nameLower.includes('frame') || nameLower.includes('graphite') || nameLower.includes('dark grey')) {
+    kind = 'anthracite_frame';
+  }
+
+  const maps = getOrCreateCadSurfaceMaps(kind, flatCheck.r, flatCheck.g, flatCheck.b);
+  mat.map = maps.map;
+  mat.normalMap = maps.normalMap;
+  mat.normalScale = new THREE.Vector2(kind === 'screen' ? 0.6 : 0.85, kind === 'screen' ? 0.6 : 0.85);
+  mat.roughnessMap = maps.roughnessMap;
+  if (kind === 'screen') {
+    mat.roughness = 0.28;
+    mat.metalness = 0.08;
+    if (maps.emissiveMap) {
+      mat.emissive = new THREE.Color(0xffffff);
+      mat.emissiveMap = maps.emissiveMap;
+      mat.emissiveIntensity = 0.55;
+    }
+  } else if (kind === 'window') {
+    mat.roughness = 0.08;
+  } else {
+    mat.roughness = Math.max(0.42, mat.roughness ?? 0.5);
+  }
+  mat.userData.materialSource = `cad_flat_png_enhanced:${kind}`;
+  mat.needsUpdate = true;
 }
 
 /**
@@ -477,31 +1083,124 @@ function cloneGltfSceneForInstance(source: THREE.Object3D, isSoftwareGl = false)
       mesh.geometry.userData.sharedGlbAsset = true;
     }
     if (Array.isArray(mesh.material)) {
-      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
+      mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
     } else if (mesh.material) {
-      mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
+      mesh.material = prepareInstanceMaterial(mesh.material);
     }
   });
   return cloned;
 }
 
-function prepareInstanceMaterial(src: THREE.Material, isSoftwareGl = false): THREE.Material {
-  if (isSoftwareGl && src instanceof THREE.MeshStandardMaterial) {
-    // Preserve exact real GLB diffuse color & texture on CPU Software GL (SwiftShader)
-    // without expensive per-pixel Cook-Torrance PBR + normal/roughness sampling.
-    return new THREE.MeshLambertMaterial({
-      color: src.color.clone(),
-      map: src.map ?? null,
-      transparent: src.transparent,
-      opacity: src.opacity,
-      side: src.side,
-    });
-  }
+/**
+ * Always preserves the GLB's own PBR `MeshStandardMaterial` (never downgrading to a flat
+ * `MeshLambertMaterial` on software GL) and guarantees proper sRGB / linear color spaces.
+ */
+function prepareInstanceMaterial(src: THREE.Material): THREE.Material {
   const cloned = src.clone();
   if (cloned instanceof THREE.MeshStandardMaterial) {
-    cloned.envMapIntensity = Math.max(cloned.envMapIntensity ?? 1, 1.15);
+    enhancePbrMaterialTextures(cloned);
+    cloned.envMapIntensity = Math.min(1.05, Math.max(0.85, cloned.envMapIntensity ?? 0.95));
+  } else if ('map' in cloned) {
+    const m = cloned as THREE.MeshBasicMaterial;
+    if (m.map && m.map.colorSpace !== THREE.SRGBColorSpace) {
+      m.map.colorSpace = THREE.SRGBColorSpace;
+      m.map.needsUpdate = true;
+    }
   }
   return cloned;
+}
+
+export interface TemplateModelCoverageEntry {
+  templateId: string;
+  name: string;
+  category: EquipmentCategory;
+  kind: EquipmentTemplate['kind'];
+  hasGlbModel: boolean;
+  modelFile: string | null;
+  manifestPath: string | null;
+  status: 'textured_glb' | 'unmapped_procedural_fallback';
+  note: string;
+}
+
+/**
+ * Explicit per-template audit of which built-in equipment templates map to a textured GLB model
+ * versus which templates have no GLB asset and use procedural geometry (no silent fallbacks).
+ */
+export function getTemplateModelCoverageReport(): TemplateModelCoverageEntry[] {
+  return BUILTIN_EQUIPMENT_TEMPLATES.map((tpl) => {
+    const spec = specFromTemplate(tpl);
+    if (spec) {
+      return {
+        templateId: tpl.id,
+        name: tpl.name,
+        category: tpl.category,
+        kind: tpl.kind,
+        hasGlbModel: true,
+        modelFile: spec.file,
+        manifestPath: spec.manifestPath,
+        status: 'textured_glb',
+        note: `Mapped to ${spec.manifestPath}`,
+      };
+    }
+    return {
+      templateId: tpl.id,
+      name: tpl.name,
+      category: tpl.category,
+      kind: tpl.kind,
+      hasGlbModel: false,
+      modelFile: null,
+      manifestPath: null,
+      status: 'unmapped_procedural_fallback',
+      note: 'No textured GLB asset in manifest — renders procedural fallback mesh',
+    };
+  });
+}
+
+export interface LoadedMaterialAuditEntry {
+  meshName: string;
+  materialName: string;
+  materialType: string;
+  hasMap: boolean;
+  mapColorSpace: string | null;
+  hasNormalMap: boolean;
+  hasRoughnessMap: boolean;
+  hasMetalnessMap: boolean;
+  hasEmissiveMap: boolean;
+  metalness: number | null;
+  roughness: number | null;
+  source: string;
+}
+
+/**
+ * Inspects live meshes inside a loaded GLB visual group to verify that `map`, `normalMap`,
+ * `roughnessMap`, and `SRGBColorSpace` are active on the rendered `MeshStandardMaterial`.
+ */
+export function auditLoadedGlbMaterials(root: THREE.Object3D): LoadedMaterialAuditEntry[] {
+  const entries: LoadedMaterialAuditEntry[] = [];
+  root.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      const std = mat instanceof THREE.MeshStandardMaterial ? mat : null;
+      entries.push({
+        meshName: mesh.name || '(mesh)',
+        materialName: mat.name || '(unnamed)',
+        materialType: mat.type,
+        hasMap: Boolean(std?.map),
+        mapColorSpace: std?.map ? String(std.map.colorSpace) : null,
+        hasNormalMap: Boolean(std?.normalMap),
+        hasRoughnessMap: Boolean(std?.roughnessMap),
+        hasMetalnessMap: Boolean(std?.metalnessMap),
+        hasEmissiveMap: Boolean(std?.emissiveMap),
+        metalness: std ? Number(std.metalness.toFixed(2)) : null,
+        roughness: std ? Number(std.roughness.toFixed(2)) : null,
+        source: String(mat.userData?.materialSource || 'unknown'),
+      });
+    }
+  });
+  return entries;
 }
 
 /**
@@ -601,9 +1300,9 @@ export function buildGlbWorkerVisual(
         mesh.geometry.userData.sharedGlbAsset = true;
       }
       if (Array.isArray(mesh.material)) {
-        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m, isSoftwareGl));
+        mesh.material = mesh.material.map((m) => prepareInstanceMaterial(m));
       } else if (mesh.material) {
-        mesh.material = prepareInstanceMaterial(mesh.material, isSoftwareGl);
+        mesh.material = prepareInstanceMaterial(mesh.material);
       }
     });
   }

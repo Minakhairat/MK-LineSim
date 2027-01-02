@@ -228,3 +228,13 @@ test('Promo Fixes: deterministic WebCodecs frame timing & shared Clean Studio 4K
   assert.equal(photoLit.toneMapping, 'agx');
   assert.ok(photoLit.exposure >= 0.92 && photoLit.exposure <= 0.98);
 });
+
+test('Deterministic Fixed-Step Recorder: computeTargetFrameCount defines takes by exact frame count', async () => {
+  const { computeTargetFrameCount } = await import('../src/three/cinemaRecorder');
+  assert.equal(computeTargetFrameCount(10, 30), 300);
+  assert.equal(computeTargetFrameCount(10, 60), 600);
+  assert.equal(computeTargetFrameCount(12, 30), 360);
+  assert.equal(computeTargetFrameCount(1, 30), 30);
+  assert.equal(computeTargetFrameCount(0, 30), 300);
+});
+

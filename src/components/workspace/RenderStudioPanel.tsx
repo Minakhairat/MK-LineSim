@@ -70,6 +70,8 @@ interface RenderStudioPanelProps {
   isRecordingVideo: boolean;
   recordingElapsedSec: number;
   recordingProgressPct: number;
+  recordingFramesRendered: number;
+  recordingTargetFrames: number;
   lastVideo: RenderedVideoPreview | null;
   onStartVideo: () => void;
   onStopVideo: () => void;
@@ -95,8 +97,9 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
   videoOptions,
   onChangeVideoOptions,
   isRecordingVideo,
-  recordingElapsedSec,
   recordingProgressPct,
+  recordingFramesRendered,
+  recordingTargetFrames,
   lastVideo,
   onStartVideo,
   onStopVideo,
@@ -733,27 +736,28 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              {videoOptions.directorShot !== 'manual' && (
-                <label className="flex flex-col gap-1">
-                  <span className="text-[10px] text-neutral-400 font-semibold">
-                    {isAr ? 'مدة الفيديو' : 'Shot Duration'}
-                  </span>
-                  <select
-                    disabled={isRecordingVideo}
-                    value={videoOptions.durationSec}
-                    onChange={(e) => onChangeVideoOptions({ durationSec: Number(e.target.value) })}
-                    className="rounded-lg bg-neutral-900 border border-white/15 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none disabled:opacity-50"
-                  >
-                    <option value={6}>6s ({isAr ? 'سريع' : 'Quick'})</option>
-                    <option value={10}>10s ({isAr ? 'قياسي' : 'Standard'})</option>
-                    <option value={15}>15s ({isAr ? 'عرض كامل' : 'Showcase'})</option>
-                    <option value={20}>20s ({isAr ? 'سينمائي' : 'Cinematic'})</option>
-                    <option value={30}>30s ({isAr ? 'جولة مطوّلة' : 'Extended'})</option>
-                  </select>
-                </label>
-              )}
+              <label className="flex flex-col gap-1">
+                <span className="text-[10px] text-neutral-400 font-semibold">
+                  {isAr
+                    ? `مدة اللقطة (${Math.round(videoOptions.durationSec * videoOptions.fps)} إطار)`
+                    : `Take Length (${Math.round(videoOptions.durationSec * videoOptions.fps)} frames)`}
+                </span>
+                <select
+                  data-testid="video-duration-select"
+                  disabled={isRecordingVideo}
+                  value={videoOptions.durationSec}
+                  onChange={(e) => onChangeVideoOptions({ durationSec: Number(e.target.value) })}
+                  className="rounded-lg bg-neutral-900 border border-white/15 px-2 py-1.5 min-h-[44px] sm:min-h-0 text-[11px] text-white outline-none disabled:opacity-50"
+                >
+                  <option value={6}>6s · {6 * videoOptions.fps} {isAr ? 'إطار' : 'frames'}</option>
+                  <option value={10}>10s · {10 * videoOptions.fps} {isAr ? 'إطار' : 'frames'}</option>
+                  <option value={15}>15s · {15 * videoOptions.fps} {isAr ? 'إطار' : 'frames'}</option>
+                  <option value={20}>20s · {20 * videoOptions.fps} {isAr ? 'إطار' : 'frames'}</option>
+                  <option value={30}>30s · {30 * videoOptions.fps} {isAr ? 'إطار' : 'frames'}</option>
+                </select>
+              </label>
 
-              <label className={`flex flex-col gap-1 ${videoOptions.directorShot === 'manual' ? 'col-span-2' : ''}`}>
+              <label className="flex flex-col gap-1">
                 <span className="text-[10px] text-neutral-400 font-semibold">
                   {isAr ? 'جودة البت ريت (Bitrate)' : 'Video Quality (Bitrate)'}
                 </span>
@@ -865,23 +869,23 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
             ) : (
               <div className="space-y-2 rounded-lg border border-rose-500/50 bg-rose-950/50 p-2.5">
                 <div className="flex items-center justify-between text-xs font-mono-tabular">
-                  <span className="flex items-center gap-1.5 font-bold text-rose-300">
+                  <span
+                    data-testid="recording-frame-counter"
+                    className="flex items-center gap-1.5 font-bold text-rose-300"
+                  >
                     <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-pulse" />
-                    REC {recordingElapsedSec.toFixed(1)}s
-                    {videoOptions.directorShot !== 'manual' ? ` / ${videoOptions.durationSec}s` : ''}
+                    {isAr
+                      ? `إطار ${recordingFramesRendered} / ${recordingTargetFrames}`
+                      : `Frame ${recordingFramesRendered} / ${recordingTargetFrames}`}
                   </span>
-                  {videoOptions.directorShot !== 'manual' && (
-                    <span className="text-amber-300 font-bold">{Math.round(recordingProgressPct)}%</span>
-                  )}
+                  <span className="text-amber-300 font-bold">{Math.round(recordingProgressPct)}%</span>
                 </div>
-                {videoOptions.directorShot !== 'manual' && (
-                  <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-                    <div
-                      className="h-full bg-rose-500 transition-all duration-150"
-                      style={{ width: `${Math.min(100, Math.max(0, recordingProgressPct))}%` }}
-                    />
-                  </div>
-                )}
+                <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-150"
+                    style={{ width: `${Math.min(100, Math.max(0, recordingProgressPct))}%` }}
+                  />
+                </div>
                 <button
                   type="button"
                   data-testid="btn-stop-cinema-video"
@@ -889,7 +893,7 @@ export const RenderStudioPanel: React.FC<RenderStudioPanelProps> = ({
                   className="w-full flex items-center justify-center gap-2 rounded-lg bg-white text-rose-700 hover:bg-neutral-100 px-3 py-2 min-h-[44px] text-xs font-bold shadow"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>{isAr ? 'إيقاف وحفظ الفيديو' : 'Stop & Save Video'}</span>
+                  <span>{isAr ? 'إيقاف وحفظ مبكر' : 'Stop Early & Save'}</span>
                 </button>
               </div>
             )}

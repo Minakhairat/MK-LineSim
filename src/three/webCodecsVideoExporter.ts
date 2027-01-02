@@ -117,11 +117,15 @@ export async function probeBestWebCodecsProfile(
     { backend: 'webcodecs_webm', container: 'webm', mimeType: 'video/webm', codec: 'vp8', muxCodec: 'V_VP8' },
   ];
 
-  // Map requested Mbps to studio-master VP9 quantizer for 2K/4K:
-  // 4K (60-80 Mbps) uses lossless q=0 so clean 3D CGI orbits sustain >=40 Mbps (typically 55-80 Mbps)
-  // with zero compression artifacts; 2K uses near-lossless q=2.
+  // Calibrated broadcast All-Intra VP9 quantizer per resolution:
+  // libvpx CBR (`constant`) severely undershoots on clean 3D CGI (~12 Mbps at 1080p, ~24 Mbps at 4K).
+  // Quantizer mode with calibrated Q guarantees >=20 Mbps at 1080p30 and >=40 Mbps at 4K30 on real 3D factory scenes.
   const targetMbps = bitrateBps / 1_000_000;
-  const vp9HighResQuantizer = targetMbps >= 60 ? 0 : 2;
+  const vp9Quantizer = is4KOrAbove
+    ? (targetMbps >= 60 ? 6 : 10)
+    : evenW >= 1600
+      ? (targetMbps >= 30 ? 2 : 5)
+      : 8;
 
   for (const c of candidates) {
     const isVp9 = c.muxCodec === 'vp9' || c.muxCodec === 'V_VP9';
@@ -130,8 +134,9 @@ export async function probeBestWebCodecsProfile(
         ? Math.min(200_000_000, Math.round(bitrateBps * 2.2))
         : bitrateBps;
 
-    const modes: VideoEncoderBitrateMode[] =
-      isVp9 && is4KOrAbove ? ['quantizer', 'constant', 'variable'] : ['constant', 'variable'];
+    const modes: VideoEncoderBitrateMode[] = isVp9
+      ? ['quantizer', 'constant', 'variable']
+      : ['constant', 'variable'];
 
     for (const bitrateMode of modes) {
       try {
@@ -142,14 +147,14 @@ export async function probeBestWebCodecsProfile(
           ...(bitrateMode === 'quantizer' ? {} : { bitrate: effectiveBitrate }),
           framerate: safeFps,
           bitrateMode,
-          latencyMode: 'quality',
+          latencyMode: 'realtime',
         };
         const res = await VideoEncoder.isConfigSupported(cfg);
         if (res.supported) {
           return {
             ...c,
             bitrateMode,
-            vp9Quantizer: bitrateMode === 'quantizer' && isVp9 ? vp9HighResQuantizer : undefined,
+            vp9Quantizer: bitrateMode === 'quantizer' && isVp9 ? vp9Quantizer : undefined,
             width: evenW,
             height: evenH,
             fps: safeFps,
@@ -192,6 +197,7 @@ export class WebCodecsVideoExporter {
   private frameTimestampsMs: number[] = [];
   private closed = false;
   private keyFrameInterval: number;
+  private dequeueWaiters: Array<() => void> = [];
 
   private constructor(
     profile: SelectedWebCodecsProfile,
@@ -205,6 +211,11 @@ export class WebCodecsVideoExporter {
     // eliminates inter-frame smearing on sweeping camera moves, speeds up software encoding
     // (no motion search), and reliably sustains >=20 Mbps at 1080p30 and >=40 Mbps at 4K30 on clean 3D CGI.
     this.keyFrameInterval = 1;
+    this.encoder.ondequeue = () => {
+      const waiters = this.dequeueWaiters;
+      this.dequeueWaiters = [];
+      for (const resolve of waiters) resolve();
+    };
   }
 
   public static async create(
@@ -282,7 +293,7 @@ export class WebCodecsVideoExporter {
       ...(profile.bitrateMode === 'quantizer' ? {} : { bitrate: profile.bitrateBps }),
       framerate: profile.fps,
       bitrateMode: profile.bitrateMode,
-      latencyMode: 'quality',
+      latencyMode: 'realtime',
     };
     encoder.configure(config);
 
@@ -294,9 +305,27 @@ export class WebCodecsVideoExporter {
     return this.framesEncoded;
   }
 
+  private waitForEncoderDequeue(maxQueue: number): Promise<void> {
+    if (this.closed || this.encoderError || this.encoder.encodeQueueSize <= maxQueue) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve();
+      };
+      const timer = window.setTimeout(done, 1500);
+      this.dequeueWaiters.push(done);
+    });
+  }
+
   /**
    * Encodes one rendered frame (`sourceCanvas` can be the WebGL canvas directly — zero 2D copy!)
-   * at explicit deterministic index `frameIndex` (`t = frameIndex / fps`).
+   * at explicit deterministic index `frameIndex` (`t = frameIndex / fps`), awaiting the encoder
+   * before returning so the caller's fixed-step loop never outruns the encoder.
    */
   public async encodeFrame(
     sourceCanvas: HTMLCanvasElement,
@@ -304,15 +333,6 @@ export class WebCodecsVideoExporter {
   ): Promise<void> {
     if (this.closed) return;
     if (this.encoderError) throw this.encoderError;
-
-    // Apply gentle backpressure so encoder memory never grows unbounded on slow 4K renders
-    let waitCycles = 0;
-    while (this.encoder.encodeQueueSize > 4 && !this.closed && !this.encoderError && waitCycles < 500) {
-      await new Promise<void>((r) => window.setTimeout(r, 4));
-      waitCycles++;
-    }
-    if (this.encoderError) throw this.encoderError;
-    if (this.closed) return;
 
     const { timestampUs, durationUs } = computeDeterministicFrameTiming(frameIndex, this.profile.fps);
     const frame = new VideoFrame(sourceCanvas, {
@@ -329,6 +349,15 @@ export class WebCodecsVideoExporter {
     } finally {
       frame.close();
     }
+
+    // Strictly await the encoder to finish processing this frame before the next frame is rendered
+    let guard = 0;
+    while (this.encoder.encodeQueueSize > 0 && !this.closed && !this.encoderError && guard < 120) {
+      await this.waitForEncoderDequeue(0);
+      guard++;
+    }
+    if (this.encoderError) throw this.encoderError;
+    if (this.closed) return;
 
     this.framesEncoded++;
     this.totalDurationUs = Math.max(this.totalDurationUs, timestampUs + durationUs);

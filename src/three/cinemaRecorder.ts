@@ -96,6 +96,16 @@ export function resolveVideoBitrateBps(
   return Math.round(clamped * 1_000_000);
 }
 
+/**
+ * Defines every video take strictly by exact frame count (`round(durationSec * fps)`),
+ * never by wall-clock elapsed time. E.g. 10 s at 30 fps is always exactly 300 frames.
+ */
+export function computeTargetFrameCount(durationSec: number, fps: number): number {
+  const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 10;
+  const safeFps = Math.max(1, Math.round(Number.isFinite(fps) && fps > 0 ? fps : 30));
+  return Math.max(1, Math.round(safeDuration * safeFps));
+}
+
 export interface VideoCaptureTelemetry {
   width: number;
   height: number;

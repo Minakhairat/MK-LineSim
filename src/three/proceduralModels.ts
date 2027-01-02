@@ -938,6 +938,25 @@ export function buildProductGroup(
   return group;
 }
 
+export interface ThirdPersonEngineerRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  headGroup: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftForearm: THREE.Group;
+  rightForearm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  leftShin: THREE.Group;
+  rightShin: THREE.Group;
+}
+
+/**
+ * Builds realistic anatomically sculpted first-person engineer arms & hands (tapered rolled-up
+ * industrial shirt sleeves, natural skin forearms, stainless chronograph watch on left wrist,
+ * sculpted palms, knuckles, fingernails & multi-segment curled fingers — zero blocky boxes).
+ */
 export function buildFirstPersonHandsGroup(): {
   group: THREE.Group;
   leftHand: THREE.Group;
@@ -948,49 +967,220 @@ export function buildFirstPersonHandsGroup(): {
 } {
   const group = new THREE.Group();
 
-  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.72, metalness: 0.1 });
+  const sleeveMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.78, metalness: 0.04 });
+  const cuffFoldMat = new THREE.MeshStandardMaterial({ color: 0x172d4a, roughness: 0.82, metalness: 0.04 });
   const hiVisStripeMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
+    color: 0xeab308,
     emissive: 0x854d0e,
-    emissiveIntensity: 0.25,
-    roughness: 0.4,
+    emissiveIntensity: 0.18,
+    roughness: 0.42,
+    metalness: 0.1,
   });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.12 });
-  const gripMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.55, metalness: 0.15 });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: 0xd49d74,
+    roughness: 0.62,
+    metalness: 0.02,
+  });
+  const skinShadeMat = new THREE.MeshStandardMaterial({
+    color: 0xc28a62,
+    roughness: 0.68,
+    metalness: 0.02,
+  });
+  const nailMat = new THREE.MeshStandardMaterial({
+    color: 0xe6c3aa,
+    roughness: 0.34,
+    metalness: 0.04,
+  });
+  const watchSteelMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const watchStrapMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.62,
+    metalness: 0.08,
+  });
+  const watchDialMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.2,
+    roughness: 0.15,
+    metalness: 0.25,
+  });
 
-  const makeHand = (side: -1 | 1): THREE.Group => {
-    const h = new THREE.Group();
-    // Forearm sleeve
-    const arm = createBoxPart(0.085, 0.08, 0.32, sleeveMat, 0, -0.02, 0.16, false);
-    h.add(arm);
-    // Hi-vis safety cuff
-    h.add(createBoxPart(0.09, 0.084, 0.032, hiVisStripeMat, 0, -0.02, 0.02, false));
-    // Gloved palm
-    h.add(createBoxPart(0.088, 0.042, 0.11, gloveMat, 0, -0.01, -0.05, false));
-    // Orange rubberized palm grip
-    h.add(createBoxPart(0.074, 0.012, 0.085, gripMat, 0, 0.012, -0.05, false));
-    // 4 fingers slightly curled
-    for (let f = 0; f < 4; f++) {
-      const fx = (-0.03 + f * 0.02) * side;
-      const finger = createBoxPart(0.016, 0.02, 0.062, gloveMat, fx, -0.012, -0.125, false);
-      finger.rotation.x = 0.28;
-      h.add(finger);
+  const makeRealisticArm = (side: -1 | 1): THREE.Group => {
+    const armRoot = new THREE.Group();
+
+    // Rolled-up navy engineer shirt sleeve on upper forearm (back toward camera)
+    const upperSleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.043, 0.052, 0.22, 20),
+      sleeveMat
+    );
+    upperSleeve.rotation.x = Math.PI / 2;
+    upperSleeve.position.set(0, -0.026, 0.27);
+    armRoot.add(upperSleeve);
+
+    // Rolled cuff fold + subtle hi-vis sleeve trim ring
+    const cuffFold = new THREE.Mesh(
+      new THREE.TorusGeometry(0.044, 0.0085, 12, 24),
+      cuffFoldMat
+    );
+    cuffFold.position.set(0, -0.024, 0.165);
+    armRoot.add(cuffFold);
+
+    const hiVisBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.046, 0.048, 0.018, 20),
+      hiVisStripeMat
+    );
+    hiVisBand.rotation.x = Math.PI / 2;
+    hiVisBand.position.set(0, -0.025, 0.205);
+    armRoot.add(hiVisBand);
+
+    // Bare anatomical forearm tapering cleanly from sleeve cuff to wrist
+    const forearm = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.027, 0.039, 0.19, 20),
+      skinMat
+    );
+    forearm.rotation.x = Math.PI / 2;
+    forearm.scale.set(1.06, 1.0, 0.88);
+    forearm.position.set(0, -0.021, 0.078);
+    armRoot.add(forearm);
+
+    // Sculpted wrist joint (oval contour)
+    const wrist = new THREE.Mesh(new THREE.SphereGeometry(0.028, 16, 14), skinMat);
+    wrist.scale.set(1.08, 0.78, 1.05);
+    wrist.position.set(0, -0.016, -0.01);
+    armRoot.add(wrist);
+
+    // Steel industrial chronograph wristwatch on left wrist
+    if (side === -1) {
+      const watchGroup = new THREE.Group();
+      watchGroup.position.set(0, -0.016, 0.015);
+      const strap = new THREE.Mesh(
+        new THREE.TorusGeometry(0.029, 0.0055, 10, 24),
+        watchStrapMat
+      );
+      strap.scale.set(1.06, 0.82, 1.0);
+      watchGroup.add(strap);
+      const bezel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.017, 0.018, 0.008, 20),
+        watchSteelMat
+      );
+      bezel.position.set(0, 0.023, 0);
+      watchGroup.add(bezel);
+      const dial = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0135, 0.0135, 0.0088, 20),
+        watchDialMat
+      );
+      dial.position.set(0, 0.0235, 0);
+      watchGroup.add(dial);
+      armRoot.add(watchGroup);
     }
-    // Thumb
-    const thumb = createBoxPart(0.022, 0.022, 0.056, gloveMat, -0.052 * side, 0.004, -0.072, false);
-    thumb.rotation.y = 0.45 * side;
-    h.add(thumb);
-    return h;
+
+    // Sculpted human palm & back of hand (metacarpal arch + fleshy heel)
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.044, 18, 14), skinMat);
+    palm.scale.set(0.96, 0.36, 1.15);
+    palm.position.set(0, -0.012, -0.056);
+    armRoot.add(palm);
+
+    const palmHeel = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 12), skinShadeMat);
+    palmHeel.scale.set(1.0, 0.55, 1.05);
+    palmHeel.position.set(side * 0.014, -0.018, -0.03);
+    armRoot.add(palmHeel);
+
+    // 4 anatomically proportioned, articulated 3-segment fingers (Index, Middle, Ring, Pinky)
+    const fingerSpecs = [
+      { x: -0.028, len1: 0.034, len2: 0.024, len3: 0.017, r: 0.0076, curl: 0.24, splay: 0.06 },
+      { x: -0.009, len1: 0.038, len2: 0.027, len3: 0.018, r: 0.0078, curl: 0.28, splay: 0.01 },
+      { x: 0.01, len1: 0.035, len2: 0.024, len3: 0.017, r: 0.0073, curl: 0.34, splay: -0.03 },
+      { x: 0.027, len1: 0.028, len2: 0.019, len3: 0.015, r: 0.0063, curl: 0.4, splay: -0.08 },
+    ];
+
+    for (const fs of fingerSpecs) {
+      const fRoot = new THREE.Group();
+      fRoot.position.set(fs.x * side, -0.01, -0.098);
+      fRoot.rotation.set(-fs.curl * 0.85, fs.splay * side * 0.65, 0);
+
+      // Knuckle bump
+      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(fs.r * 1.08, 10, 10), skinShadeMat);
+      fRoot.add(knuckle);
+
+      // Proximal phalanx
+      const seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(fs.r, fs.len1, 6, 12), skinMat);
+      seg1.rotation.x = Math.PI / 2;
+      seg1.position.set(0, 0, -fs.len1 * 0.5);
+      fRoot.add(seg1);
+
+      // Middle joint + phalanx
+      const midPivot = new THREE.Group();
+      midPivot.position.set(0, 0, -fs.len1);
+      midPivot.rotation.x = -fs.curl * 1.15;
+      const seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(fs.r * 0.9, fs.len2, 6, 10), skinMat);
+      seg2.rotation.x = Math.PI / 2;
+      seg2.position.set(0, 0, -fs.len2 * 0.5);
+      midPivot.add(seg2);
+
+      // Distal fingertip + subtle fingernail
+      const tipPivot = new THREE.Group();
+      tipPivot.position.set(0, 0, -fs.len2);
+      tipPivot.rotation.x = -fs.curl * 0.85;
+      const seg3 = new THREE.Mesh(new THREE.CapsuleGeometry(fs.r * 0.8, fs.len3, 6, 10), skinMat);
+      seg3.rotation.x = Math.PI / 2;
+      seg3.position.set(0, 0, -fs.len3 * 0.5);
+      tipPivot.add(seg3);
+
+      const nail = new THREE.Mesh(new THREE.SphereGeometry(fs.r * 0.72, 8, 8), nailMat);
+      nail.scale.set(0.85, 0.28, 1.25);
+      nail.position.set(0, fs.r * 0.68, -fs.len3 * 0.78);
+      tipPivot.add(nail);
+
+      midPivot.add(tipPivot);
+      fRoot.add(midPivot);
+      armRoot.add(fRoot);
+    }
+
+    // Anatomical opposable thumb (thenar pad + 2 angled segments + thumbnail)
+    const thumbPad = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 10), skinMat);
+    thumbPad.scale.set(0.95, 0.75, 1.25);
+    thumbPad.position.set(-0.032 * side, -0.014, -0.044);
+    armRoot.add(thumbPad);
+
+    const thumbRoot = new THREE.Group();
+    thumbRoot.position.set(-0.04 * side, -0.011, -0.056);
+    thumbRoot.rotation.set(0.18, 0.52 * side, -0.25 * side);
+    const tSeg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0092, 0.028, 6, 12), skinMat);
+    tSeg1.rotation.x = Math.PI / 2;
+    tSeg1.position.set(0, 0, -0.014);
+    thumbRoot.add(tSeg1);
+
+    const thumbTip = new THREE.Group();
+    thumbTip.position.set(0, 0, -0.028);
+    thumbTip.rotation.set(0.24, -0.18 * side, 0);
+    const tSeg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0082, 0.022, 6, 12), skinMat);
+    tSeg2.rotation.x = Math.PI / 2;
+    tSeg2.position.set(0, 0, -0.011);
+    thumbTip.add(tSeg2);
+
+    const tNail = new THREE.Mesh(new THREE.SphereGeometry(0.0068, 8, 8), nailMat);
+    tNail.scale.set(0.88, 0.28, 1.2);
+    tNail.position.set(0, 0.006, -0.017);
+    thumbTip.add(tNail);
+
+    thumbRoot.add(thumbTip);
+    armRoot.add(thumbRoot);
+
+    return armRoot;
   };
 
-  const leftHand = makeHand(-1);
-  leftHand.position.set(-0.27, -0.24, -0.44);
-  leftHand.rotation.set(0.14, 0.18, -0.08);
+  const leftHand = makeRealisticArm(-1);
+  leftHand.position.set(-0.26, -0.23, -0.44);
+  leftHand.rotation.set(0.12, 0.22, -0.1);
   group.add(leftHand);
 
-  const rightHand = makeHand(1);
-  rightHand.position.set(0.27, -0.24, -0.44);
-  rightHand.rotation.set(0.14, -0.18, 0.08);
+  const rightHand = makeRealisticArm(1);
+  rightHand.position.set(0.26, -0.23, -0.44);
+  rightHand.rotation.set(0.12, -0.22, 0.1);
   group.add(rightHand);
 
   // Industrial Yellow/Black Laser Distance Meter mounted in Right Hand
@@ -1035,6 +1225,209 @@ export function buildFirstPersonHandsGroup(): {
   group.add(grabAnchor);
 
   return { group, leftHand, rightHand, laserDevice, stopwatchDevice, grabAnchor };
+}
+
+/**
+ * Builds a realistic articulated 1.76m Industrial Engineer character rig for GTA-style 3rd-person
+ * factory walkthroughs (white hard hat, safety vest with reflective stripes, navy shirt, khaki/slate
+ * work trousers, safety boots, animated stride legs/knees & swinging arms).
+ * Forward direction is `-Z` so `root.rotation.y = yaw` matches walkthrough camera yaw cleanly.
+ */
+export function buildThirdPersonEngineerAvatar(): ThirdPersonEngineerRig {
+  const root = new THREE.Group();
+  root.name = '__third_person_engineer';
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xd49d74, roughness: 0.62, metalness: 0.02 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x1f1916, roughness: 0.85, metalness: 0.02 });
+  const helmetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.28, metalness: 0.08 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.78, metalness: 0.05 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.62, metalness: 0.05 });
+  const stripeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    emissive: 0x94a3b8,
+    emissiveIntensity: 0.16,
+    roughness: 0.3,
+    metalness: 0.4,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({ color: 0x263242, roughness: 0.84, metalness: 0.04 });
+  const beltMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.55, metalness: 0.15 });
+  const bootMat = new THREE.MeshStandardMaterial({ color: 0x2b1d14, roughness: 0.72, metalness: 0.1 });
+  const glassesMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.6 });
+
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Pelvis / Hips
+  const pelvis = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.138, 0.16, 16), pantsMat);
+  pelvis.scale.set(1.15, 1, 0.78);
+  pelvis.position.set(0, 0.94, 0);
+  pelvis.castShadow = true;
+  bodyGroup.add(pelvis);
+
+  // Leather utility belt
+  const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.152, 0.045, 18), beltMat);
+  belt.scale.set(1.16, 1, 0.8);
+  belt.position.set(0, 1.01, 0);
+  bodyGroup.add(belt);
+
+  // Torso (navy shirt + high-vis safety vest + reflective bands)
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.146, 0.44, 18), shirtMat);
+  torso.scale.set(1.18, 1, 0.74);
+  torso.position.set(0, 1.24, 0);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+
+  const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.181, 0.154, 0.41, 18), vestMat);
+  vest.scale.set(1.18, 1, 0.77);
+  vest.position.set(0, 1.23, 0);
+  vest.castShadow = true;
+  bodyGroup.add(vest);
+
+  for (const sy of [1.11, 1.24]) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.184, 0.176, 0.036, 18), stripeMat);
+    band.scale.set(1.18, 1, 0.79);
+    band.position.set(0, sy, 0);
+    bodyGroup.add(band);
+  }
+
+  // Shoulders bridge
+  const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.34, 8, 14), shirtMat);
+  shoulders.rotation.z = Math.PI / 2;
+  shoulders.position.set(0, 1.43, 0);
+  shoulders.castShadow = true;
+  bodyGroup.add(shoulders);
+
+  // Neck + Head + White Engineer Safety Hard Hat
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.49, 0);
+  bodyGroup.add(headGroup);
+
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.09, 14), skinMat);
+  neck.position.set(0, 0.03, 0);
+  headGroup.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.105, 18, 16), skinMat);
+  head.scale.set(0.92, 1.08, 0.98);
+  head.position.set(0, 0.145, 0);
+  head.castShadow = true;
+  headGroup.add(head);
+
+  // Hair cap on back/sides of head
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.106, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    hairMat
+  );
+  hair.scale.set(0.94, 1.04, 1.0);
+  hair.position.set(0, 0.155, 0.012);
+  headGroup.add(hair);
+
+  // Safety glasses on front (-Z)
+  const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.034, 0.03), glassesMat);
+  glasses.position.set(0, 0.152, -0.092);
+  headGroup.add(glasses);
+
+  // White Engineer Safety Hard Hat with brim facing -Z
+  const hatDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.122, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.54),
+    helmetMat
+  );
+  hatDome.scale.set(0.96, 0.92, 1.06);
+  hatDome.position.set(0, 0.185, 0);
+  hatDome.castShadow = true;
+  headGroup.add(hatDome);
+
+  const hatRidge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.025, 0.21), helmetMat);
+  hatRidge.position.set(0, 0.29, 0.005);
+  headGroup.add(hatRidge);
+
+  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.138, 0.014, 20), helmetMat);
+  hatBrim.scale.set(0.98, 1, 1.18);
+  hatBrim.position.set(0, 0.188, -0.024);
+  headGroup.add(hatBrim);
+
+  // Articulated Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Hand)
+  const makeArm = (side: -1 | 1): { arm: THREE.Group; forearm: THREE.Group } => {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.23, 1.42, 0);
+
+    const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.22, 8, 14), shirtMat);
+    upperArm.position.set(0, -0.13, 0);
+    upperArm.castShadow = true;
+    arm.add(upperArm);
+
+    const forearm = new THREE.Group();
+    forearm.position.set(0, -0.27, 0);
+
+    const lowerMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.042, 0.24, 14), skinMat);
+    lowerMesh.position.set(0, -0.12, 0);
+    lowerMesh.castShadow = true;
+    forearm.add(lowerMesh);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.036, 12, 10), skinMat);
+    hand.scale.set(0.85, 1.25, 0.65);
+    hand.position.set(0, -0.265, -0.008);
+    forearm.add(hand);
+
+    arm.add(forearm);
+    bodyGroup.add(arm);
+    return { arm, forearm };
+  };
+
+  const leftA = makeArm(-1);
+  const rightA = makeArm(1);
+
+  // Articulated Legs (Hip -> Thigh -> Knee -> Shin -> Safety Boot)
+  const makeLeg = (side: -1 | 1): { leg: THREE.Group; shin: THREE.Group } => {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.1, 0.88, 0);
+
+    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.32, 8, 14), pantsMat);
+    thigh.position.set(0, -0.21, 0);
+    thigh.castShadow = true;
+    leg.add(thigh);
+
+    const shin = new THREE.Group();
+    shin.position.set(0, -0.43, 0);
+
+    const calf = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 0.37, 14), pantsMat);
+    calf.position.set(0, -0.19, 0);
+    calf.castShadow = true;
+    shin.add(calf);
+
+    const bootAnkle = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.054, 0.1, 14), bootMat);
+    bootAnkle.position.set(0, -0.39, 0);
+    bootAnkle.castShadow = true;
+    shin.add(bootAnkle);
+
+    const bootFoot = new THREE.Mesh(new THREE.CapsuleGeometry(0.048, 0.11, 6, 12), bootMat);
+    bootFoot.rotation.x = Math.PI / 2;
+    bootFoot.position.set(0, -0.42, -0.048);
+    bootFoot.castShadow = true;
+    shin.add(bootFoot);
+
+    leg.add(shin);
+    bodyGroup.add(leg);
+    return { leg, shin };
+  };
+
+  const leftL = makeLeg(-1);
+  const rightL = makeLeg(1);
+
+  root.visible = false;
+
+  return {
+    root,
+    bodyGroup,
+    headGroup,
+    leftArm: leftA.arm,
+    rightArm: rightA.arm,
+    leftForearm: leftA.forearm,
+    rightForearm: rightA.forearm,
+    leftLeg: leftL.leg,
+    rightLeg: rightL.leg,
+    leftShin: leftL.shin,
+    rightShin: rightL.shin,
+  };
 }
 
 export interface AdminBuildingSpec {

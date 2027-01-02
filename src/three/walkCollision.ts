@@ -505,29 +505,46 @@ export function findSafeWalkSpawn(
 ): { x: number; z: number } {
   const fL = Math.max(4, Math.min(600, factory.lengthM || 30));
   const fW = Math.max(4, Math.min(400, factory.widthM || 20));
-  const clampIn = (v: number, lim: number) => Math.max(1.0, Math.min(lim - 1.0, v));
+  const clampIn = (v: number, lim: number) => Math.max(0.9, Math.min(lim - 0.9, v));
   const baseX = clampIn(desiredX, fL);
   const baseZ = clampIn(desiredZ, fW);
-  const obstacles = buildNearbyObstacles(baseX, baseZ, 12, radius + 0.2, factory, layoutObjects);
+  const maxSearchDist = Math.min(48, Math.max(16, Math.hypot(fL, fW) * 0.45));
+  const obstacles = buildNearbyObstacles(baseX, baseZ, maxSearchDist + 4, radius + 0.2, factory, layoutObjects);
 
-  const isFree = (px: number, pz: number): boolean => {
-    if (px < 0.8 || px > fL - 0.8 || pz < 0.8 || pz > fW - 0.8) return false;
-    for (const obs of obstacles) {
-      if (pushCircleOutOfObb(px, pz, radius + 0.12, obs).collided) return false;
+  const isFree = (px: number, pz: number, obsList: OrientedObstacle[]): boolean => {
+    if (px < 0.75 || px > fL - 0.75 || pz < 0.75 || pz > fW - 0.75) return false;
+    for (const obs of obsList) {
+      if (pushCircleOutOfObb(px, pz, radius + 0.1, obs).collided) return false;
     }
     return true;
   };
 
-  if (isFree(baseX, baseZ)) return { x: baseX, z: baseZ };
+  if (isFree(baseX, baseZ, obstacles)) return { x: baseX, z: baseZ };
 
-  // Spiral search for the closest open walkway spot
-  for (let dist = 0.8; dist <= 10.0; dist += 0.8) {
-    for (let deg = 0; deg < 360; deg += 30) {
+  // Expanding spiral search for the closest open walkway spot
+  for (let dist = 0.75; dist <= maxSearchDist; dist += 0.85) {
+    const angleStep = dist <= 6 ? 24 : 30;
+    for (let deg = 0; deg < 360; deg += angleStep) {
       const rad = (deg * Math.PI) / 180;
       const cx = clampIn(baseX + Math.cos(rad) * dist, fL);
       const cz = clampIn(baseZ + Math.sin(rad) * dist, fW);
-      if (isFree(cx, cz)) return { x: cx, z: cz };
+      if (isFree(cx, cz, obstacles)) return { x: cx, z: cz };
     }
+  }
+
+  // Fallback open-hall candidates (gates, perimeter aisles, center)
+  const fallbackSpots = [
+    { x: fL * 0.5, z: Math.max(1.2, fW - 1.6) },
+    { x: fL * 0.5, z: 1.6 },
+    { x: 1.6, z: fW * 0.5 },
+    { x: Math.max(1.2, fL - 1.6), z: fW * 0.5 },
+    { x: fL * 0.5, z: fW * 0.5 },
+    { x: 1.6, z: 1.6 },
+    { x: Math.max(1.2, fL - 1.6), z: Math.max(1.2, fW - 1.6) },
+  ];
+  for (const spot of fallbackSpots) {
+    const localObs = buildNearbyObstacles(spot.x, spot.z, 6, radius + 0.2, factory, layoutObjects);
+    if (isFree(spot.x, spot.z, localObs)) return spot;
   }
 
   return { x: baseX, z: baseZ };
@@ -579,19 +596,21 @@ export function resolveWalkCollision(params: {
     const stepDx = moveDx / steps;
     const stepDz = moveDz / steps;
     for (let i = 0; i < steps; i++) {
+      const beforeX = curX;
+      const beforeZ = curZ;
       const res = resolveWalkCollision({
         ...params,
-        prevX: curX,
-        prevZ: curZ,
-        targetX: curX + stepDx,
-        targetZ: curZ + stepDz,
+        prevX: beforeX,
+        prevZ: beforeZ,
+        targetX: beforeX + stepDx,
+        targetZ: beforeZ + stepDz,
       });
       curX = res.x;
       curZ = res.z;
       if (res.collided) {
         anyCollided = true;
-        // Stop sub-stepping if blocked head-on
-        if (Math.hypot(res.x - (curX - stepDx), res.z - (curZ - stepDz)) < 1e-4) break;
+        // Stop sub-stepping only if genuinely blocked head-on with zero displacement
+        if (Math.hypot(curX - beforeX, curZ - beforeZ) < 1e-4) break;
       }
     }
     return { x: curX, z: curZ, collided: anyCollided };
@@ -707,8 +726,32 @@ export function resolveWalkCollision(params: {
     }
   }
 
-  // If every forward candidate is wedged, keep player cleanly unstuck at previous safe position
+  // If every candidate still has residual overlap, check whether the player was ALREADY overlapping
+  // at `(prevX, prevZ)`. If so, allow them to push out instead of permanently freezing in place!
   if (best.residualOverlap) {
+    let startedOverlapping = false;
+    for (const obs of obstacles) {
+      if (pushCircleOutOfObb(prevX, prevZ, Math.max(0.05, r - 0.04), obs).collided) {
+        startedOverlapping = true;
+        break;
+      }
+    }
+    if (startedOverlapping) {
+      // Allow moving toward the resolved push-out target so the player cleanly escapes any overlap
+      const escapeBounds = enforceWallAndFenceBounds(
+        prevX,
+        prevZ,
+        params.targetX,
+        params.targetZ,
+        fL,
+        fW,
+        compoundBounds,
+        r,
+        gates,
+        hasWalls
+      );
+      return { x: escapeBounds.x, z: escapeBounds.z, collided: true };
+    }
     return { x: prevX, z: prevZ, collided: true };
   }
 

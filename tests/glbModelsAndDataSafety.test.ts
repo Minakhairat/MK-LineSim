@@ -426,3 +426,52 @@ test('EquipmentTemplate.modelFile: manifest bindings, 14m injection moulder sizi
   assert.ok(w3dSrc.includes('buildGlbFallbackMarker'), 'Failed GLB loads must attach visible fallback marker');
   assert.ok(w3dSrc.includes('glb-load-failure-badge'), 'Failed GLB loads must surface visible warning badge');
 });
+
+test('Template GLB Coverage Report & Walk Collision Escape: explicit per-template reporting and unstuck walk recovery', async () => {
+  const { getTemplateModelCoverageReport } = await import('../src/three/glbModelRegistry');
+  const { BUILTIN_EQUIPMENT_TEMPLATES } = await import('../src/data/equipmentCatalog');
+  const { resolveWalkCollision, findSafeWalkSpawn } = await import('../src/three/walkCollision');
+
+  const report = getTemplateModelCoverageReport();
+  assert.equal(report.length, BUILTIN_EQUIPMENT_TEMPLATES.length);
+  const withGlb = report.filter((r) => r.hasGlbModel);
+  const proceduralOnly = report.filter((r) => !r.hasGlbModel);
+  assert.ok(withGlb.length >= 10, `Expected at least 10 GLB-backed templates, got ${withGlb.length}`);
+  assert.ok(proceduralOnly.length >= 1, 'Expected explicit report of procedural-only templates');
+  for (const row of proceduralOnly) {
+    assert.equal(row.modelFile, null);
+    assert.equal(row.status, 'unmapped_procedural_fallback');
+    assert.ok(row.note.length > 5, `Procedural template ${row.templateId} must include explicit note`);
+  }
+
+  // If a walker starts overlapping an obstacle, resolveWalkCollision must allow moving outward instead of freezing
+  const sample = createDesertAirCoolerProject();
+  const m0 = sample.layoutObjects[0];
+  const insideX = m0.geometry.position.x + m0.geometry.dimensions.length * 0.5;
+  const insideZ = m0.geometry.position.z + m0.geometry.dimensions.width * 0.5;
+  const stepOut = resolveWalkCollision({
+    prevX: insideX,
+    prevZ: insideZ,
+    targetX: insideX,
+    targetZ: insideZ + 0.35,
+    currentFloor: 0,
+    factory: sample.factory,
+    layoutObjects: sample.layoutObjects,
+  });
+  const movedDist = Math.hypot(stepOut.x - insideX, stepOut.z - insideZ);
+  assert.ok(movedDist > 0.1, `Walker starting inside obstacle must be able to escape, moved=${movedDist}`);
+
+  // findSafeWalkSpawn near a large 14m machine must return a collision-free point
+  const safe = findSafeWalkSpawn(insideX, insideZ, sample.factory, sample.layoutObjects);
+  const verify = resolveWalkCollision({
+    prevX: safe.x,
+    prevZ: safe.z,
+    targetX: safe.x + 0.05,
+    targetZ: safe.z,
+    currentFloor: 0,
+    factory: sample.factory,
+    layoutObjects: sample.layoutObjects,
+  });
+  assert.equal(verify.collided, false, 'findSafeWalkSpawn must return a walkable collision-free point');
+});
+
